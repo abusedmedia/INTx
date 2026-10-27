@@ -1,14 +1,13 @@
 import { Hono } from "hono";
-import { mountAccessRoutes } from "./access-http";
-import { mountInterfaceRoutes } from "./interface-http";
-import { mountActivityRoutes } from "./activities-http";
-import { mountSkillRoutes } from "./skills-http";
-import { parseAdminEmails } from "./admins";
-import { startAgentTurn } from "./agent-stub";
-import { agentIsRunning, readChatActivity, readRun } from "./runs-db";
+import { mountAccessRoutes } from "./access/access-http";
+import { mountInterfaceRoutes } from "./interfaces/interface-http";
+import { mountActivityRoutes } from "./activities/activities-http";
+import { mountSkillRoutes } from "./skills/skills-http";
+import { parseAdminEmails } from "./auth/admins";
+import { deleteOwnedAgent, ensureAgentChat, startAgentTurn } from "./agents/agent-stub";
+import { agentIsRunning, readChatActivity, readRun } from "./activities/runs-db";
 import {
   createAgent,
-  deleteAgentForOwner,
   getAgentAccess,
   getAgentById,
   getAgentForOwner,
@@ -17,7 +16,7 @@ import {
   MAX_AGENT_INSTRUCTIONS,
   toAgentView,
   updateAgentForOwner,
-} from "./agents-db";
+} from "./agents/agents-db";
 import {
   handleGoogleCallback,
   logout,
@@ -25,12 +24,12 @@ import {
   startGoogleLogin,
   userIsAdmin,
   type AppEnv,
-} from "./auth";
-import { acceptChatTurn, clearChatMessages, listChatMessages } from "./chat";
-import { forkAgentChat } from "./fork-agent";
-import { transcribeAudio } from "./dictate";
-import { replyCraftedTool } from "./crafted-turn";
-import { MAX_CRAFTED_MESSAGE } from "./crafted-source";
+} from "./auth/auth";
+import { acceptChatTurn, clearChatMessages, listChatMessages } from "./chat/chat";
+import { forkAgentChat } from "./agents/fork-agent";
+import { transcribeAudio } from "./chat/dictate";
+import { replyCraftedTool } from "./tools/crafted-turn";
+import { MAX_CRAFTED_MESSAGE } from "./tools/crafted-source";
 import {
   createCraftedTool,
   createInstanceTool,
@@ -43,14 +42,15 @@ import {
   saveAgentTools,
   setToolEnabled,
   setToolMcp,
-} from "./tools";
-import { readTestArgs, testTool } from "./tool-test";
-import { readToolInstance } from "./tool-instances-db";
+  readMcpServerTools,
+} from "./tools/tools";
+import { readTestArgs, testTool } from "./tools/tool-test";
+import { readToolInstance } from "./tools/tool-instances-db";
 import { isAccentColor } from "../accent";
 import { findOffer, isLlmProviderId } from "../llm-providers";
 import { readResponseModel, schemaText } from "../response-model.ts";
-import { readAccent, writeAccent } from "./accent-store";
-import { readGuestAccess, writeGuestAccess } from "./invitations-db";
+import { readAccent, writeAccent } from "./settings/accent-store";
+import { readGuestAccess, writeGuestAccess } from "./access/invitations-db";
 import {
   readInterfaceModel,
   readLlmOffers,
@@ -58,15 +58,15 @@ import {
   resolveStoredInterfaceModel,
   writeInterfaceModel,
   writeLlmSettings,
-} from "./llm-config";
-import { saveAndSyncTriggers } from "./trigger-settings";
-import { readTriggerRow, readTriggers, rotateApiToken } from "./triggers-db";
-import { editingForUser, sectionsForUser } from "./groups-db";
-import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./interface-store";
-import { editSection, sectionForPath } from "./sections";
+} from "./llm/llm-config";
+import { saveAndSyncTriggers } from "./triggers/trigger-settings";
+import { readTriggerRow, readTriggers, rotateApiToken } from "./triggers/triggers-db";
+import { editingForUser, sectionsForUser } from "./access/groups-db";
+import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./interfaces/interface-store";
+import { editSection, sectionForPath } from "./access/sections";
 import { isToolKey } from "../tools/select.ts";
-import { mountMcpRoutes } from "./mcp";
-import { bearerToken, isTriggerInput, MAX_TRIGGER_INPUT, tokenHashMatches } from "./triggers";
+import { mountMcpRoutes } from "./mcp/mcp";
+import { bearerToken, isTriggerInput, MAX_TRIGGER_INPUT, tokenHashMatches } from "./triggers/triggers";
 
 const app = new Hono<AppEnv>();
 mountMcpRoutes(app);
@@ -156,6 +156,13 @@ app.post("/api/agents", async (c) => {
     initial.model ? initial.provider : "",
     initial.model,
   );
+  try {
+    await ensureAgentChat(c.env, user.id, agent.id);
+  } catch (error) {
+    await deleteOwnedAgent(c.env, user.id, agent.id).catch(() => false);
+    const message = error instanceof Error ? error.message : "The agent could not be created.";
+    return c.json({ error: message }, 400);
+  }
   return c.json({ agent: { ...toAgentView(agent), role: "owner" } }, 201);
 });
 
@@ -372,7 +379,7 @@ app.get("/api/agents/:agentId/runs/:runId", async (c) => {
 app.delete("/api/agents/:agentId", async (c) => {
   const user = c.get("user");
   const agentId = c.req.param("agentId");
-  const deleted = await deleteAgentForOwner(c.env, user.id, agentId);
+  const deleted = await deleteOwnedAgent(c.env, user.id, agentId);
   if (!deleted) return c.json({ error: "Agent not found." }, 404);
   return c.json({ ok: true });
 });
@@ -517,15 +524,30 @@ app.patch("/api/admin/tools/:key", async (c) => {
 app.post("/api/admin/tools/:key/test", async (c) => {
   const key = c.req.param("key");
   if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
-  const body = await c.req.json<{ input?: unknown }>().catch(() => null);
+  const body = await c.req.json<{ input?: unknown; name?: unknown }>().catch(() => null);
+  if (body && "name" in body && body.name !== undefined && typeof body.name !== "string") {
+    return c.json({ error: "Choose a tool." }, 400);
+  }
   const read = readTestArgs(body?.input);
   if ("error" in read) return c.json({ error: read.error }, 400);
-  const result = await testTool(c.env, c.get("user").id, key, read.args);
+  const name = typeof body?.name === "string" ? body.name : "";
+  const result = await testTool(c.env, c.get("user").id, key, read.args, name);
   if ("error" in result) {
     const status = result.error === "That tool is not on this deployment." ? 404 : 400;
     return c.json({ error: result.error }, status);
   }
   return c.json({ output: result.output });
+});
+
+app.get("/api/admin/tools/:key/mcp", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const listed = await readMcpServerTools(c.env, key);
+  if ("error" in listed) {
+    const status = listed.error === "That tool is not an MCP server." ? 404 : 400;
+    return c.json({ error: listed.error }, status);
+  }
+  return c.json(listed);
 });
 
 app.post("/api/admin/tools/:key/messages", async (c) => {
@@ -630,9 +652,9 @@ function isUpload(value: unknown): value is Blob {
   );
 }
 
-export { PlatformAgent } from "./agent";
-export { ToolOutbound } from "./tool-outbound";
-export { RunWorkflow } from "./workflow";
-export { TurnWorkflow } from "./turn-workflow";
+export { PlatformAgent } from "./agents/agent";
+export { ToolOutbound } from "./tools/tool-outbound";
+export { RunWorkflow } from "./connectors/workflow";
+export { TurnWorkflow } from "./agents/turn-workflow";
 
 export default app;

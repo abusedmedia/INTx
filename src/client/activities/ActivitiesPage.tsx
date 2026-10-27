@@ -9,6 +9,7 @@ import {
   Loader,
   ScrollArea,
   Stack,
+  Tabs,
   Text,
   UnstyledButton,
 } from "@mantine/core";
@@ -230,7 +231,8 @@ export function ActivitiesPage({
   }, [detailRunning]);
 
   const agents = catalog?.agents ?? [];
-  const selectedRun = detail?.runs.find((run) => run.id === selectedRunId) ?? detail?.runs[0] ?? null;
+  const agentDetail = detail?.agent.id === selectedAgentId ? detail : null;
+  const selectedRun = agentDetail?.runs.find((run) => run.id === selectedRunId) ?? null;
   const emptyLabel =
     catalog && catalog.owners.length === 0 ? "No runs yet." : "No agents match these filters.";
 
@@ -294,25 +296,25 @@ export function ActivitiesPage({
           <Box className="intx-interface-workspace">
             <Box className="intx-interface-stage intx-activity-stage">
               <div className="intx-activity-head">
-                <Text fw={600}>{detail?.agent.name ?? agents.find((agent) => agent.id === selectedAgentId)?.name}</Text>
+                <Text fw={600}>{agentDetail?.agent.name ?? agents.find((agent) => agent.id === selectedAgentId)?.name}</Text>
                 <Text size="xs" c="dimmed">
-                  {detail ? ownerLine(detail.agent) : "Loading runs"}
+                  {agentDetail ? ownerLine(agentDetail.agent) : "Loading runs"}
                 </Text>
               </div>
-              {!detail ? (
+              {!agentDetail ? (
                 <Center flex={1}>
                   <Loader size="sm" />
                 </Center>
               ) : (
                 <ScrollArea flex={1} type="auto" offsetScrollbars>
                   <Stack gap={2} className="intx-activity-runs">
-                    {detail.runs.map((run) => (
+                    {agentDetail.runs.map((run) => (
                       <UnstyledButton
                         key={run.id}
-                        className={`intx-activity-run${run.id === selectedRun?.id ? " intx-activity-run--active" : ""}`}
-                        aria-current={run.id === selectedRun?.id ? "true" : undefined}
+                        className={`intx-activity-run${run.id === selectedRunId ? " intx-activity-run--active" : ""}`}
+                        aria-pressed={run.id === selectedRunId}
                         onClick={() => {
-                          setSelectedRunId(run.id);
+                          setSelectedRunId((current) => (current === run.id ? null : run.id));
                           setAsideOpen(true);
                         }}
                       >
@@ -334,7 +336,7 @@ export function ActivitiesPage({
                         </Text>
                       </UnstyledButton>
                     ))}
-                    {detail.runs.length === 50 ? (
+                    {agentDetail.runs.length === 50 ? (
                       <Text size="xs" c="dimmed" px="xs" py={6}>
                         The latest 50 runs.
                       </Text>
@@ -344,42 +346,74 @@ export function ActivitiesPage({
               )}
             </Box>
             <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>
-              <div className="intx-interface-aside-bar">
-                {asideOpen ? (
-                  <Text size="sm" fw={600} pl="sm" style={{ flex: 1 }}>
-                    Details
-                  </Text>
-                ) : null}
-                <ActionIcon
-                  variant="subtle"
-                  color="gray"
-                  size="sm"
-                  aria-label={asideOpen ? "Close sidebar" : "Open sidebar"}
-                  aria-expanded={asideOpen}
-                  onClick={() => setAsideOpen((open) => !open)}
-                >
-                  {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
-                </ActionIcon>
-              </div>
-              {asideOpen && selectedRun ? (
-                <ScrollArea type="auto" offsetScrollbars p="sm">
-                  <RunDetails
-                    run={selectedRun}
-                    owner={detail ? ownerLine(detail.agent) : ""}
-                    name={detail?.agent.name ?? ""}
-                    now={now}
-                  />
-                </ScrollArea>
-              ) : asideOpen ? (
-                <Center flex={1}>
-                  <Loader size="sm" />
-                </Center>
-              ) : null}
+              <Tabs defaultValue="details" className="intx-interface-tabs">
+                <div className="intx-interface-aside-bar">
+                  <Tabs.List>
+                    <Tabs.Tab value="details">Details</Tabs.Tab>
+                  </Tabs.List>
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size="sm"
+                    aria-label={asideOpen ? "Close sidebar" : "Open sidebar"}
+                    aria-expanded={asideOpen}
+                    onClick={() => setAsideOpen((open) => !open)}
+                  >
+                    {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
+                  </ActionIcon>
+                </div>
+                <Tabs.Panel value="details" className="intx-interface-tab">
+                  {agentDetail && selectedRun ? (
+                    <ScrollArea type="auto" offsetScrollbars p="sm">
+                      <RunDetails
+                        run={selectedRun}
+                        owner={ownerLine(agentDetail.agent)}
+                        name={agentDetail.agent.name}
+                        now={now}
+                      />
+                    </ScrollArea>
+                  ) : agentDetail ? (
+                    <ScrollArea type="auto" offsetScrollbars p="sm">
+                      <AgentDetails agent={agentDetail.agent} runs={agentDetail.runs} />
+                    </ScrollArea>
+                  ) : (
+                    <Center flex={1}>
+                      <Loader size="sm" />
+                    </Center>
+                  )}
+                </Tabs.Panel>
+              </Tabs>
             </Box>
           </Box>
         )}
       </Box>
     </IntxShell>
+  );
+}
+
+function AgentDetails({ agent, runs }: { agent: Detail["agent"]; runs: ActivityRun[] }) {
+  const latest = runs[0] ?? null;
+  const running = runs.some((run) => run.status === "running");
+  const status = running ? "running" : (latest?.status ?? "");
+  return (
+    <Stack gap="sm">
+      <Stack gap={2}>
+        <Text fw={600}>{agent.name}</Text>
+        <Text size="xs" c="dimmed">
+          {ownerLine(agent)}
+        </Text>
+      </Stack>
+      {status ? (
+        <Group gap="xs">
+          <Badge size="sm" variant="light" color={statusColor(status)}>
+            {statusLabel(status)}
+          </Badge>
+        </Group>
+      ) : null}
+      <Field label="Last run">{latest ? absoluteTime(latest.createdAt) : "None"}</Field>
+      {latest ? <Field label="Last started by">{latest.launcher}</Field> : null}
+      <Field label="Runs">{runs.length === 50 ? "The latest 50" : String(runs.length)}</Field>
+    </Stack>
   );
 }
 

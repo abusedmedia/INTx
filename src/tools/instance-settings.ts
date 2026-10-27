@@ -1,4 +1,4 @@
-import { parseConnectorUrl } from "../worker/connector-url.ts";
+import { parseConnectorUrl } from "../worker/connectors/connector-url.ts";
 import { CODE_SECRET_PREFIX, type ToolHeader, type ToolPlugin, type ToolSecret, type ToolSetting, type ToolSettingValue, type ToolSettingsMode } from "./types.ts";
 
 function placeholderPattern(): RegExp {

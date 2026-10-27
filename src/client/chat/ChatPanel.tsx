@@ -14,9 +14,9 @@ import {
   Text,
   UnstyledButton,
 } from "@mantine/core";
-import { IconCheck, IconCopy, IconGitFork, IconMicrophone, IconX } from "@tabler/icons-react";
+import { IconCheck, IconChevronRight, IconCopy, IconGitFork, IconMicrophone, IconTool, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
-import { slashSkills } from "../../worker/skills";
+import { slashSkills } from "../../worker/skills/skills";
 import { api } from "../api";
 import { EmptyBody } from "../shell/EmptyBody";
 import { isJsonObjectText, readWidgetReply, replyPlainText } from "../../widgets/registry";
@@ -652,16 +652,28 @@ function ChatSteps({ steps }: { steps: ChatStep[] }) {
   return (
     <Stack gap={6}>
       {steps.map((step, index) => {
-        const open = opened[index] ?? true;
+        const open = opened[index] ?? false;
         return (
           <Paper key={`${step.name}-${index}`} p="xs" radius="md" withBorder bg="var(--mantine-color-gray-0)">
             <UnstyledButton
               onClick={() => setOpened((current) => ({ ...current, [index]: !open }))}
               aria-expanded={open}
+              w="100%"
             >
-              <Text size="xs" fw={600}>
-                {step.name}
-              </Text>
+              <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+                <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+                  <IconTool size={12} stroke={1.5} aria-hidden style={{ flexShrink: 0 }} />
+                  <Text size="xs" fw={600} truncate>
+                    {step.name}
+                  </Text>
+                </Group>
+                <IconChevronRight
+                  size={12}
+                  stroke={1.5}
+                  aria-hidden
+                  style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
+                />
+              </Group>
             </UnstyledButton>
             <Collapse expanded={open}>
               {step.note ? (

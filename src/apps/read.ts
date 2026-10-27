@@ -1,5 +1,5 @@
 import { readResponseModel, type ResponseField } from "../response-model.ts";
-import { MAX_INTERFACE_PART, normalizeInterfaceName } from "../worker/interface-source.ts";
+import { MAX_INTERFACE_PART, normalizeInterfaceName } from "../worker/interfaces/interface-source.ts";
 import { isCodeAppId } from "./id.ts";
 
 const MAX_DESCRIPTION = 200;

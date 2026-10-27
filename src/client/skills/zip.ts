@@ -1,4 +1,4 @@
-import { isIgnoredSkillPath, isSkillTextPath, normalizeSkillPath } from "../../worker/skills.ts";
+import { isIgnoredSkillPath, isSkillTextPath, normalizeSkillPath } from "../../worker/skills/skills.ts";
 
 const LOCAL = 0x04034b50;
 const CENTRAL = 0x02014b50;

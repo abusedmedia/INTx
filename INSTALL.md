@@ -1,0 +1,55 @@
+# Install
+
+Deploy INTx to your own Cloudflare account, then attach a Google OAuth client so people can sign in.
+
+1. Use a [Cloudflare](https://dash.cloudflare.com/) account. The Workers Free plan is enough to start. Workers AI is included with a daily neuron allowance.
+2. Install Node.js 22 or newer. From this directory:
+
+```bash
+npm install
+npx wrangler login
+```
+
+`npm install` copies `wrangler.jsonc.example` to `wrangler.jsonc` when that file is missing. `wrangler.jsonc` stays on your machine.
+
+3. If `npx wrangler whoami` lists more than one account, set `account_id` in `wrangler.jsonc` to the account that should own the Worker.
+4. Create the database and copy the printed `database_id` into `wrangler.jsonc` under `d1_databases[0].database_id`:
+
+```bash
+npx wrangler d1 create intx
+npm run db:migrate:remote
+```
+
+5. Create a Google OAuth client. In [Google Cloud Console](https://console.cloud.google.com/), open **Google Auth Platform** → **Audience** (older consoles call this **APIs & Services** → **OAuth consent screen**). Choose **External**. While the app is in **Testing**, only accounts you list as test users can sign in. Add your own Google account. Add anyone you want to share an agent with, or publish the app later. Create a client: **Google Auth Platform** → **Clients** → **Create client** → **Web application**. Copy the client id and client secret. Login scopes stay `openid`, `email`, and `profile`. Add the Worker origin and redirect URI after the first deploy, once the host is known.
+6. Deploy:
+
+```bash
+npm run deploy
+```
+
+That builds the app and runs `wrangler deploy`. The command prints the `*.workers.dev` host.
+
+7. Finish Google. Add these exactly, using the host from the deploy output:
+   - Authorized JavaScript origin: `https://<worker-name>.<subdomain>.workers.dev`
+   - Authorized redirect URI: `https://<worker-name>.<subdomain>.workers.dev/auth/callback`
+8. Put the secrets on the Worker. Each command deploys a new version. Paste the value when prompted. Do not pass it as a shell argument.
+
+```bash
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+npx wrangler secret put SESSION_SECRET
+npx wrangler secret put ADMIN_EMAILS
+```
+
+Generate `SESSION_SECRET` with `openssl rand -base64 32`. `ADMIN_EMAILS` is a comma-separated list of Google account emails, such as `you@example.com,other@example.com`. Those accounts can open **Settings** and change system settings. Everyone else can still use their own agent.
+
+9. Workers AI needs no key. To turn on OpenAI or Anthropic:
+
+```bash
+npx wrangler secret put OPENAI_API_KEY
+npx wrangler secret put ANTHROPIC_API_KEY
+```
+
+Leave a provider unset to keep it off. A PG tool names a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`. An API tool names secrets that start with `HTTP_`. A code tool names secrets that start with `TOOL_`. An MCP server names a secret that starts with `MCP_` when the server asks for a bearer token. Add each of those names to `secrets.required` in `wrangler.jsonc` before you set it.
+
+Open the printed `*.workers.dev` URL and sign in with a Google account listed as a test user.

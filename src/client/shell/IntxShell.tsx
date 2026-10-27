@@ -17,12 +17,16 @@ import {
 import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import {
   IconActivity,
+  IconApi,
   IconBook,
+  IconCode,
   IconCpu,
+  IconDatabase,
   IconLayout,
   IconLogout,
   IconMail,
   IconPalette,
+  IconPlugConnected,
   IconPlus,
   IconTable,
   IconTool,
@@ -36,6 +40,7 @@ import { readAppLocation } from "../extension-context";
 import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
 import type { AppSection } from "../sections";
+import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
 
 export type ShellAgent = {
   id: string;
@@ -106,11 +111,21 @@ type SettingsShellProps = {
   children: ReactNode;
 };
 
+export type ToolListKind = "code" | "api" | "pg" | "mcp";
+
+const TOOL_KIND_ICON = {
+  code: IconCode,
+  api: IconApi,
+  pg: IconDatabase,
+  mcp: IconPlugConnected,
+} as const;
+
 type ToolItem = {
   key: string;
   name: string;
   enabled: boolean;
   running?: boolean;
+  kind: ToolListKind | null;
 };
 
 type ToolsShellProps = {
@@ -483,12 +498,13 @@ export function IntxShell(
         <AppShell.Navbar className="intx-navbar" p={8}>
           <Stack gap={4} h="100%">
             {toolsProps.editing ? (
-              <Menu position="bottom-start" width={180}>
+              <Menu position="bottom-start" width={200}>
                 <Menu.Target>
                   <NavLink className="intx-navlink" label="New tool" leftSection={<IconPlus size={18} stroke={1.5} />} />
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Item
+                    leftSection={<IconCode size={16} stroke={1.5} />}
                     onClick={() => {
                       closeNavIfMobile();
                       toolsProps.onNewTool();
@@ -497,6 +513,7 @@ export function IntxShell(
                     New Code Tool
                   </Menu.Item>
                   <Menu.Item
+                    leftSection={<IconApi size={16} stroke={1.5} />}
                     onClick={() => {
                       closeNavIfMobile();
                       toolsProps.onNewInstance("http_request");
@@ -505,12 +522,22 @@ export function IntxShell(
                     New API Tool
                   </Menu.Item>
                   <Menu.Item
+                    leftSection={<IconDatabase size={16} stroke={1.5} />}
                     onClick={() => {
                       closeNavIfMobile();
                       toolsProps.onNewInstance("postgres");
                     }}
                   >
                     New PG Tool
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconPlugConnected size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance(MCP_PLUGIN_KEY);
+                    }}
+                  >
+                    New MCP Tool
                   </Menu.Item>
                 </Menu.Dropdown>
               </Menu>
@@ -526,27 +553,30 @@ export function IntxShell(
                   No tools yet.
                 </Text>
               ) : null}
-              {toolsProps.tools.map((tool) => (
-                <NavLink
-                  key={tool.key}
-                  className="intx-navlink"
-                  label={tool.name}
-                  description={tool.enabled ? "Enabled" : "Off"}
-                  aria-busy={tool.running || undefined}
-                  leftSection={
-                    tool.running ? (
-                      <Loader size={18} aria-label={`${tool.name} is running`} />
-                    ) : (
-                      <IconTool size={18} stroke={1.5} />
-                    )
-                  }
-                  active={tool.key === toolsProps.selectedToolKey}
-                  onClick={() => {
-                    closeNavIfMobile();
-                    toolsProps.onSelectTool(tool.key);
-                  }}
-                />
-              ))}
+              {toolsProps.tools.map((tool) => {
+                const ToolIcon = tool.kind ? TOOL_KIND_ICON[tool.kind] : IconTool;
+                return (
+                  <NavLink
+                    key={tool.key}
+                    className="intx-navlink"
+                    label={tool.name}
+                    description={tool.enabled ? "Enabled" : "Off"}
+                    aria-busy={tool.running || undefined}
+                    leftSection={
+                      tool.running ? (
+                        <Loader size={18} aria-label={`${tool.name} is running`} />
+                      ) : (
+                        <ToolIcon size={18} stroke={1.5} />
+                      )
+                    }
+                    active={tool.key === toolsProps.selectedToolKey}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onSelectTool(tool.key);
+                    }}
+                  />
+                );
+              })}
             </ScrollArea>
           </Stack>
         </AppShell.Navbar>

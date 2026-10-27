@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { isSecretName } from "../../tools/instance-settings.ts";
+import { mcpCallTool, mcpListTools, packMcpResult } from "../../tools/mcp/client.ts";
+import { MCP_SECRET_PREFIX, MCP_SERVER_DESCRIPTION } from "../../tools/mcp/key.ts";
+import { assignMcpTools, mcpToolPlugins, parametersFromSchema } from "../../tools/mcp/offer.ts";
+import { acceptMcpSettings, mcpAuth } from "../../tools/mcp/settings.ts";
+import { isToolKey } from "../../tools/select.ts";
+
+const INSTANCE = "t0123456789abcdef0123";
+const TOKEN = "secret-token-value";
+
+test("an MCP server needs a fixed https URL and an MCP_ secret name", () => {
+  assert.equal(acceptMcpSettings({ url: "", token: "" }, "enable").error, "Enter the server URL.");
+  assert.equal(acceptMcpSettings({ url: "https://example.com/{id}", token: "" }, "save").error, "The server URL stays fixed.");
+  assert.equal("error" in acceptMcpSettings({ url: "http://example.com/mcp", token: "" }, "save"), true);
+  const local = acceptMcpSettings({ url: "http://127.0.0.1:9/mcp", token: "MCP_APP" }, "enable");
+  assert.deepEqual(local, { values: { url: "http://127.0.0.1:9/mcp", token: "MCP_APP" } });
+  assert.equal(isSecretName("MCP_APP", MCP_SECRET_PREFIX), true);
+  assert.equal(isSecretName("APP", MCP_SECRET_PREFIX), false);
+  assert.deepEqual(mcpAuth({ MCP_APP: `Bearer ${TOKEN}` }, { url: "https://example.com/mcp", token: "MCP_APP" }), {
+    url: "https://example.com/mcp",
+    token: TOKEN,
+  });
+  assert.equal(mcpAuth({}, { url: "https://example.com/mcp", token: "MCP_APP" }).error, "The MCP secret is not set on the Worker.");
+  assert.equal(mcpAuth({ MCP_APP: "bad\ntoken" }, { url: "https://example.com/mcp", token: "MCP_APP" }).error?.includes("bad"), false);
+});
+
+test("listed tools become callable names and keep their arguments", () => {
+  const parameters = parametersFromSchema({
+    type: "object",
+    properties: {
+      text: { type: "string", description: "The note" },
+      count: { type: "integer" },
+      "bad name": { type: "string" },
+      kind: { type: "string", enum: ["a", "b"] },
+    },
+    required: ["text", "missing"],
+  });
+  assert.equal(parameters.properties.text?.type, "string");
+  assert.equal(parameters.properties.count?.type, "number");
+  assert.equal("bad name" in parameters.properties, false);
+  assert.deepEqual(parameters.required, ["text"]);
+  assert.match(parameters.properties.kind?.description ?? "", /One of: a, b/);
+
+  const assigned = assignMcpTools(INSTANCE, [
+    { name: "add-note", title: "Add note", description: "Append a note", inputSchema: parameters },
+    { name: "add_note", title: "Add note again", description: "", inputSchema: {} },
+  ]);
+  const byRemote = new Map(assigned.map((tool) => [tool.remoteName, tool.key]));
+  assert.notEqual(byRemote.get("add-note"), byRemote.get("add_note"));
+  assert.equal([...byRemote.values()].every((key) => isToolKey(key ?? "")), true);
+  assert.equal(assigned[0]?.remoteName === "add-note" || assigned[1]?.remoteName === "add-note", true);
+
+  let called = "";
+  const plugins = mcpToolPlugins(INSTANCE, "Notes", MCP_SERVER_DESCRIPTION, assignedToRemote(assigned), async (name) => {
+    called = name;
+    return "{}";
+  });
+  const note = plugins.find((plugin) => plugin.description.startsWith("add-note:"));
+  assert.equal(note?.name, "Notes: Add note");
+  void note?.run({ text: "hi" }, undefined as never);
+  assert.equal(called, "add-note");
+  const noted = mcpToolPlugins(INSTANCE, "Notes", "Use for notes.", assignedToRemote(assigned.slice(0, 1)), async () => "{}");
+  assert.match(noted[0]?.description ?? "", /^Use for notes\./);
+});
+
+test("the client lists tools over JSON and SSE and calls one without leaking the token", async () => {
+  const seen: { url: string; authorization: string | null; session: string | null; version: string | null }[] = [];
+  const listed = await mcpListTools({ url: "https://example.com/mcp", token: TOKEN }, async (url, init) => {
+    const headers = new Headers(init.headers);
+    const body = JSON.parse(String(init.body)) as { id?: number; method?: string; params?: { protocolVersion?: string } };
+    seen.push({
+      url,
+      authorization: headers.get("authorization"),
+      session: headers.get("mcp-session-id"),
+      version: headers.get("mcp-protocol-version"),
+    });
+    if (body.method === "initialize" && body.params?.protocolVersion === "2025-06-18") {
+      return Response.json({
+        jsonrpc: "2.0",
+        id: body.id,
+        error: { code: -32602, message: "Unsupported protocol version" },
+      });
+    }
+    if (body.method === "initialize") {
+      return Response.json(
+        { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-03-26" } },
+        { headers: { "mcp-session-id": "session-1" } },
+      );
+    }
+    if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+    const payload = JSON.stringify({
+      jsonrpc: "2.0",
+      id: body.id,
+      result: {
+        tools: [
+          {
+            name: "add-note",
+            title: "Add note",
+            description: "Append a note",
+            inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+          },
+        ],
+      },
+    });
+    return new Response(`event: message\ndata: ${payload}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  assert.equal("error" in listed, false);
+  if ("error" in listed) return;
+  assert.equal(listed.tools[0]?.name, "add-note");
+  assert.equal(seen[0]?.version, "2025-06-18");
+  assert.equal(seen.at(-1)?.session, "session-1");
+  assert.equal(seen.every((call) => call.authorization === `Bearer ${TOKEN}`), true);
+  assert.equal(seen.every((call) => call.url === "https://example.com/mcp"), true);
+
+  const output = await mcpCallTool({ url: "https://example.com/mcp", token: TOKEN }, "add-note", { text: "hi" }, async () => {
+    throw new Error(`connect failed ${TOKEN} https://example.com/mcp`);
+  });
+  assert.equal(output.includes(TOKEN), false);
+  assert.equal(output.includes("example.com"), false);
+  assert.match(output, /could not be reached/);
+
+  const packed = packMcpResult(
+    { content: [{ type: "text", text: `ok ${TOKEN}` }, { type: "image", data: "aaaa" }], isError: true },
+    TOKEN,
+  );
+  assert.equal(packed.includes(TOKEN), false);
+  assert.equal(packed.includes("aaaa"), false);
+  assert.match(packed, /isError/);
+
+  const kept = packMcpResult({ content: [{ type: "text", text: "a".repeat(9_000) }] }, "");
+  assert.equal(kept.includes("too long"), false);
+  assert.equal(kept.includes("a".repeat(9_000)), true);
+  const fitted = packMcpResult({ content: [{ type: "text", text: "b".repeat(30_000) }] }, "");
+  assert.equal(fitted.includes("too long"), false);
+  assert.equal(fitted.length <= 20_000, true);
+});
+
+test("fetch is called as the global function", async () => {
+  const listed = await mcpListTools({ url: "https://example.com/mcp", token: "" }, async function fetchImpl(this: unknown, _url: string, init: RequestInit) {
+    if (this !== globalThis) throw new TypeError("Illegal invocation");
+    const body = JSON.parse(String(init.body)) as { id?: number; method?: string };
+    if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+    if (body.method === "initialize") {
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } });
+    }
+    return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "ping", description: "" }] } });
+  });
+  assert.equal("error" in listed, false);
+  if ("error" in listed) return;
+  assert.equal(listed.tools[0]?.name, "ping");
+});
+
+test("a redirect is not followed", async () => {
+  const seen: string[] = [];
+  const listed = await mcpListTools({ url: "https://example.com/mcp", token: TOKEN }, async (url) => {
+    seen.push(url);
+    return new Response(null, { status: 302, headers: { location: `https://evil.example/mcp?token=${TOKEN}` } });
+  });
+  assert.deepEqual(seen, ["https://example.com/mcp"]);
+  assert.equal("error" in listed, true);
+  if (!("error" in listed)) return;
+  assert.match(listed.error, /redirected/);
+  assert.equal(listed.error.includes(TOKEN), false);
+  assert.equal(listed.error.includes("evil.example"), false);
+});
+
+function assignedToRemote(
+  tools: { remoteName: string; title: string; description: string; parameters: { type: "object"; properties: Record<string, { type: string; description?: string }>; required: string[] } }[],
+) {
+  return tools.map((tool) => ({
+    name: tool.remoteName,
+    title: tool.title,
+    description: tool.description,
+    inputSchema: tool.parameters,
+  }));
+}

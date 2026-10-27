@@ -2,12 +2,14 @@ import { ActionIcon, Alert, Box, Center, Code, Loader, ScrollArea, Stack, Tabs, 
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { toolMcpClosed } from "../../tools/select";
+import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
 import { api, messageOf } from "../api";
 import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
-import { IntxShell } from "../shell/IntxShell";
+import { IntxShell, type ToolListKind } from "../shell/IntxShell";
 import { InstanceSettings, type InstanceField, type InstanceValues } from "./InstanceSettings";
+import { McpServerTools, McpToolTest } from "./McpTools";
 import { PrivateToolSettings, ToolSettings } from "./ToolSettings";
 import { ToolTest } from "./ToolTest";
 
@@ -29,6 +31,14 @@ type AdminTool = {
   secrets: string[];
   private: boolean;
 };
+
+function toolKind(tool: AdminTool): ToolListKind | null {
+  if (tool.pluginKey === "http_request") return "api";
+  if (tool.pluginKey === "postgres") return "pg";
+  if (tool.pluginKey === MCP_PLUGIN_KEY) return "mcp";
+  if (tool.crafted) return "code";
+  return null;
+}
 
 type ToolTurnBody = {
   tool: AdminTool;
@@ -277,6 +287,8 @@ export function ToolsPage({
 
   const selected = tools.find((tool) => tool.key === selectedKey) ?? null;
   const hasCode = Boolean(selected && selected.code.trim().length > 0);
+  const mcpServer = selected?.pluginKey === MCP_PLUGIN_KEY && Boolean(selected.pluginName);
+  const mcpReload = mcpServer ? `${selected.key}:${JSON.stringify(selected.settings)}` : "";
 
   return (
     <IntxShell
@@ -289,6 +301,7 @@ export function ToolsPage({
         name: tool.name,
         enabled: tool.enabled,
         running: runningByKey[tool.key] === true,
+        kind: toolKind(tool),
       }))}
       loadingTools={!loaded}
       selectedToolKey={selectedKey}
@@ -312,6 +325,14 @@ export function ToolsPage({
             <Box className="intx-interface-stage">
               {selected.instance && !selected.pluginName ? (
                 <EmptyBody picture="tool" sentence="This plugin is no longer installed." />
+              ) : mcpServer ? (
+                <McpServerTools
+                  key={mcpReload}
+                  toolKey={selected.key}
+                  name={selected.name}
+                  description={selected.description}
+                  reloadKey={mcpReload}
+                />
               ) : hasCode ? (
                 <ScrollArea type="auto" offsetScrollbars>
                   <Stack gap="md">
@@ -362,7 +383,11 @@ export function ToolsPage({
                 </div>
                 {selected.private ? null : (
                 <Tabs.Panel value="test" className="intx-interface-tab">
-                  <ToolTest key={selected.key} toolKey={selected.key} parameters={selected.parameters} />
+                  {mcpServer ? (
+                    <McpToolTest key={mcpReload} toolKey={selected.key} reloadKey={mcpReload} />
+                  ) : (
+                    <ToolTest key={selected.key} toolKey={selected.key} parameters={selected.parameters} />
+                  )}
                 </Tabs.Panel>
                 )}
                 {editing && selected.crafted ? (
@@ -430,7 +455,7 @@ export function ToolsPage({
                   ? "No tools yet."
                   : "Select a tool."
                 : tools.length === 0
-                  ? "Create a code tool, an API tool, or a PG tool."
+                  ? "Create a code tool, an API tool, a PG tool, or an MCP tool."
                   : "Select a tool to enable it for this deployment."
             }
           />

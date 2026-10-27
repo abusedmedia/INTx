@@ -1,9 +1,19 @@
 import { Button, Code, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { api, messageOf } from "../api";
 import { argsFromTestInput, prettyTestOutput, type TestParameters } from "./test-input";
 
-export function ToolTest({ toolKey, parameters }: { toolKey: string; parameters: TestParameters }) {
+export function ToolTest({
+  toolKey,
+  parameters,
+  callName,
+  leading,
+}: {
+  toolKey: string;
+  parameters: TestParameters;
+  callName?: string;
+  leading?: ReactNode;
+}) {
   const names = Object.keys(parameters.properties);
   const [text, setText] = useState<Record<string, string>>({});
   const [flags, setFlags] = useState<Record<string, boolean>>({});
@@ -23,7 +33,7 @@ export function ToolTest({ toolKey, parameters }: { toolKey: string; parameters:
     try {
       const body = await api<{ output: string }>(`/api/admin/tools/${toolKey}/test`, {
         method: "POST",
-        body: JSON.stringify({ input: built.args }),
+        body: JSON.stringify(callName ? { name: callName, input: built.args } : { input: built.args }),
       });
       setOutput(prettyTestOutput(body.output));
     } catch (err) {
@@ -37,6 +47,7 @@ export function ToolTest({ toolKey, parameters }: { toolKey: string; parameters:
   return (
     <ScrollArea type="auto" offsetScrollbars className="intx-aside-settings">
       <Stack gap="md" p="sm">
+        {leading}
         {names.length === 0 ? (
           <Text size="sm" c="dimmed">
             This tool takes no arguments.

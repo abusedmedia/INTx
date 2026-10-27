@@ -9,16 +9,17 @@ Instantiable tools are created from **New tool**:
 - **New Code Tool** stores a record. The Build chat revises it. The Worker Loader runs its source in a separate Worker. That Worker receives the arguments and the named `TOOL_` secret values, and returns JSON. It has no other `env`, no D1, and no session. It can call fetch for an http or https URL. Do not `eval` that source in this process.
 - **New API Tool** saves an instance of `http-request`. The host stays fixed. A `{name}` in the path, query, or body is an argument. Secrets are a list. Each name starts with `HTTP_`, and the value is sent on that header.
 - **New PG Tool** saves an instance of `postgres`. It names one connection, a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`.
+- **New MCP Tool** saves an instance of `mcp_server`. It names an https URL. When the server asks for a bearer token, it names one Worker secret that starts with `MCP_`. A turn lists that server's tools, up to 40, and the model calls those. Test calls one of them.
 
-Each instance gets a generated id. The id is not shown and is not edited. The model calls that id. The list shows the name. The template's own id is not offered.
+Each instance gets a generated id. The id is not shown and is not edited. The model calls that id. An MCP server is selected as one tool, and the model calls the tools that server lists. The list shows the name. The template's own id is not offered.
 
-Private tools are INTx Agents (`intx_agents`) and INTx Store (`intx_store`). They are not created from the menu. Their settings are read only. Neither is exposed to MCP. INTx Agents creates an agent and starts a turn for the person who called it. The Worker handles that call the same way it handles INTx Store.
+Private tools are INTx Agents (`intx_agents`) and INTx Store (`intx_store`). They are not created from the menu. Their settings are read only. Neither is exposed to MCP. INTx Agents creates an agent and starts a turn for the person who called it. The Worker handles that call the same way it handles INTx Store. An agent's private SQLite database is not a tool in this folder. The turn calls it on that agent object. The chat table is created with that object, and the model cannot change or drop it.
 
-A code tool's sidebar has Build, Test, and Settings. An API tool and a PG tool have Test and Settings. A private tool has Settings only.
+A code tool's sidebar has Build, Test, and Settings. An API tool, a PG tool, and an MCP server have Test and Settings. A private tool has Settings only.
 
 ## What a folder is for
 
-`http-request/` and `postgres/` are the instantiable templates. `agents/` and `interface-store/` are private. Do not add a folder for a capability a code tool or an API tool can cover.
+`http-request/`, `postgres/`, and `mcp/` are the instantiable templates. `agents/` and `interface-store/` are private. Do not add a folder for a capability a code tool, an API tool, or an MCP server can cover.
 
 | Field | Role |
 | --- | --- |

@@ -1,7 +1,7 @@
 import { Button, Code, Group, Modal, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { fieldsFromSchema, type ResponseFieldType } from "../../response-model";
-import { MAX_INTERFACE_NAME } from "../../worker/interface-source";
+import { MAX_INTERFACE_NAME } from "../../worker/interfaces/interface-source";
 
 const TYPE_LABEL: Record<ResponseFieldType, string> = {
   string: "Text",

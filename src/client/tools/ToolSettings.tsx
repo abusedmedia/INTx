@@ -1,7 +1,7 @@
 import { Button, Group, Modal, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { CODE_SECRET_PREFIX } from "../../tools/types";
-import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/crafted-source";
+import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 
 export function ToolSettings({
   name: savedName,

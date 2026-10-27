@@ -11,7 +11,7 @@ import {
   interfaceAppDoc,
   interfaceSrcDoc,
   type InterfaceTokens,
-} from "../../worker/interface-source";
+} from "../../worker/interfaces/interface-source";
 import { api, messageOf } from "../api";
 import { useAccent } from "../theme/AccentProvider";
 

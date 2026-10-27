@@ -1,6 +1,6 @@
 import { Button, Group, Modal, NativeSelect, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
-import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/crafted-source";
+import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 
 export type InstanceField = {
   type: "choice" | "string" | "text" | "secret" | "secrets" | "headers" | "url";
@@ -147,7 +147,11 @@ export function InstanceSettings({
               {showMcp ? (
                 <Switch
                   label="MCP"
-                  description="External clients can call this instance. Off until you turn it on, and the instance must also be enabled."
+                  description={
+                    pluginName === "MCP server"
+                      ? "External clients can call the tools this server lists. Off until you turn it on, and the server must also be enabled."
+                      : "External clients can call this instance. Off until you turn it on, and the instance must also be enabled."
+                  }
                   checked={mcpEnabled}
                   disabled={locked}
                   onChange={(event) => void onToggleMcp(event.currentTarget.checked)}

@@ -36,7 +36,7 @@ import {
   MAX_SKILL_DESCRIPTION,
   MAX_SKILL_NAME,
   normalizeSkillPath,
-} from "../../worker/skills";
+} from "../../worker/skills/skills";
 
 type User = { email: string; name: string };
 
