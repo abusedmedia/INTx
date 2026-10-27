@@ -1,0 +1,129 @@
+export type ToolInstanceRecord = {
+  key: string;
+  pluginKey: string;
+  name: string;
+  description: string;
+  settings: string;
+  enabled: boolean;
+  mcpEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type InstanceRow = {
+  key: string;
+  plugin_key: string;
+  name: string;
+  description: string;
+  settings: string;
+  enabled: number;
+  mcp_enabled: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listToolInstances(env: Env): Promise<ToolInstanceRecord[]> {
+  const result = await env.DB.prepare(
+    `SELECT key, plugin_key, name, description, settings, enabled, mcp_enabled, created_at, updated_at
+     FROM tool_instances
+     ORDER BY name, key`,
+  ).all<InstanceRow>();
+  return result.results.map(instanceFromRow);
+}
+
+export async function readToolInstance(env: Env, key: string): Promise<ToolInstanceRecord | null> {
+  const row = await env.DB.prepare(
+    `SELECT key, plugin_key, name, description, settings, enabled, mcp_enabled, created_at, updated_at
+     FROM tool_instances
+     WHERE key = ?`,
+  )
+    .bind(key)
+    .first<InstanceRow>();
+  return row ? instanceFromRow(row) : null;
+}
+
+export async function insertToolInstance(
+  env: Env,
+  instance: { key: string; pluginKey: string; name: string; description: string; settings: string },
+): Promise<void> {
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO tool_instances (key, plugin_key, name, description, settings, enabled, mcp_enabled, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)`,
+  )
+    .bind(instance.key, instance.pluginKey, instance.name, instance.description, instance.settings, now, now)
+    .run();
+}
+
+export async function writeToolInstance(
+  env: Env,
+  key: string,
+  next: { key: string; name: string; description: string; settings: string },
+): Promise<boolean> {
+  const existing = await env.DB.prepare("SELECT key FROM tool_instances WHERE key = ?").bind(key).first<{ key: string }>();
+  if (!existing) return false;
+  const now = new Date().toISOString();
+  if (next.key === key) {
+    const result = await env.DB.prepare(
+      "UPDATE tool_instances SET name = ?, description = ?, settings = ?, updated_at = ? WHERE key = ?",
+    )
+      .bind(next.name, next.description, next.settings, now, key)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
+  }
+  try {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE agent_tools SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
+      env.DB.prepare("UPDATE interface_tools SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
+      env.DB.prepare("UPDATE group_tools SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
+      env.DB.prepare(
+        "UPDATE tool_instances SET key = ?, name = ?, description = ?, settings = ?, updated_at = ? WHERE key = ?",
+      ).bind(next.key, next.name, next.description, next.settings, now, key),
+    ]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/UNIQUE constraint failed/i.test(message)) return false;
+    throw error;
+  }
+  return true;
+}
+
+export async function writeInstanceEnabled(env: Env, key: string, enabled: boolean): Promise<boolean> {
+  const result = await env.DB.prepare("UPDATE tool_instances SET enabled = ?, updated_at = ? WHERE key = ?")
+    .bind(enabled ? 1 : 0, new Date().toISOString(), key)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+export async function writeInstanceMcp(env: Env, key: string, mcpEnabled: boolean): Promise<boolean> {
+  const result = await env.DB.prepare("UPDATE tool_instances SET mcp_enabled = ?, updated_at = ? WHERE key = ?")
+    .bind(mcpEnabled ? 1 : 0, new Date().toISOString(), key)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+export async function deleteToolInstanceRow(env: Env, key: string): Promise<boolean> {
+  const existing = await env.DB.prepare("SELECT key FROM tool_instances WHERE key = ?").bind(key).first<{ key: string }>();
+  if (!existing) return false;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM agent_tools WHERE tool_key = ?").bind(key),
+    env.DB.prepare("DELETE FROM interface_tools WHERE tool_key = ?").bind(key),
+    env.DB.prepare("DELETE FROM group_tools WHERE tool_key = ?").bind(key),
+    env.DB.prepare("DELETE FROM tool_instances WHERE key = ?").bind(key),
+  ]);
+  return true;
+}
+
+function instanceFromRow(row: InstanceRow): ToolInstanceRecord {
+  return {
+    key: row.key,
+    pluginKey: row.plugin_key,
+    name: row.name,
+    description: row.description,
+    settings: row.settings,
+    enabled: row.enabled === 1,
+    mcpEnabled: row.mcp_enabled === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}

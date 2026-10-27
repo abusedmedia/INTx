@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>INTx options</title>
+  </head>
+  <body>
+    <main class="intx-ext-options">
+      <h1>INTx deployment</h1>
+      <p>The side panel runs the client for this address. Use https, or http://localhost while developing.</p>
+      <form id="origin-form">
+        <label>
+          Address
+          <input id="origin" name="origin" type="url" placeholder="https://example.workers.dev" required />
+        </label>
+        <button type="submit">Save</button>
+      </form>
+      <p id="status" class="intx-ext-status" role="status"></p>
+    </main>
+    <script type="module" src="./options.ts"></script>
+  </body>
+</html>

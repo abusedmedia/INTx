@@ -1,0 +1,686 @@
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Center,
+  Checkbox,
+  Code,
+  Collapse,
+  Group,
+  Loader,
+  Paper,
+  ScrollArea,
+  Stack,
+  Text,
+  UnstyledButton,
+} from "@mantine/core";
+import { IconCheck, IconCopy, IconGitFork, IconMicrophone, IconX } from "@tabler/icons-react";
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
+import { slashSkills } from "../../worker/skills";
+import { api } from "../api";
+import { EmptyBody } from "../shell/EmptyBody";
+import { isJsonObjectText, readWidgetReply, replyPlainText } from "../../widgets/registry";
+import { renderChatWidget } from "../../widgets/render";
+import { TextWidget } from "../../widgets/text/TextWidget";
+import { InterfaceReply } from "./InterfaceReply";
+import { ChatMessageText, MentionTextarea } from "./MentionTextarea";
+import type { MentionItem } from "./mentions";
+import { clipboardImages, pasteImageError } from "./paste-image";
+import { absoluteTime, relativeTime } from "./relative-time";
+
+export type ChatStep = { name: string; arguments: string; result: string; note: string };
+
+export type ChatActivity = {
+  thought: string;
+  steps: ChatStep[];
+  status: string;
+};
+
+export const EMPTY_CHAT_ACTIVITY: ChatActivity = {
+  thought: "",
+  steps: [],
+  status: "Thinking…",
+};
+
+type PastedImage = { id: string; file: File; url: string };
+
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+  steps?: ChatStep[];
+  thought?: string;
+};
+
+type ChatPanelProps = {
+  messages: ChatMessage[];
+  loading?: boolean;
+  busy: boolean;
+  activity?: ChatActivity | null;
+  onSend: (content: string) => Promise<void>;
+  onFork?: (messageId: string) => Promise<void>;
+  onClear?: () => Promise<void>;
+  onError: (message: string | null) => void;
+  placeholder?: string;
+  emptyLabel?: string;
+  emptyPicture?: "agent" | "interface";
+  useSkills?: boolean;
+  useInterfaces?: boolean;
+};
+
+export function ChatPanel({
+  messages,
+  loading = false,
+  busy,
+  activity = null,
+  onSend,
+  onFork,
+  onClear,
+  onError,
+  placeholder = "Ask something… Type @ for an app, or / for a skill",
+  emptyLabel = "Send a message to start the conversation.",
+  emptyPicture,
+  useSkills = false,
+  useInterfaces = false,
+}: ChatPanelProps) {
+  const [skillMentions, setSkillMentions] = useState<MentionItem[]>([]);
+  const [interfaceMentions, setInterfaceMentions] = useState<MentionItem[]>([]);
+  const [draft, setDraft] = useState("");
+  const [pasted, setPasted] = useState<PastedImage[]>([]);
+  const [now, setNow] = useState(() => Date.now());
+  const [recording, setRecording] = useState(false);
+  const [dictating, setDictating] = useState(false);
+  const [sendDictation, setSendDictation] = useState(true);
+  const [confirmingClear, setConfirmingClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const draftRef = useRef(draft);
+  const sendDictationRef = useRef(sendDictation);
+  const busyRef = useRef(busy);
+  const clearingRef = useRef(false);
+  const pastedRef = useRef<PastedImage[]>([]);
+  pastedRef.current = pasted;
+  draftRef.current = draft;
+  sendDictationRef.current = sendDictation;
+  busyRef.current = busy;
+  const waiting = busy && messages[messages.length - 1]?.role !== "assistant";
+  const live = waiting ? activity : null;
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: live ? "auto" : "smooth" });
+  }, [messages, busy, live]);
+
+  useEffect(() => {
+    if (!useSkills) return;
+    let cancel = false;
+    api<{ skills: { id: string; name: string; role: "owner" | "member"; updatedAt: string }[] }>("/api/skills")
+      .then((body) => {
+        if (cancel) return;
+        setSkillMentions(
+          slashSkills(body.skills).map((skill) => ({
+            id: skill.id,
+            label: skill.name,
+            note: skill.role === "member" ? "Shared" : undefined,
+          })),
+        );
+      })
+      .catch(() => {
+        if (!cancel) setSkillMentions([]);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [useSkills]);
+
+  useEffect(() => {
+    if (!useInterfaces) return;
+    let cancel = false;
+    api<{ interfaces: { id: string; name: string; kind?: string; role?: string }[] }>("/api/interfaces")
+      .then((body) => {
+        if (!cancel) {
+          setInterfaceMentions(
+            body.interfaces.map((item) => ({
+              id: item.id,
+              label: item.name,
+              note: item.kind === "code" ? "Built in" : item.role === "member" ? "Shared" : undefined,
+            })),
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancel) setInterfaceMentions([]);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [useInterfaces]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (clearingRef.current) return;
+    if (busy || messages.length === 0) setConfirmingClear(false);
+  }, [busy, messages.length]);
+
+  useEffect(
+    () => () => {
+      for (const image of pastedRef.current) URL.revokeObjectURL(image.url);
+    },
+    [],
+  );
+
+  async function sendContent(content: string) {
+    const trimmed = content.trim();
+    if (!trimmed || busyRef.current) return;
+    setDraft("");
+    try {
+      await onSend(trimmed);
+    } catch {
+      setDraft(trimmed);
+    }
+  }
+
+  async function toggleDictate() {
+    if (dictating || busy) return;
+    if (recording) {
+      recorderRef.current?.stop();
+      return;
+    }
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      onError("Allow microphone access to dictate.");
+      return;
+    }
+
+    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "";
+    let recorder: MediaRecorder;
+    try {
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      onError("This browser could not start a recording.");
+      return;
+    }
+    recordChunksRef.current = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) recordChunksRef.current.push(event.data);
+    };
+    recorder.onstop = () => {
+      stream.getTracks().forEach((track) => track.stop());
+      setRecording(false);
+      const blob = new Blob(recordChunksRef.current, { type: recorder.mimeType || mimeType });
+      void transcribeRecording(blob);
+    };
+    recorderRef.current = recorder;
+    recorder.start();
+    setRecording(true);
+    onError(null);
+  }
+
+  async function transcribeRecording(blob: Blob) {
+    if (blob.size < 1) {
+      onError("The recording was empty.");
+      return;
+    }
+    setDictating(true);
+    onError(null);
+    try {
+      const form = new FormData();
+      form.append("audio", blob, "dictation.webm");
+      const response = await fetch("/api/dictate", { method: "POST", body: form });
+      const body = (await response.json().catch(() => ({}))) as { text?: string; error?: string };
+      if (!response.ok) throw new Error(body.error ?? `Request failed (${response.status})`);
+      const text = body.text?.trim() ?? "";
+      if (!text) throw new Error("No speech was detected.");
+      const current = draftRef.current.trim();
+      const next = current ? `${current} ${text}` : text;
+      if (sendDictationRef.current) {
+        setDraft("");
+        await sendContent(next);
+      } else {
+        setDraft(next);
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setDictating(false);
+    }
+  }
+
+  function rememberImage(file: File) {
+    const image = { id: crypto.randomUUID(), file, url: URL.createObjectURL(file) };
+    setPasted((current) => [...current, image]);
+  }
+
+  function forgetImage(id: string) {
+    const image = pastedRef.current.find((item) => item.id === id);
+    if (image) URL.revokeObjectURL(image.url);
+    setPasted((current) => current.filter((item) => item.id !== id));
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLFormElement>) {
+    const files = clipboardImages(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    if (busy || dictating || recording) return;
+    const accepted: File[] = [];
+    let problem: string | null = null;
+    for (const file of files) {
+      const next = pasteImageError(file);
+      if (next) problem ??= next;
+      else accepted.push(file);
+    }
+    onError(problem);
+    for (const file of accepted) rememberImage(file);
+  }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await sendContent(draft);
+  }
+
+  async function clearMessages() {
+    if (!onClear || clearingRef.current) return;
+    clearingRef.current = true;
+    setClearing(true);
+    onError(null);
+    try {
+      await onClear();
+      setConfirmingClear(false);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "The messages could not be cleared.");
+    } finally {
+      clearingRef.current = false;
+      setClearing(false);
+    }
+  }
+
+  const showPicture = Boolean(emptyPicture) && !loading && messages.length === 0;
+
+  return (
+    <Box className="intx-chat-panel">
+      {showPicture ? <EmptyBody picture={emptyPicture ?? "agent"} sentence={emptyLabel} /> : null}
+      {showPicture ? null : (
+      <ScrollArea flex={1} p="lg" type="auto">
+        {loading ? (
+          <Center py="xl">
+            <Loader size="sm" />
+          </Center>
+        ) : null}
+        {!loading && messages.length === 0 ? (
+          <Text c="dimmed" size="sm">
+            {emptyLabel}
+          </Text>
+        ) : null}
+        <Stack gap="sm">
+          {messages.map((message) => (
+            <Group key={message.id} justify={message.role === "user" ? "flex-end" : "flex-start"}>
+              <Stack
+                gap={6}
+                className={isInterfaceReply(message) ? "intx-bubble intx-bubble--interface" : "intx-bubble"}
+              >
+                {message.role === "assistant" ? <ChatThought thought={message.thought ?? ""} /> : null}
+                {message.role === "assistant" ? <ChatSteps steps={message.steps ?? []} /> : null}
+                <Paper
+                  p="sm"
+                  radius="md"
+                  withBorder
+                  bg={message.role === "user" ? "var(--mantine-primary-color-0)" : "white"}
+                  style={message.role === "user" ? { borderColor: "var(--mantine-primary-color-2)" } : undefined}
+                >
+                  <MessageBody
+                    message={message}
+                    skills={useSkills ? skillMentions : undefined}
+                    interfaces={useInterfaces ? interfaceMentions : undefined}
+                  />
+                </Paper>
+                {message.role === "assistant" ? (
+                  <MessageActions
+                    message={message}
+                    now={now}
+                    onFork={onFork}
+                    onError={onError}
+                  />
+                ) : null}
+              </Stack>
+            </Group>
+          ))}
+          {live ? (
+            <LiveTurn activity={live} />
+          ) : waiting ? (
+            <Group justify="flex-start">
+              <Paper p="sm" radius="md" withBorder bg="white">
+                <Text c="dimmed" size="sm">
+                  Thinking…
+                </Text>
+              </Paper>
+            </Group>
+          ) : null}
+          <Box ref={chatEndRef} />
+        </Stack>
+      </ScrollArea>
+      )}
+
+      <Paper
+        p="md"
+        radius={0}
+        withBorder
+        style={{ borderInline: "none", borderBottom: "none" }}
+        component="form"
+        onSubmit={(event) => void onSubmit(event)}
+        onPaste={onPaste}
+      >
+        <Stack gap="sm">
+          {pasted.length > 0 ? (
+            <Group gap="xs" wrap="wrap" aria-label="Pasted images">
+              {pasted.map((image, index) => (
+                <Box key={image.id} className="intx-chat-paste">
+                  <img className="intx-chat-paste-image" src={image.url} alt={`Pasted image ${index + 1}`} />
+                  <ActionIcon
+                    type="button"
+                    className="intx-chat-paste-remove"
+                    variant="filled"
+                    color="dark"
+                    size={16}
+                    radius="xl"
+                    aria-label={`Remove image ${index + 1}`}
+                    onClick={() => forgetImage(image.id)}
+                  >
+                    <IconX size={10} stroke={2} />
+                  </ActionIcon>
+                </Box>
+              ))}
+            </Group>
+          ) : null}
+          <MentionTextarea
+            value={draft}
+            onChange={setDraft}
+            placeholder={placeholder}
+            disabled={busy || dictating}
+            skills={useSkills ? skillMentions : undefined}
+            interfaces={useInterfaces ? interfaceMentions : undefined}
+          />
+          <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+            <Group gap="sm" align="center">
+              <Checkbox
+                label="Send dictation"
+                checked={sendDictation}
+                onChange={(event) => setSendDictation(event.currentTarget.checked)}
+              />
+              {onClear && messages.length > 0 ? (
+                confirmingClear ? (
+                  <Group gap={4}>
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      color="red"
+                      size="xs"
+                      loading={clearing}
+                      disabled={busy}
+                      onClick={() => void clearMessages()}
+                    >
+                      Clear messages
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      color="gray"
+                      size="xs"
+                      disabled={clearing}
+                      onClick={() => setConfirmingClear(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </Group>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    color="gray"
+                    size="xs"
+                    disabled={busy || recording || dictating}
+                    onClick={() => setConfirmingClear(true)}
+                  >
+                    Clear
+                  </Button>
+                )
+              ) : null}
+            </Group>
+            <Group gap="sm">
+              <Button
+                type="button"
+                variant={recording ? "filled" : "default"}
+                color={recording ? "red" : "gray"}
+                loading={dictating}
+                disabled={busy}
+                leftSection={<IconMicrophone size={16} stroke={1.5} />}
+                onClick={() => void toggleDictate()}
+              >
+                {recording ? "Stop" : "Dictate"}
+              </Button>
+              <Button type="submit" disabled={busy || dictating || recording || !draft.trim()}>
+                Send
+              </Button>
+            </Group>
+          </Group>
+        </Stack>
+      </Paper>
+    </Box>
+  );
+}
+
+function MessageActions({
+  message,
+  now,
+  onFork,
+  onError,
+}: {
+  message: ChatMessage;
+  now: number;
+  onFork?: (messageId: string) => Promise<void>;
+  onError: (message: string | null) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [forking, setForking] = useState(false);
+  const copiedTimer = useRef<number | null>(null);
+  const forkingRef = useRef(false);
+  const label = relativeTime(message.createdAt, now);
+  const exact = absoluteTime(message.createdAt);
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
+
+  async function copyText() {
+    try {
+      await navigator.clipboard.writeText(replyPlainText(message.content));
+    } catch {
+      onError("The message could not be copied.");
+      return;
+    }
+    setCopied(true);
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => {
+      copiedTimer.current = null;
+      setCopied(false);
+    }, 1500);
+  }
+
+  async function forkChat() {
+    if (!onFork || forkingRef.current) return;
+    forkingRef.current = true;
+    setForking(true);
+    onError(null);
+    try {
+      await onFork(message.id);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "The conversation could not be forked.");
+    } finally {
+      forkingRef.current = false;
+      setForking(false);
+    }
+  }
+
+  return (
+    <Box className="intx-message-actions">
+      <Group
+        className="intx-message-actions-inner"
+        gap={6}
+        wrap="nowrap"
+        align="center"
+        role="group"
+        aria-label="Message actions"
+      >
+        <ActionIcon
+          type="button"
+          variant="subtle"
+          color={copied ? "teal" : "gray"}
+          size="sm"
+          aria-label={copied ? "Copied" : "Copy text"}
+          onClick={() => void copyText()}
+        >
+          {copied ? <IconCheck size={15} stroke={1.5} /> : <IconCopy size={15} stroke={1.5} />}
+        </ActionIcon>
+        {onFork ? (
+          <ActionIcon
+            type="button"
+            variant="subtle"
+            color="gray"
+            size="sm"
+            aria-label="Fork conversation"
+            loading={forking}
+            onClick={() => void forkChat()}
+          >
+            <IconGitFork size={15} stroke={1.5} />
+          </ActionIcon>
+        ) : null}
+        {label ? (
+          <Text size="xs" c="dimmed" title={exact || undefined} style={{ whiteSpace: "nowrap" }}>
+            <time dateTime={message.createdAt}>{label}</time>
+          </Text>
+        ) : null}
+      </Group>
+    </Box>
+  );
+}
+
+function isInterfaceReply(message: ChatMessage): boolean {
+  return message.role === "assistant" && readWidgetReply(message.content)?.type === "app";
+}
+
+function MessageBody({
+  message,
+  skills,
+  interfaces,
+}: {
+  message: ChatMessage;
+  skills?: MentionItem[];
+  interfaces?: MentionItem[];
+}) {
+  if (message.role === "assistant") {
+    const reply = readWidgetReply(message.content);
+    if (reply?.type === "app" && typeof reply.content === "string") {
+      return <InterfaceReply interfaceId={reply.content} input={reply.input ?? null} />;
+    }
+    const widget = reply ? renderChatWidget(reply) : null;
+    if (widget) return widget;
+    if (!isJsonObjectText(message.content)) return <TextWidget content={message.content} />;
+  }
+  return <ChatMessageText content={message.content} skills={skills} interfaces={interfaces} />;
+}
+
+function LiveTurn({ activity }: { activity: ChatActivity }) {
+  return (
+    <Group justify="flex-start">
+      <Stack gap={6} className="intx-bubble" aria-busy="true">
+        <ChatThought thought={activity.thought} />
+        <ChatSteps steps={activity.steps} />
+        <Paper p="sm" radius="md" withBorder bg="white">
+          <Group gap="xs" align="center">
+            <Box aria-hidden style={{ display: "flex" }}>
+              <Loader size={14} />
+            </Box>
+            <Text c="dimmed" size="sm" aria-live="polite">
+              {activity.status || "Thinking…"}
+            </Text>
+          </Group>
+        </Paper>
+      </Stack>
+    </Group>
+  );
+}
+
+function ChatThought({ thought }: { thought: string }) {
+  const [open, setOpen] = useState(true);
+  const text = thought.trim();
+  if (!text) return null;
+  return (
+    <Paper p="xs" radius="md" withBorder bg="var(--mantine-color-gray-0)">
+      <UnstyledButton onClick={() => setOpen((current) => !current)} aria-expanded={open}>
+        <Text size="xs" fw={600}>
+          Reasoning
+        </Text>
+      </UnstyledButton>
+      <Collapse expanded={open}>
+        <Text size="xs" c="dimmed" mt={4} style={{ whiteSpace: "pre-wrap" }}>
+          {text}
+        </Text>
+      </Collapse>
+    </Paper>
+  );
+}
+
+function ChatSteps({ steps }: { steps: ChatStep[] }) {
+  const [opened, setOpened] = useState<Record<number, boolean>>({});
+  if (steps.length === 0) return null;
+  return (
+    <Stack gap={6}>
+      {steps.map((step, index) => {
+        const open = opened[index] ?? true;
+        return (
+          <Paper key={`${step.name}-${index}`} p="xs" radius="md" withBorder bg="var(--mantine-color-gray-0)">
+            <UnstyledButton
+              onClick={() => setOpened((current) => ({ ...current, [index]: !open }))}
+              aria-expanded={open}
+            >
+              <Text size="xs" fw={600}>
+                {step.name}
+              </Text>
+            </UnstyledButton>
+            <Collapse expanded={open}>
+              {step.note ? (
+                <Text size="xs" c="dimmed" mt={4} style={{ whiteSpace: "pre-wrap" }}>
+                  {step.note}
+                </Text>
+              ) : null}
+              {step.arguments && step.arguments !== "{}" ? (
+                <Code block fz="xs" mt={4}>
+                  {step.arguments}
+                </Code>
+              ) : null}
+              <Code block fz="xs" mt={4}>
+                {step.result}
+              </Code>
+            </Collapse>
+          </Paper>
+        );
+      })}
+    </Stack>
+  );
+}

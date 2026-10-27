@@ -1,0 +1,268 @@
+import { readPartialThought } from "./llm-reasoning.ts";
+
+export type SseMessage = { event: string; raw: string };
+
+export function takeSseEvents(buffer: string): { events: SseMessage[]; rest: string } {
+  const normalized = buffer.replace(/\r\n/g, "\n");
+  const parts = normalized.split("\n\n");
+  const rest = parts.pop() ?? "";
+  const events: SseMessage[] = [];
+  for (const part of parts) {
+    if (!part.trim()) continue;
+    let event = "message";
+    const data: string[] = [];
+    for (const line of part.split("\n")) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    }
+    if (data.length === 0) continue;
+    events.push({ event, raw: data.join("\n") });
+  }
+  return { events, rest };
+}
+
+export async function readSseStream(
+  stream: ReadableStream<Uint8Array>,
+  onEvent: (event: string, data: unknown) => void,
+): Promise<void> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const emit = (chunk: string) => {
+    buffer += chunk;
+    const taken = takeSseEvents(buffer);
+    buffer = taken.rest;
+    for (const item of taken.events) {
+      if (item.raw === "[DONE]") continue;
+      try {
+        onEvent(item.event, JSON.parse(item.raw) as unknown);
+      } catch (error) {
+        if (error instanceof SyntaxError) continue;
+        throw error;
+      }
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      emit(decoder.decode(value, { stream: true }));
+    }
+    emit(decoder.decode());
+    emit("\n\n");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function streamSource(value: unknown): ReadableStream<Uint8Array> | null {
+  if (typeof Response !== "undefined" && value instanceof Response) return value.body;
+  if (value && typeof value === "object" && "getReader" in value && typeof value.getReader === "function") {
+    return value as ReadableStream<Uint8Array>;
+  }
+  return null;
+}
+
+export function streamErrorMessage(event: string, data: unknown): string | null {
+  if (!data || typeof data !== "object") return event === "error" ? "The model stream failed." : null;
+  const record = data as Record<string, unknown>;
+  const type = typeof record.type === "string" ? record.type : event;
+  if (type !== "error" && type !== "response.failed") return null;
+  return errorText(record.response) || errorText(record.error) || errorText(record) || "The model stream failed.";
+}
+
+function errorText(value: unknown): string {
+  if (typeof value === "string" && value.trim()) return value.trim().slice(0, 300);
+  if (!value || typeof value !== "object") return "";
+  const record = value as Record<string, unknown>;
+  if (typeof record.message === "string" && record.message.trim()) return record.message.trim().slice(0, 300);
+  if (record.error && record.error !== value) return errorText(record.error);
+  return "";
+}
+
+export function noteAnthropicEvent(
+  blocks: Array<Record<string, unknown> | undefined>,
+  event: string,
+  data: unknown,
+): string | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  const type = typeof record.type === "string" ? record.type : event;
+  if (type === "content_block_start" && record.content_block && typeof record.content_block === "object") {
+    const index = typeof record.index === "number" ? record.index : blocks.length;
+    blocks[index] = { ...(record.content_block as Record<string, unknown>) };
+    return anthropicThought(blocks);
+  }
+  if (type !== "content_block_delta" || !record.delta || typeof record.delta !== "object") return null;
+  const index = typeof record.index === "number" ? record.index : Math.max(0, blocks.length - 1);
+  const block = blocks[index] ?? {};
+  const delta = record.delta as Record<string, unknown>;
+  const deltaType = typeof delta.type === "string" ? delta.type : "";
+  if (deltaType === "thinking_delta" && typeof delta.thinking === "string") {
+    block.type = "thinking";
+    block.thinking = `${typeof block.thinking === "string" ? block.thinking : ""}${delta.thinking}`;
+  } else if (deltaType === "signature_delta" && typeof delta.signature === "string") {
+    block.signature = `${typeof block.signature === "string" ? block.signature : ""}${delta.signature}`;
+  } else if (deltaType === "text_delta" && typeof delta.text === "string") {
+    if (typeof block.type !== "string") block.type = "text";
+    block.text = `${typeof block.text === "string" ? block.text : ""}${delta.text}`;
+  } else if (deltaType === "input_json_delta" && typeof delta.partial_json === "string") {
+    block.input_json = `${typeof block.input_json === "string" ? block.input_json : ""}${delta.partial_json}`;
+  } else {
+    return null;
+  }
+  blocks[index] = block;
+  return anthropicThought(blocks);
+}
+
+export function anthropicContentBlocks(blocks: Array<Record<string, unknown> | undefined>): unknown[] {
+  const content: unknown[] = [];
+  for (const block of blocks) {
+    if (!block) continue;
+    if (block.type === "tool_use") {
+      content.push({
+        type: "tool_use",
+        id: typeof block.id === "string" ? block.id : "",
+        name: typeof block.name === "string" ? block.name : "",
+        input: parseInput(block.input_json),
+      });
+      continue;
+    }
+    if ("input_json" in block) {
+      const rest: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(block)) {
+        if (key !== "input_json") rest[key] = value;
+      }
+      content.push(rest);
+      continue;
+    }
+    content.push(block);
+  }
+  return content;
+}
+
+export async function readAnthropicBlocks(
+  stream: ReadableStream<Uint8Array>,
+  onThought?: (thought: string) => void,
+): Promise<unknown[]> {
+  const blocks: Array<Record<string, unknown> | undefined> = [];
+  let last = "";
+  await readSseStream(stream, (event, data) => {
+    const error = streamErrorMessage(event, data);
+    if (error) throw new Error(error);
+    const thought = noteAnthropicEvent(blocks, event, data);
+    if (!thought || thought === last) return;
+    last = thought;
+    onThought?.(thought);
+  });
+  return anthropicContentBlocks(blocks);
+}
+
+export type ResponsesAccum = {
+  summary: string;
+  reasoning: string;
+  output?: unknown;
+  outputText?: unknown;
+  done: boolean;
+};
+
+export function noteResponsesEvent(state: ResponsesAccum, event: string, data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  const type = event !== "message" ? event : typeof record.type === "string" ? record.type : event;
+  if (type === "response.reasoning_summary_text.delta" && typeof record.delta === "string") {
+    state.summary += record.delta;
+  } else if (type === "response.reasoning_text.delta" && typeof record.delta === "string") {
+    state.reasoning += record.delta;
+  } else if (type === "response.reasoning_summary_text.done" && typeof record.text === "string") {
+    if (record.text.length >= state.summary.length) state.summary = record.text;
+  } else if (type === "response.completed" || type === "response.incomplete") {
+    const response =
+      record.response && typeof record.response === "object"
+        ? (record.response as Record<string, unknown>)
+        : record;
+    state.output = response.output;
+    state.outputText = response.output_text;
+    state.done = true;
+  } else {
+    return null;
+  }
+  return (state.reasoning || state.summary).trim();
+}
+
+export async function readResponsesStream(
+  stream: ReadableStream<Uint8Array>,
+  onThought?: (thought: string) => void,
+): Promise<{ output?: unknown; outputText?: unknown }> {
+  const state: ResponsesAccum = { summary: "", reasoning: "", done: false };
+  let last = "";
+  await readSseStream(stream, (event, data) => {
+    const error = streamErrorMessage(event, data);
+    if (error) throw new Error(error);
+    const thought = noteResponsesEvent(state, event, data);
+    if (!thought || thought === last) return;
+    last = thought;
+    onThought?.(thought);
+  });
+  if (!state.done) throw new Error("OpenAI returned an incomplete stream.");
+  return { output: state.output, outputText: state.outputText };
+}
+
+export type CloudflareAccum = {
+  response: string;
+  reasoning: string;
+  tool_calls?: unknown;
+};
+
+export function noteCloudflareChunk(state: CloudflareAccum, data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  if (typeof record.response === "string") state.response = mergeText(state.response, record.response);
+  if (typeof record.reasoning === "string") state.reasoning = mergeText(state.reasoning, record.reasoning);
+  if ("tool_calls" in record && record.tool_calls) state.tool_calls = record.tool_calls;
+  return readPartialThought(state.response, state.reasoning);
+}
+
+export async function readCloudflareStream(
+  stream: ReadableStream<Uint8Array>,
+  onThought?: (thought: string) => void,
+): Promise<CloudflareAccum> {
+  const state: CloudflareAccum = { response: "", reasoning: "" };
+  let last = "";
+  await readSseStream(stream, (event, data) => {
+    const error = streamErrorMessage(event, data);
+    if (error) throw new Error(error);
+    const thought = noteCloudflareChunk(state, data);
+    if (!thought || thought === last) return;
+    last = thought;
+    onThought?.(thought);
+  });
+  return state;
+}
+
+function anthropicThought(blocks: Array<Record<string, unknown> | undefined>): string {
+  const parts: string[] = [];
+  for (const block of blocks) {
+    if (block?.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()) {
+      parts.push(block.thinking.trim());
+    }
+  }
+  return parts.join("\n\n");
+}
+
+function parseInput(value: unknown): Record<string, unknown> {
+  if (typeof value !== "string" || !value.trim()) return {};
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function mergeText(current: string, next: string): string {
+  if (!next) return current;
+  if (next.length > current.length && next.startsWith(current)) return next;
+  return current + next;
+}

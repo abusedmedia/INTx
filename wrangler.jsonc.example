@@ -1,0 +1,73 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "intx",
+  "main": "./src/worker/index.ts",
+  "compatibility_date": "2026-10-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/auth/*", "/fixture/*", "/mcp", "/authorize", "/oauth/*", "/.well-known/*"]
+  },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "secrets": {
+    "required": [
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+      "SESSION_SECRET",
+      "ADMIN_EMAILS",
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY"
+    ]
+  },
+  // One Hyperdrive binding per Postgres instance. The binding name is the
+  // instance's connection setting, and it starts with POSTGRES_. The origin
+  // URL stays in Hyperdrive. A Worker secret of that name can hold the URL
+  // instead. Wrangler puts a .dev.vars name on the local Worker only when
+  // that name is also listed in secrets.required above. Add the name in the
+  // local wrangler.jsonc, which is gitignored. The value stays in .dev.vars.
+  // "hyperdrive": [
+  //   {
+  //     "binding": "POSTGRES_APP",
+  //     "id": "<HYPERDRIVE_ID>",
+  //     "localConnectionString": "postgres://user:password@localhost:5432/app"
+  //   }
+  // ],
+  "ai": {
+    "binding": "AI",
+    "remote": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "intx",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "PLATFORM_AGENT", "class_name": "PlatformAgent" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PlatformAgent"] }],
+  "worker_loaders": [{ "binding": "LOADER" }],
+  "workflows": [
+    {
+      "name": "intx-run",
+      "binding": "RUN_WORKFLOW",
+      "class_name": "RunWorkflow"
+    },
+    {
+      "name": "intx-agent-turn",
+      "binding": "AGENT_TURN",
+      "class_name": "TurnWorkflow"
+    }
+  ],
+  "vars": {
+    "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+  }
+}

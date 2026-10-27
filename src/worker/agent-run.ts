@@ -1,0 +1,415 @@
+import { acceptReply, ResponseModelError, schemaOf, type ResponseField, type ResponseSchema } from "../response-model.ts";
+import { INTERFACE_WIDGET } from "../widgets/interface/widget.ts";
+import { acceptWidgetReply, readWidgetReply, textWidgetReply } from "../widgets/registry.ts";
+import { allowedWidgetTypes } from "../widgets/access.ts";
+import { startAgentTurn } from "./agent-stub";
+import { buildAgentSystemPrompt } from "./chat-prompt";
+import { interfacePromptForMessages } from "./interfaces-db";
+import { skillPromptForMessages } from "./skills-db";
+import { AGENTS_KEY, runAgentsTool } from "./agents-tool";
+import { INTERFACE_STORE_KEY, runStore } from "./interface-store";
+import type { ChatStep } from "./chat-steps";
+import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "./llm-complete";
+import type { RunProgress } from "./run-progress";
+import { listToolsForAgent, pluginToLlmTool, runPlugin } from "./tools";
+import { listFunctionTools, readTriggers, type FunctionTool } from "./triggers-db";
+import { readRun } from "./runs-db";
+import { widgetTypesForUser } from "./widget-access";
+import { inputFromToolArguments, webhookUrlError } from "./triggers";
+
+const MAX_TOOL_STEPS = 5;
+const MAX_OUTPUT = 8000;
+const WAIT_LIMIT_MS = 14 * 60 * 1000;
+
+export type AgentRunTrigger = "chat" | "schedule" | "api" | "function";
+
+export type WebhookPayload = {
+  agentId: string;
+  runId: string;
+  trigger: AgentRunTrigger;
+  input: string;
+  output: string;
+  status: "done" | "error";
+  error: string | null;
+};
+
+export type TurnResult = {
+  text: string;
+  steps: ChatStep[];
+  thought: string;
+};
+
+export type InvokeResult = {
+  ran: boolean;
+  ok: boolean;
+  runId: string;
+  input: string;
+  output: string;
+  error: string | null;
+};
+
+type ConversationMessage = { role: "user" | "assistant"; content: string };
+
+export async function runTurn(
+  env: Env,
+  options: {
+    ownerId: string;
+    agentId: string;
+    instructions: string;
+    provider: string;
+    model: string;
+    responseModel?: ResponseField[];
+    messages: ConversationMessage[];
+    visited: string[];
+    skillUserId?: string;
+    onProgress?: (progress: RunProgress) => void;
+  },
+): Promise<TurnResult> {
+  const plugins = await listToolsForAgent(env, options.agentId);
+  const functions = await listFunctionTools(env, options.ownerId, options.visited);
+  const tools = [
+    ...plugins.map(pluginToLlmTool),
+    ...functions.map((fn) => ({
+      name: fn.name,
+      description: fn.description,
+      parameters: fn.parameters,
+    })),
+  ];
+  const displayNames = new Map<string, string>([
+    ...plugins.map((plugin) => [plugin.key, plugin.name] as const),
+    ...functions.map((fn) => [fn.name, fn.agentName] as const),
+  ]);
+
+  const responseModel = options.responseModel ?? [];
+  const agent = { provider: options.provider, model: options.model };
+  const [skillContext, namedInterfaces, widgetTypes] = await Promise.all([
+    options.skillUserId ? skillPromptForMessages(env, options.skillUserId, options.messages) : Promise.resolve(""),
+    options.skillUserId && responseModel.length === 0
+      ? interfacePromptForMessages(env, options.skillUserId, options.messages)
+      : Promise.resolve({ prompt: "", ids: [] as string[], inputs: new Map<string, ResponseField[]>() }),
+    options.skillUserId ? widgetTypesForUser(env, options.skillUserId) : Promise.resolve(allowedWidgetTypes([])),
+  ]);
+  const interfaceContext = widgetTypes.includes(INTERFACE_WIDGET)
+    ? namedInterfaces
+    : { prompt: "", ids: [] as string[], inputs: new Map<string, ResponseField[]>() };
+  const interfaceIds = new Set(interfaceContext.ids);
+  const allowedTypes = new Set(widgetTypes);
+  let messages: LlmTurnMessage[] = [
+    {
+      role: "system",
+      content: buildAgentSystemPrompt(
+        options.instructions,
+        tools,
+        responseModel,
+        skillContext,
+        interfaceContext.prompt,
+        widgetTypes,
+      ),
+    },
+    ...options.messages,
+  ];
+  let answer = "";
+  const steps: ChatStep[] = [];
+  const thoughts: string[] = [];
+  let turns = 0;
+  const show = (status: string, partial = "") => {
+    if (!options.onProgress) return;
+    options.onProgress({
+      thought: [...thoughts, partial.trim()].filter(Boolean).join("\n\n"),
+      steps,
+      status,
+      turns,
+    });
+  };
+  const note = (partial = "") => show("Thinking…", partial);
+  const callModel = (history: LlmTurnMessage[], modelTools: LlmTool[], schema?: ResponseSchema) =>
+    completeLlm(env, history, modelTools, agent, {
+      ...(schema ? { responseSchema: schema } : {}),
+      onUpdate: (update) => note(update.thought),
+    });
+  const ask = async (history: LlmTurnMessage[], modelTools: LlmTool[]) => {
+    turns += 1;
+    note();
+    const result = await callModel(history, modelTools);
+    if (result.thought.trim()) thoughts.push(result.thought.trim());
+    note();
+    return result;
+  };
+
+  note();
+
+  for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
+    const result = await ask(messages, tools);
+    if (result.toolCalls.length === 0) {
+      answer =
+        responseModel.length > 0
+          ? await jsonAnswer(callModel, messages, responseModel, result.text, thoughts, note)
+          : await widgetAnswer(
+              callModel,
+              messages,
+              result.text,
+              thoughts,
+              interfaceIds,
+              interfaceContext.inputs,
+              allowedTypes,
+              note,
+            );
+      break;
+    }
+
+    messages.push({
+      role: "assistant",
+      content: result.text,
+      toolCalls: result.toolCalls,
+      ...(result.replay ? { replay: result.replay } : {}),
+    });
+
+    let preface = result.text.trim();
+    for (const call of result.toolCalls) {
+      const toolName = displayNames.get(call.name) ?? call.name;
+      show(`Calling ${toolName}…`);
+      let toolContent: string;
+      try {
+        toolContent = await executeToolCall(
+          env,
+          call,
+          plugins,
+          functions,
+          options.visited,
+          options.ownerId,
+          options.agentId,
+        );
+      } catch (error) {
+        toolContent = JSON.stringify({
+          error: error instanceof Error ? error.message : "The tool call failed.",
+        });
+      }
+      steps.push({
+        name: toolName,
+        arguments: JSON.stringify(call.arguments),
+        result: toolContent,
+        note: preface,
+      });
+      preface = "";
+      messages.push({
+        role: "tool",
+        name: call.name,
+        toolCallId: call.id,
+        content: toolContent,
+      });
+    }
+  }
+
+  if (!answer && responseModel.length > 0) {
+    answer = await jsonAnswer(callModel, messages, responseModel, "", thoughts, note);
+  } else if (!answer) {
+    const final = await ask(messages, tools);
+    answer = await widgetAnswer(
+      callModel,
+      messages,
+      final.text,
+      thoughts,
+      interfaceIds,
+      interfaceContext.inputs,
+      allowedTypes,
+      note,
+    );
+  }
+  if (!answer) {
+    answer =
+      responseModel.length > 0
+        ? "I could not produce a reply."
+        : textWidgetReply("I could not produce a reply.", MAX_OUTPUT);
+  }
+
+  return {
+    text: responseModel.length > 0 ? answer : answer.slice(0, MAX_OUTPUT),
+    steps,
+    thought: thoughts.join("\n\n"),
+  };
+}
+
+async function jsonAnswer(
+  callModel: (messages: LlmTurnMessage[], tools: LlmTool[], schema?: ResponseSchema) => Promise<LlmCompletion>,
+  messages: LlmTurnMessage[],
+  fields: ResponseField[],
+  draft: string,
+  thoughts: string[],
+  note: (partial?: string) => void,
+): Promise<string> {
+  const accepted = acceptJson(draft, fields);
+  if (accepted) return accepted;
+  const continued: LlmTurnMessage[] = draft.trim()
+    ? [
+        ...messages,
+        { role: "assistant", content: draft },
+        { role: "user", content: "Reply with only the JSON object." },
+      ]
+    : messages;
+  note();
+  const forced = await callModel(continued, [], schemaOf(fields));
+  if (forced.thought.trim()) thoughts.push(forced.thought.trim());
+  note();
+  const json = acceptJson(forced.text, fields);
+  if (!json) throw new ResponseModelError();
+  return json;
+}
+
+type ModelCall = (messages: LlmTurnMessage[], tools: LlmTool[], schema?: ResponseSchema) => Promise<LlmCompletion>;
+
+async function widgetAnswer(
+  callModel: ModelCall,
+  messages: LlmTurnMessage[],
+  draft: string,
+  thoughts: string[],
+  interfaceIds: ReadonlySet<string>,
+  inputFields: ReadonlyMap<string, ResponseField[]>,
+  allowedTypes: ReadonlySet<string>,
+  note: (partial?: string) => void,
+): Promise<string> {
+  const accepted = boundWidget(draft, interfaceIds, inputFields, allowedTypes);
+  if (accepted) return accepted;
+  const correction =
+    inputFields.size > 0
+      ? "Reply with only the JSON object. When you include input, use the fields listed for that app and no others."
+      : "Reply with only the JSON object.";
+  const continued: LlmTurnMessage[] = draft.trim()
+    ? [
+        ...messages,
+        { role: "assistant", content: draft },
+        { role: "user", content: correction },
+      ]
+    : messages;
+  note();
+  const forced = await callModel(continued, []);
+  if (forced.thought.trim()) thoughts.push(forced.thought.trim());
+  note();
+  const json = boundWidget(forced.text, interfaceIds, inputFields, allowedTypes);
+  if (json) return json;
+  const prose = forced.text.trim() || draft.trim() || "I could not produce a reply.";
+  return textWidgetReply(prose, MAX_OUTPUT);
+}
+
+function boundWidget(
+  text: string,
+  interfaceIds: ReadonlySet<string>,
+  inputFields: ReadonlyMap<string, ResponseField[]>,
+  allowedTypes: ReadonlySet<string>,
+): string | null {
+  const json = acceptWidgetReply(text, interfaceIds, inputFields, allowedTypes);
+  if (!json) return null;
+  if (json.length <= MAX_OUTPUT) return json;
+  const reply = readWidgetReply(json);
+  if (!reply || reply.type !== "text" || typeof reply.content !== "string") return null;
+  return textWidgetReply(reply.content, MAX_OUTPUT);
+}
+
+function acceptJson(text: string, fields: ResponseField[]): string | null {
+  const json = acceptReply(text, fields);
+  if (!json) return null;
+  if (json.length > MAX_OUTPUT) throw new ResponseModelError("The JSON reply is too long.");
+  return json;
+}
+
+async function executeToolCall(
+  env: Env,
+  call: LlmToolCall,
+  plugins: Awaited<ReturnType<typeof listToolsForAgent>>,
+  functions: FunctionTool[],
+  visited: string[],
+  ownerId: string,
+  agentId: string,
+): Promise<string> {
+  const plugin = plugins.find((item) => item.key === call.name);
+  if (plugin?.key === INTERFACE_STORE_KEY) return runStore(env, "agent", agentId, call.arguments);
+  if (plugin?.key === AGENTS_KEY) return runAgentsTool(env, ownerId, call.arguments);
+  if (plugin) return runPlugin(plugin, call.arguments, env);
+  const fn = functions.find((item) => item.name === call.name);
+  if (!fn) throw new Error("This agent is not allowed to use that tool.");
+  const result = await invokeAgent(env, {
+    ownerId,
+    agentId: fn.agentId,
+    trigger: "function",
+    input: inputFromToolArguments(call.arguments),
+    visited,
+  });
+  if (!result.ok) return result.error ?? "The agent call failed.";
+  return result.output || "The agent returned an empty reply.";
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function waitForRun(env: Env, runId: string): Promise<InvokeResult> {
+  const deadline = Date.now() + WAIT_LIMIT_MS;
+  for (;;) {
+    const run = await readRun(env, runId);
+    if (!run) {
+      return { ran: false, ok: false, runId, input: "", output: "", error: "The run was not found." };
+    }
+    if (run.status !== "running") {
+      const ok = run.status === "done";
+      return {
+        ran: true,
+        ok,
+        runId,
+        input: run.input,
+        output: ok ? run.output : "",
+        error: ok ? null : run.error ?? "The run failed.",
+      };
+    }
+    if (Date.now() >= deadline) {
+      return { ran: true, ok: false, runId, input: run.input, output: "", error: "The run is still going." };
+    }
+    await sleep(1000);
+  }
+}
+
+export async function invokeAgent(
+  env: Env,
+  args: {
+    ownerId: string;
+    agentId: string;
+    trigger: "schedule" | "api" | "function";
+    input?: string;
+    visited?: string[];
+  },
+): Promise<InvokeResult> {
+  const started = await startAgentTurn(env, args.ownerId, args.agentId, {
+    trigger: args.trigger,
+    input: args.input ?? "",
+    visited: args.visited ?? [],
+  });
+  if (started.skipped) {
+    return { ran: false, ok: true, runId: "", input: "", output: "", error: null };
+  }
+  if (!started.started) {
+    return {
+      ran: false,
+      ok: false,
+      runId: started.runId,
+      input: "",
+      output: "",
+      error: started.reason ?? "The run did not start.",
+    };
+  }
+  return waitForRun(env, started.runId);
+}
+
+export async function deliverWebhook(env: Env, agentId: string, payload: WebhookPayload): Promise<void> {
+  const settings = await readTriggers(env, agentId);
+  if (!settings.webhookEnabled || !settings.webhookUrl) return;
+  if (webhookUrlError(settings.webhookUrl)) return;
+  try {
+    const response = await fetch(settings.webhookUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
+    });
+    await response.body?.cancel();
+  } catch {
+    // A failed callback does not change the run result.
+  }
+}

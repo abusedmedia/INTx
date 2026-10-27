@@ -1,0 +1,11 @@
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+SESSION_SECRET=
+ADMIN_EMAILS=
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+# Optional names chosen by a tool instance. Add the same name to
+# secrets.required in wrangler.jsonc. The value stays in this file.
+# POSTGRES_APP=postgres://user:password@localhost:5432/app
+# HTTP_API_TOKEN=
+# TOOL_API_TOKEN=

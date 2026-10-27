@@ -1,0 +1,479 @@
+import { ActionIcon, Alert, Box, Center, Code, Loader, ScrollArea, Stack, Tabs, Text } from "@mantine/core";
+import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
+import { useEffect, useRef, useState } from "react";
+import { toolMcpClosed } from "../../tools/select";
+import { api, messageOf } from "../api";
+import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
+import type { AppSection } from "../sections";
+import { EmptyBody } from "../shell/EmptyBody";
+import { IntxShell } from "../shell/IntxShell";
+import { InstanceSettings, type InstanceField, type InstanceValues } from "./InstanceSettings";
+import { PrivateToolSettings, ToolSettings } from "./ToolSettings";
+import { ToolTest } from "./ToolTest";
+
+type User = { email: string; name: string };
+type AdminTool = {
+  key: string;
+  name: string;
+  description: string;
+  parameters: { type: string; properties: Record<string, { type: string; description?: string }>; required: string[] };
+  code: string;
+  enabled: boolean;
+  mcpEnabled: boolean;
+  crafted: boolean;
+  instance: boolean;
+  pluginKey: string | null;
+  pluginName: string | null;
+  settings: InstanceValues | null;
+  fields: InstanceField[] | null;
+  secrets: string[];
+  private: boolean;
+};
+
+type ToolTurnBody = {
+  tool: AdminTool;
+  messages: ChatMessage[];
+  tools: AdminTool[];
+};
+
+export function ToolsPage({
+  user,
+  admin,
+  sections,
+  editing,
+}: {
+  user: User;
+  admin: boolean;
+  sections: AppSection[];
+  editing: boolean;
+}) {
+  const [tools, setTools] = useState<AdminTool[]>([]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [messagesByKey, setMessagesByKey] = useState<Record<string, ChatMessage[]>>({});
+  const [runningByKey, setRunningByKey] = useState<Record<string, boolean>>({});
+  const [toolBusy, setToolBusy] = useState<string | null>(null);
+  const [loadingChat, setLoadingChat] = useState(false);
+  const [asideOpen, setAsideOpen] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const creating = useRef(false);
+  const selectedKeyRef = useRef(selectedKey);
+  const toolsRef = useRef(tools);
+  const runningRef = useRef(runningByKey);
+  const messagesRef = useRef(messagesByKey);
+  const skipLoad = useRef<string | null>(null);
+  selectedKeyRef.current = selectedKey;
+  toolsRef.current = tools;
+  messagesRef.current = messagesByKey;
+
+  function setRunning(key: string, running: boolean) {
+    const next = { ...runningRef.current, [key]: running };
+    runningRef.current = next;
+    setRunningByKey(next);
+  }
+
+  function applyTurn(key: string, body: ToolTurnBody) {
+    setTools(body.tools);
+    setMessagesByKey((current) => ({ ...current, [key]: body.messages }));
+  }
+
+  useEffect(() => {
+    api<{ tools: AdminTool[] }>("/api/admin/tools")
+      .then((body) => {
+        setTools(body.tools);
+      })
+      .catch((err: unknown) => setError(messageOf(err)))
+      .finally(() => setLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    setSelectedKey((current) => {
+      if (current && tools.some((tool) => tool.key === current)) return current;
+      return tools.length === 1 ? tools[0].key : null;
+    });
+  }, [loaded, tools]);
+
+  useEffect(() => {
+    if (!selectedKey) {
+      setLoadingChat(false);
+      return;
+    }
+    const tool = toolsRef.current.find((item) => item.key === selectedKey);
+    if (!tool?.crafted) {
+      setLoadingChat(false);
+      return;
+    }
+    const key = selectedKey;
+    if (skipLoad.current === key) {
+      skipLoad.current = null;
+      setLoadingChat(false);
+      return;
+    }
+    if (runningRef.current[key]) {
+      setLoadingChat(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingChat(!messagesRef.current[key]);
+    setError(null);
+    api<ToolTurnBody>(`/api/admin/tools/${key}`)
+      .then((body) => {
+        if (cancelled || runningRef.current[key]) return;
+        applyTurn(key, body);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(messageOf(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingChat(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedKey]);
+
+  async function onToggleMcp(tool: AdminTool, mcpEnabled: boolean) {
+    setError(null);
+    setToolBusy(tool.key);
+    setTools((current) => current.map((item) => (item.key === tool.key ? { ...item, mcpEnabled } : item)));
+    try {
+      const body = await api<{ tools: AdminTool[] }>("/api/admin/tools", {
+        method: "PUT",
+        body: JSON.stringify({ key: tool.key, mcpEnabled }),
+      });
+      setTools(body.tools);
+    } catch (err) {
+      setTools((current) => current.map((item) => (item.key === tool.key ? { ...item, mcpEnabled: tool.mcpEnabled } : item)));
+      setError(messageOf(err));
+    } finally {
+      setToolBusy(null);
+    }
+  }
+
+  async function onToggleTool(tool: AdminTool, enabled: boolean) {
+    setError(null);
+    setToolBusy(tool.key);
+    setTools((current) => current.map((item) => (item.key === tool.key ? { ...item, enabled } : item)));
+    try {
+      const body = await api<{ tools: AdminTool[] }>("/api/admin/tools", {
+        method: "PUT",
+        body: JSON.stringify({ key: tool.key, enabled }),
+      });
+      setTools(body.tools);
+    } catch (err) {
+      setTools((current) => current.map((item) => (item.key === tool.key ? { ...item, enabled: tool.enabled } : item)));
+      setError(messageOf(err));
+    } finally {
+      setToolBusy(null);
+    }
+  }
+
+  async function onNewInstance(plugin: string) {
+    if (creating.current) return;
+    creating.current = true;
+    setError(null);
+    try {
+      const body = await api<{ tool: AdminTool; tools: AdminTool[] }>("/api/admin/tools", {
+        method: "POST",
+        body: JSON.stringify({ plugin }),
+      });
+      setTools(body.tools);
+      setSelectedKey(body.tool.key);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      creating.current = false;
+    }
+  }
+
+  async function onNewTool() {
+    if (creating.current) return;
+    creating.current = true;
+    setError(null);
+    try {
+      const body = await api<ToolTurnBody>("/api/admin/tools", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      skipLoad.current = body.tool.key;
+      applyTurn(body.tool.key, body);
+      setSelectedKey(body.tool.key);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      creating.current = false;
+    }
+  }
+
+  async function onSaveSettings(
+    key: string,
+    settings: { name: string; description: string; settings?: InstanceValues; secrets?: string[] },
+  ) {
+    const body = await api<{ tool: AdminTool }>(`/api/admin/tools/${key}`, {
+      method: "PATCH",
+      body: JSON.stringify(settings),
+    });
+    setTools((current) => current.map((item) => (item.key === key ? body.tool : item)));
+    if (body.tool.key === key) return;
+    setMessagesByKey((current) => {
+      const next = { ...current, [body.tool.key]: current[key] ?? [] };
+      delete next[key];
+      return next;
+    });
+    if (key in runningRef.current) {
+      const next = { ...runningRef.current, [body.tool.key]: runningRef.current[key] };
+      delete next[key];
+      runningRef.current = next;
+      setRunningByKey(next);
+    }
+    setSelectedKey(body.tool.key);
+  }
+
+  async function onDelete(tool: AdminTool) {
+    const body = await api<{ tools: AdminTool[] }>(`/api/admin/tools/${tool.key}`, { method: "DELETE" });
+    setTools(body.tools);
+    setMessagesByKey((current) => {
+      const next = { ...current };
+      delete next[tool.key];
+      return next;
+    });
+    if (selectedKeyRef.current === tool.key) setSelectedKey(null);
+  }
+
+  async function onSend(content: string) {
+    const key = selectedKeyRef.current;
+    if (!key || runningRef.current[key]) return;
+    setRunning(key, true);
+    setError(null);
+    const optimistic: ChatMessage = {
+      id: `pending-${Date.now()}`,
+      role: "user",
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    setMessagesByKey((current) => ({
+      ...current,
+      [key]: [...(current[key] ?? []), optimistic],
+    }));
+    try {
+      const body = await api<ToolTurnBody>(`/api/admin/tools/${key}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      });
+      applyTurn(key, body);
+    } catch (err) {
+      setMessagesByKey((current) => ({
+        ...current,
+        [key]: (current[key] ?? []).filter((message) => message.id !== optimistic.id),
+      }));
+      if (selectedKeyRef.current !== key) return;
+      setError(messageOf(err));
+      throw err;
+    } finally {
+      setRunning(key, false);
+    }
+  }
+
+  const selected = tools.find((tool) => tool.key === selectedKey) ?? null;
+  const hasCode = Boolean(selected && selected.code.trim().length > 0);
+
+  return (
+    <IntxShell
+      user={user}
+      admin={admin}
+      sections={sections}
+      section="tools"
+      tools={tools.map((tool) => ({
+        key: tool.key,
+        name: tool.name,
+        enabled: tool.enabled,
+        running: runningByKey[tool.key] === true,
+      }))}
+      loadingTools={!loaded}
+      selectedToolKey={selectedKey}
+      onSelectTool={setSelectedKey}
+      onNewTool={() => void onNewTool()}
+      onNewInstance={(plugin) => void onNewInstance(plugin)}
+      editing={editing}
+    >
+      <Box className={`intx-page ${selected ? "intx-page--interface" : "intx-page--empty"}`}>
+        {error ? (
+          <Alert color="red" title="Something went wrong" m="sm">
+            {error}
+          </Alert>
+        ) : null}
+        {!loaded ? (
+          <Center className="intx-empty-body">
+            <Loader size="sm" />
+          </Center>
+        ) : selected ? (
+          <Box className="intx-interface-workspace">
+            <Box className="intx-interface-stage">
+              {selected.instance && !selected.pluginName ? (
+                <EmptyBody picture="tool" sentence="This plugin is no longer installed." />
+              ) : hasCode ? (
+                <ScrollArea type="auto" offsetScrollbars>
+                  <Stack gap="md">
+                    <Text fw={600}>{selected.name}</Text>
+                    {selected.description ? <Text size="sm">{selected.description}</Text> : null}
+                    <Stack gap="xs">
+                      <Text size="sm" fw={500}>
+                        Payload
+                      </Text>
+                      <ToolPayload parameters={selected.parameters} />
+                    </Stack>
+                    <Stack gap="xs">
+                      <Text size="sm" fw={500}>
+                        Code
+                      </Text>
+                      <Code block>{selected.code}</Code>
+                    </Stack>
+                  </Stack>
+                </ScrollArea>
+              ) : (
+                <EmptyBody picture="tool" sentence="The tool appears here after the first reply." />
+              )}
+            </Box>
+            <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>
+              <Tabs
+                key={`${selected.key}:${editing ? "edit" : "open"}:${selected.private ? "private" : "instance"}`}
+                defaultValue={selected.private ? "settings" : editing && selected.crafted ? "build" : "test"}
+                keepMounted
+                keepMountedMode="display-none"
+                className="intx-interface-tabs"
+              >
+                <div className="intx-interface-aside-bar">
+                  <Tabs.List>
+                    {editing && selected.crafted ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
+                    {selected.private ? null : <Tabs.Tab value="test">Test</Tabs.Tab>}
+                    {selected.private || editing ? <Tabs.Tab value="settings">Settings</Tabs.Tab> : null}
+                  </Tabs.List>
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size="sm"
+                    aria-label={asideOpen ? "Close sidebar" : "Open sidebar"}
+                    aria-expanded={asideOpen}
+                    onClick={() => setAsideOpen((open) => !open)}
+                  >
+                    {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
+                  </ActionIcon>
+                </div>
+                {selected.private ? null : (
+                <Tabs.Panel value="test" className="intx-interface-tab">
+                  <ToolTest key={selected.key} toolKey={selected.key} parameters={selected.parameters} />
+                </Tabs.Panel>
+                )}
+                {editing && selected.crafted ? (
+                  <Tabs.Panel value="build" className="intx-interface-tab">
+                    <ChatPanel
+                      key={selected.key}
+                      messages={messagesByKey[selected.key] ?? []}
+                      loading={loadingChat}
+                      busy={runningByKey[selected.key] === true}
+                      onSend={onSend}
+                      onError={setError}
+                      placeholder="Describe the tool, or ask for a change…"
+                      emptyLabel="Describe the tool. Later messages revise it."
+                    />
+                  </Tabs.Panel>
+                ) : null}
+                {selected.private || editing ? (
+                <Tabs.Panel value="settings" className="intx-interface-tab">
+                  {selected.private ? (
+                    <PrivateToolSettings name={selected.name} description={selected.description} />
+                  ) : selected.instance ? (
+                    <InstanceSettings
+                      key={selected.key}
+                      name={selected.name}
+                      description={selected.description}
+                      pluginName={selected.pluginName}
+                      fields={selected.fields}
+                      settings={selected.settings}
+                      enabled={selected.enabled}
+                      mcpEnabled={selected.mcpEnabled}
+                      showMcp={!toolMcpClosed(selected.key)}
+                      busy={toolBusy === selected.key}
+                      onSave={(settings) => onSaveSettings(selected.key, settings)}
+                      onToggleEnabled={(enabled) => onToggleTool(selected, enabled)}
+                      onToggleMcp={(mcpEnabled) => onToggleMcp(selected, mcpEnabled)}
+                      onDelete={() => onDelete(selected)}
+                    />
+                  ) : (
+                    <ToolSettings
+                      key={selected.key}
+                      name={selected.name}
+                      description={selected.description}
+                      secrets={selected.secrets}
+                      enabled={selected.enabled}
+                      mcpEnabled={selected.mcpEnabled}
+                      showMcp={!toolMcpClosed(selected.key)}
+                      busy={toolBusy === selected.key || runningByKey[selected.key] === true}
+                      onSave={(settings) => onSaveSettings(selected.key, settings)}
+                      onToggleEnabled={(enabled) => onToggleTool(selected, enabled)}
+                      onToggleMcp={(mcpEnabled) => onToggleMcp(selected, mcpEnabled)}
+                      onDelete={() => onDelete(selected)}
+                    />
+                  )}
+                </Tabs.Panel>
+                ) : null}
+              </Tabs>
+            </Box>
+          </Box>
+        ) : (
+          <EmptyBody
+            picture="tool"
+            sentence={
+              !editing
+                ? tools.length === 0
+                  ? "No tools yet."
+                  : "Select a tool."
+                : tools.length === 0
+                  ? "Create a code tool, an API tool, or a PG tool."
+                  : "Select a tool to enable it for this deployment."
+            }
+          />
+        )}
+      </Box>
+    </IntxShell>
+  );
+}
+
+function ToolPayload({ parameters }: { parameters: AdminTool["parameters"] }) {
+  const names = Object.keys(parameters.properties);
+  if (names.length === 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        This tool takes no arguments.
+      </Text>
+    );
+  }
+  return (
+    <Stack gap="sm">
+      {names.map((name) => {
+        const property = parameters.properties[name];
+        const required = parameters.required.includes(name);
+        return (
+          <Stack key={name} gap={2}>
+            <Text size="sm">
+              <Text span ff="monospace" fw={600}>
+                {name}
+              </Text>
+              <Text span c="dimmed">
+                {" "}
+                {property.type}
+                {required ? ", required" : ""}
+              </Text>
+            </Text>
+            {property.description ? (
+              <Text size="xs" c="dimmed">
+                {property.description}
+              </Text>
+            ) : null}
+          </Stack>
+        );
+      })}
+    </Stack>
+  );
+}

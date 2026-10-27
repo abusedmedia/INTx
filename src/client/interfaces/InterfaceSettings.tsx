@@ -1,0 +1,138 @@
+import { Button, Code, Group, Modal, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
+import { useEffect, useState } from "react";
+import { fieldsFromSchema, type ResponseFieldType } from "../../response-model";
+import { MAX_INTERFACE_NAME } from "../../worker/interface-source";
+
+const TYPE_LABEL: Record<ResponseFieldType, string> = {
+  string: "Text",
+  number: "Number",
+  boolean: "Yes or no",
+};
+
+export function InterfaceSettings({
+  name: savedName,
+  inputSchema,
+  onSave,
+  onDelete,
+}: {
+  name: string;
+  inputSchema: string;
+  onSave: (name: string) => Promise<void>;
+  onDelete: () => Promise<void>;
+}) {
+  const [name, setName] = useState(savedName);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    setName(savedName);
+  }, [savedName]);
+  const [deleting, setDeleting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const busy = saving || deleting;
+  const trimmed = name.trim();
+  const fields = fieldsFromSchema(inputSchema);
+
+  async function save() {
+    if (busy) return;
+    if (trimmed.length < 1) {
+      setError("Name the app.");
+      return;
+    }
+    if (trimmed === savedName) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(trimmed);
+      setName(trimmed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save app settings.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove() {
+    if (busy) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await onDelete();
+      setConfirming(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the app.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <Stack gap={0} className="intx-aside-settings">
+      <ScrollArea className="intx-interface-picks" type="auto" offsetScrollbars>
+        <Stack gap="md" p="sm">
+          <TextInput
+            label="Name"
+            value={name}
+            onChange={(event) => setName(event.currentTarget.value)}
+            disabled={busy}
+            maxLength={MAX_INTERFACE_NAME}
+          />
+          <Stack gap={6}>
+            <Text size="sm" fw={500}>
+              Input
+            </Text>
+            {fields.length === 0 ? (
+              <Text size="sm" c="dimmed">
+                No input model yet. Ask Build to add one.
+              </Text>
+            ) : (
+              fields.map((field) => (
+                <Text key={field.name} size="sm">
+                  <Code>{field.name}</Code> {TYPE_LABEL[field.type]}
+                  {field.description ? `. ${field.description}` : ""}
+                </Text>
+              ))
+            )}
+          </Stack>
+          {error ? (
+            <Text size="sm" c="red">
+              {error}
+            </Text>
+          ) : null}
+          <Group justify="flex-end">
+            <Button
+              loading={saving}
+              disabled={busy || trimmed.length < 1 || trimmed === savedName}
+              onClick={() => void save()}
+            >
+              Save
+            </Button>
+          </Group>
+        </Stack>
+      </ScrollArea>
+      <div className="intx-aside-footer">
+        <Button fullWidth color="red" variant="light" disabled={busy} onClick={() => setConfirming(true)}>
+          Delete
+        </Button>
+      </div>
+      <Modal
+        opened={confirming}
+        onClose={() => {
+          if (!deleting) setConfirming(false);
+        }}
+        title="Delete app"
+      >
+        <Stack>
+          <Text size="sm">Delete {savedName}? Its page and chat are removed.</Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setConfirming(false)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button color="red" loading={deleting} onClick={() => void remove()}>
+              Delete
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </Stack>
+  );
+}

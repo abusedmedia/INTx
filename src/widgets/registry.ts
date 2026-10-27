@@ -1,0 +1,108 @@
+import { matchResponseObject, type ResponseField } from "../response-model.ts";
+import { interfaceWidget, LEGACY_INTERFACE_WIDGET } from "./interface/widget.ts";
+import { TEXT_WIDGET, textWidget, textWidgetReply, type ChatWidgetSpec } from "./text/widget.ts";
+
+export { textWidgetReply, type ChatWidgetSpec };
+
+/** Add a widget here so a reply of that type can be stored. */
+export const chatWidgets: ChatWidgetSpec[] = [textWidget, interfaceWidget];
+
+const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/i;
+
+export type WidgetReply = {
+  type: string;
+  content: unknown;
+  input?: Record<string, unknown>;
+};
+
+export function widgetPrompt(options?: { named?: boolean; types?: readonly string[] }): string {
+  const allowed = options?.types ? new Set(options.types) : null;
+  const widgets = chatWidgets.filter((widget) => {
+    if (widget.type !== TEXT_WIDGET && allowed && !allowed.has(widget.type)) return false;
+    return widget.when !== "named" || options?.named;
+  });
+  const shape = options?.named
+    ? 'The object has "type" and "content". When an app lists an input, that reply may also have "input".'
+    : 'The object has "type" and "content" and no other fields.';
+  return [
+    "Your final reply is one JSON object and nothing else. Do not wrap it in markdown.",
+    shape,
+    "Use one of these types:",
+    ...widgets.map((widget) => `- ${widget.instruction}`),
+    'The default is {"type":"text","content":"your reply"}.',
+  ].join("\n");
+}
+
+export function readWidgetReply(text: string): WidgetReply | null {
+  const trimmed = text.trim();
+  const fenced = FENCE.exec(trimmed);
+  const source = fenced?.[1]?.trim() ?? trimmed;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(source);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.type !== "string") return null;
+  const widget = widgetForType(record.type);
+  if (!widget) return null;
+  const content = widget.acceptContent(record.content);
+  if (content === null) return null;
+  const reply: WidgetReply = { type: widget.type, content };
+  if (widget.type === interfaceWidget.type) {
+    const input = plainObject(record.input);
+    if (input) reply.input = input;
+  }
+  return reply;
+}
+
+function plainObject(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function widgetForType(type: string): ChatWidgetSpec | undefined {
+  const canonical = type === LEGACY_INTERFACE_WIDGET ? interfaceWidget.type : type;
+  return chatWidgets.find((item) => item.type === canonical);
+}
+
+/** Canonical widget JSON, or null when the text is not a known widget. An app id must be one of allowedInterfaceIds. */
+export function acceptWidgetReply(
+  text: string,
+  allowedInterfaceIds?: ReadonlySet<string>,
+  inputFields?: ReadonlyMap<string, ResponseField[]>,
+  allowedTypes?: ReadonlySet<string>,
+): string | null {
+  const reply = readWidgetReply(text);
+  if (!reply) return null;
+  if (reply.type !== TEXT_WIDGET && allowedTypes && !allowedTypes.has(reply.type)) return null;
+  if (reply.type === interfaceWidget.type) {
+    if (typeof reply.content !== "string" || !allowedInterfaceIds?.has(reply.content)) return null;
+    const fields = inputFields?.get(reply.content) ?? [];
+    if (reply.input && fields.length > 0) {
+      const matched = matchResponseObject(reply.input, fields);
+      if (!matched) return null;
+      return JSON.stringify({ type: reply.type, content: reply.content, input: matched });
+    }
+  }
+  return JSON.stringify({ type: reply.type, content: reply.content });
+}
+
+export function replyPlainText(stored: string): string {
+  const reply = readWidgetReply(stored);
+  if ((reply?.type === "text" || reply?.type === interfaceWidget.type) && typeof reply.content === "string") return reply.content;
+  return stored;
+}
+
+export function isJsonObjectText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return false;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return Boolean(parsed) && typeof parsed === "object" && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}

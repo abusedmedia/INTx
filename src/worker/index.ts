@@ -1,0 +1,638 @@
+import { Hono } from "hono";
+import { mountAccessRoutes } from "./access-http";
+import { mountInterfaceRoutes } from "./interface-http";
+import { mountActivityRoutes } from "./activities-http";
+import { mountSkillRoutes } from "./skills-http";
+import { parseAdminEmails } from "./admins";
+import { startAgentTurn } from "./agent-stub";
+import { agentIsRunning, readChatActivity, readRun } from "./runs-db";
+import {
+  createAgent,
+  deleteAgentForOwner,
+  getAgentAccess,
+  getAgentById,
+  getAgentForOwner,
+  listAgentsForOwner,
+  listAgentsForUser,
+  MAX_AGENT_INSTRUCTIONS,
+  toAgentView,
+  updateAgentForOwner,
+} from "./agents-db";
+import {
+  handleGoogleCallback,
+  logout,
+  requireAuth,
+  startGoogleLogin,
+  userIsAdmin,
+  type AppEnv,
+} from "./auth";
+import { acceptChatTurn, clearChatMessages, listChatMessages } from "./chat";
+import { forkAgentChat } from "./fork-agent";
+import { transcribeAudio } from "./dictate";
+import { replyCraftedTool } from "./crafted-turn";
+import { MAX_CRAFTED_MESSAGE } from "./crafted-source";
+import {
+  createCraftedTool,
+  createInstanceTool,
+  deleteCraftedTool,
+  listAdminTools,
+  listAgentToolViews,
+  readCraftedTurn,
+  saveCraftedToolSettings,
+  saveInstanceTool,
+  saveAgentTools,
+  setToolEnabled,
+  setToolMcp,
+} from "./tools";
+import { readTestArgs, testTool } from "./tool-test";
+import { readToolInstance } from "./tool-instances-db";
+import { isAccentColor } from "../accent";
+import { findOffer, isLlmProviderId } from "../llm-providers";
+import { readResponseModel, schemaText } from "../response-model.ts";
+import { readAccent, writeAccent } from "./accent-store";
+import { readGuestAccess, writeGuestAccess } from "./invitations-db";
+import {
+  readInterfaceModel,
+  readLlmOffers,
+  readLlmPublic,
+  resolveStoredInterfaceModel,
+  writeInterfaceModel,
+  writeLlmSettings,
+} from "./llm-config";
+import { saveAndSyncTriggers } from "./trigger-settings";
+import { readTriggerRow, readTriggers, rotateApiToken } from "./triggers-db";
+import { editingForUser, sectionsForUser } from "./groups-db";
+import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./interface-store";
+import { editSection, sectionForPath } from "./sections";
+import { isToolKey } from "../tools/select.ts";
+import { mountMcpRoutes } from "./mcp";
+import { bearerToken, isTriggerInput, MAX_TRIGGER_INPUT, tokenHashMatches } from "./triggers";
+
+const app = new Hono<AppEnv>();
+mountMcpRoutes(app);
+
+app.get("/auth/login", (c) => startGoogleLogin(c));
+app.get("/auth/callback", (c) => handleGoogleCallback(c));
+app.post("/auth/logout", (c) => logout(c));
+
+app.get("/api/theme", async (c) => {
+  return c.json({ accent: await readAccent(c.env) });
+});
+
+app.use("/api/*", requireAuth);
+app.use("/api/*", async (c, next) => {
+  const method = c.req.method;
+  const path = c.req.path;
+  const needed = sectionForPath(method, path);
+  const edited = editSection(method, path);
+  if (!needed && !edited) return next();
+  const user = c.get("user");
+  if (!user) return c.json({ error: "Sign in with Google." }, 401);
+  const admin = userIsAdmin(c.env, user.email);
+  if (needed) {
+    const sections = await sectionsForUser(c.env, user.id, admin);
+    if (!sections.includes(needed)) return c.json({ error: "This section is not open to you." }, 403);
+  }
+  if (edited && !(await editingForUser(c.env, user.id, admin)).includes(edited)) {
+    return c.json({ error: "Editing is not open for this section." }, 403);
+  }
+  await next();
+});
+mountAccessRoutes(app);
+mountInterfaceRoutes(app);
+mountActivityRoutes(app);
+mountSkillRoutes(app);
+
+app.get("/api/session", async (c) => {
+  const user = c.get("user");
+  const admin = userIsAdmin(c.env, user.email);
+  return c.json({
+    user,
+    admin,
+    sections: await sectionsForUser(c.env, user.id, admin),
+    editing: await editingForUser(c.env, user.id, admin),
+  });
+});
+
+app.get("/api/tables", async (c) => {
+  return c.json({ records: await listStoreRecords(c.env) });
+});
+
+app.delete("/api/tables/:kind/:id", async (c) => {
+  const kind = c.req.param("kind");
+  if (!isStoreKind(kind)) return c.json({ error: "Record not found." }, 404);
+  const deleted = await deleteStoreRecord(c.env, kind, c.req.param("id"));
+  if (!deleted) return c.json({ error: "Record not found." }, 404);
+  return c.json({ ok: true });
+});
+
+app.get("/api/llm", async (c) => {
+  return c.json({ models: await readLlmOffers(c.env) });
+});
+
+app.get("/api/agents", async (c) => {
+  const user = c.get("user");
+  const agents = await listAgentsForUser(c.env, user.id);
+  return c.json({ agents: agents.map((agent) => toAgentView(agent)) });
+});
+
+app.post("/api/agents", async (c) => {
+  const user = c.get("user");
+  const body = await c.req.json<{ name?: string }>();
+  let name = body.name?.trim() ?? "";
+  if (name.length < 1) {
+    const count = (await listAgentsForOwner(c.env, user.id)).length;
+    name = `Agent ${count + 1}`;
+  }
+  if (name.length > 80) {
+    return c.json({ error: "Name the agent in 80 characters or fewer." }, 400);
+  }
+  const initial = await resolveStoredInterfaceModel(c.env);
+  const agent = await createAgent(
+    c.env,
+    user.id,
+    name,
+    undefined,
+    initial.model ? initial.provider : "",
+    initial.model,
+  );
+  return c.json({ agent: { ...toAgentView(agent), role: "owner" } }, 201);
+});
+
+app.patch("/api/agents/:agentId", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const body = await c.req.json<{
+    name?: string;
+    instructions?: string;
+    provider?: string;
+    model?: string;
+    responseModel?: unknown;
+  }>();
+  const hasName = body.name !== undefined;
+  const hasInstructions = body.instructions !== undefined;
+  const hasModel = body.model !== undefined || body.provider !== undefined;
+  const hasResponse = body.responseModel !== undefined;
+  if (!hasName && !hasInstructions && !hasModel && !hasResponse) {
+    return c.json({ error: "Send a name, instructions, a model, and/or a JSON reply to update." }, 400);
+  }
+
+  const patch: {
+    name?: string;
+    instructions?: string;
+    provider?: string;
+    model?: string;
+    responseSchema?: string;
+  } = {};
+  if (hasName) {
+    const name = body.name?.trim() ?? "";
+    if (name.length < 1) {
+      return c.json({ error: "Name the agent." }, 400);
+    }
+    if (name.length > 80) {
+      return c.json({ error: "Name the agent in 80 characters or fewer." }, 400);
+    }
+    patch.name = name;
+  }
+  if (hasInstructions) {
+    const instructions = body.instructions?.trim() ?? "";
+    if (instructions.length < 1) {
+      return c.json({ error: "Write instructions for the agent." }, 400);
+    }
+    if (instructions.length > MAX_AGENT_INSTRUCTIONS) {
+      return c.json(
+        { error: `Keep instructions within ${MAX_AGENT_INSTRUCTIONS} characters.` },
+        400,
+      );
+    }
+    patch.instructions = instructions;
+  }
+  if (hasModel) {
+    if (typeof body.provider !== "string" || typeof body.model !== "string") {
+      return c.json({ error: "Choose a model from the available list." }, 400);
+    }
+    const provider = body.provider.trim();
+    const model = body.model.trim();
+    if (!isLlmProviderId(provider) || !model) {
+      return c.json({ error: "Choose a model from the available list." }, 400);
+    }
+    const offers = await readLlmOffers(c.env);
+    if (!findOffer(offers, provider, model)) {
+      return c.json({ error: "Choose a model from the available list." }, 400);
+    }
+    patch.provider = provider;
+    patch.model = model;
+  }
+  if (hasResponse) {
+    const responseModel = readResponseModel(body.responseModel);
+    if ("error" in responseModel) return c.json({ error: responseModel.error }, 400);
+    patch.responseSchema = schemaText(responseModel.fields);
+  }
+
+  const agent = await updateAgentForOwner(c.env, user.id, agentId, patch);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  return c.json({ agent: { ...toAgentView(agent), role: "owner" } });
+});
+
+app.get("/api/agents/:agentId/tools", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  return c.json({ tools: await listAgentToolViews(c.env, agentId) });
+});
+
+app.put("/api/agents/:agentId/tools", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json<{ keys?: unknown }>();
+  if (!Array.isArray(body.keys) || body.keys.some((key) => typeof key !== "string")) {
+    return c.json({ error: "Choose tools from the enabled list." }, 400);
+  }
+  await saveAgentTools(c.env, agentId, body.keys);
+  return c.json({ tools: await listAgentToolViews(c.env, agentId) });
+});
+
+app.get("/api/agents/:agentId/triggers", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  return c.json({ triggers: await readTriggers(c.env, agentId) });
+});
+
+app.put("/api/agents/:agentId/triggers", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json().catch(() => null);
+  if (!isTriggerInput(body)) return c.json({ error: "Send the agent trigger settings." }, 400);
+  const saved = await saveAndSyncTriggers(c.env, user.id, agentId, body);
+  if ("error" in saved) {
+    return c.json(
+      {
+        error: saved.error,
+        ...(saved.apiToken ? { apiToken: saved.apiToken } : {}),
+        ...(saved.triggers ? { triggers: saved.triggers } : {}),
+      },
+      400,
+    );
+  }
+  return c.json(saved);
+});
+
+app.post("/api/agents/:agentId/api-token", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const row = await readTriggerRow(c.env, agentId);
+  if (!row || row.api_enabled !== 1) {
+    return c.json({ error: "Turn on the API and save before creating a token." }, 400);
+  }
+  const rotated = await rotateApiToken(c.env, agentId);
+  return c.json(rotated);
+});
+
+app.post("/api/agents/:agentId/run", async (c) => {
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentById(c.env, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const row = await readTriggerRow(c.env, agentId);
+  if (!row || row.api_enabled !== 1) {
+    return c.json({ error: "This agent does not accept API calls." }, 403);
+  }
+  const token = bearerToken(c.req.header("authorization"));
+  if (!token || !(await tokenHashMatches(row.api_token_hash, token))) {
+    return c.json({ error: "Send the agent API token as a bearer token." }, 401);
+  }
+
+  const text = await c.req.text();
+  let input = "";
+  if (text.trim()) {
+    try {
+      const body = JSON.parse(text) as { input?: unknown };
+      if (body.input !== undefined && typeof body.input !== "string") {
+        return c.json({ error: "Send input as text." }, 400);
+      }
+      input = typeof body.input === "string" ? body.input : "";
+    } catch {
+      return c.json({ error: "Send a JSON object with an input string." }, 400);
+    }
+  }
+  if (input.length > MAX_TRIGGER_INPUT) {
+    return c.json({ error: `Write an input of ${MAX_TRIGGER_INPUT} characters or fewer.` }, 400);
+  }
+
+  const started = await startAgentTurn(c.env, agent.owner_id, agentId, {
+    trigger: "api",
+    input,
+    visited: [],
+  });
+  if (!started.started) {
+    const status = started.reason === "This agent is already running." ? 409 : 400;
+    return c.json(
+      {
+        error: started.reason ?? "The run did not start.",
+        ...(started.runId ? { runId: started.runId } : {}),
+      },
+      status,
+    );
+  }
+  return c.json({ runId: started.runId, status: "running" }, 202);
+});
+
+app.get("/api/agents/:agentId/runs/:runId", async (c) => {
+  const agentId = c.req.param("agentId");
+  const runId = c.req.param("runId");
+  const agent = await getAgentById(c.env, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const row = await readTriggerRow(c.env, agentId);
+  if (!row || row.api_enabled !== 1) {
+    return c.json({ error: "This agent does not accept API calls." }, 403);
+  }
+  const token = bearerToken(c.req.header("authorization"));
+  if (!token || !(await tokenHashMatches(row.api_token_hash, token))) {
+    return c.json({ error: "Send the agent API token as a bearer token." }, 401);
+  }
+  const run = await readRun(c.env, runId);
+  if (!run || run.agentId !== agentId) return c.json({ error: "Run not found." }, 404);
+  return c.json({
+    runId: run.id,
+    status: run.status,
+    input: run.input,
+    output: run.output,
+    error: run.error,
+  });
+});
+
+app.delete("/api/agents/:agentId", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const deleted = await deleteAgentForOwner(c.env, user.id, agentId);
+  if (!deleted) return c.json({ error: "Agent not found." }, 404);
+  return c.json({ ok: true });
+});
+
+app.post("/api/dictate", async (c) => {
+  const form = await c.req.formData();
+  const audio = form.get("audio");
+  if (!isUpload(audio)) {
+    return c.json({ error: "Send a recording as audio." }, 400);
+  }
+  try {
+    const bytes = new Uint8Array(await audio.arrayBuffer());
+    const text = await transcribeAudio(c.env, bytes);
+    if (!text) return c.json({ error: "No speech was detected." }, 400);
+    return c.json({ text });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The recording could not be transcribed.";
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.get("/api/agents/:agentId/messages", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const access = await getAgentAccess(c.env, user.id, agentId);
+  if (!access) return c.json({ error: "Agent not found." }, 404);
+  const messages = await listChatMessages(c.env, agentId);
+  const running = await agentIsRunning(c.env, agentId);
+  return c.json({
+    agent: { ...toAgentView(access.agent), role: access.role },
+    messages,
+    running,
+    activity: running ? await readChatActivity(c.env, agentId) : null,
+  });
+});
+
+app.post("/api/agents/:agentId/fork", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const body = await c.req.json<{ messageId?: unknown }>().catch(() => null);
+  const messageId = body && typeof body.messageId === "string" ? body.messageId.trim() : "";
+  if (messageId.length < 1 || messageId.length > 80) {
+    return c.json({ error: "Choose a message to fork." }, 400);
+  }
+  try {
+    const result = await forkAgentChat(c.env, user.id, agentId, messageId);
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json({ agent: { ...toAgentView(result.agent), role: "owner" }, messages: result.messages }, 201);
+  } catch {
+    return c.json({ error: "The conversation could not be forked." }, 400);
+  }
+});
+
+app.delete("/api/agents/:agentId/messages", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const cleared = await clearChatMessages(c.env, user.id, agentId);
+  if ("error" in cleared) return c.json({ error: cleared.error }, cleared.status);
+  return c.json({ messages: cleared.messages });
+});
+
+app.post("/api/agents/:agentId/messages", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const access = await getAgentAccess(c.env, user.id, agentId);
+  if (!access) return c.json({ error: "Agent not found." }, 404);
+
+  const body = await c.req.json<{ content?: string }>();
+  const accepted = await acceptChatTurn(c.env, user.id, agentId, body.content ?? "");
+  if ("error" in accepted) return c.json({ error: accepted.error }, accepted.status);
+  return c.json({ messages: accepted.messages, running: true }, 202);
+});
+
+app.get("/api/admin/tools", async (c) => {
+  return c.json({ tools: await listAdminTools(c.env) });
+});
+
+app.put("/api/admin/tools", async (c) => {
+  const body = await c.req.json<{ key?: string; enabled?: boolean; mcpEnabled?: boolean }>();
+  if (typeof body.key !== "string" || (typeof body.enabled !== "boolean" && typeof body.mcpEnabled !== "boolean")) {
+    return c.json({ error: "Choose a tool to enable or disable." }, 400);
+  }
+  if (typeof body.enabled === "boolean") {
+    const error = await setToolEnabled(c.env, body.key, body.enabled);
+    if (error) return c.json({ error }, 400);
+  }
+  if (typeof body.mcpEnabled === "boolean") {
+    const error = await setToolMcp(c.env, body.key, body.mcpEnabled);
+    if (error) return c.json({ error }, 400);
+  }
+  return c.json({ tools: await listAdminTools(c.env) });
+});
+
+app.post("/api/admin/tools", async (c) => {
+  const body = await c.req.json<{ plugin?: unknown }>().catch(() => null);
+  if (body && typeof body.plugin === "string") {
+    const created = await createInstanceTool(c.env, body.plugin);
+    if ("error" in created) return c.json({ error: created.error }, 400);
+    return c.json(created, 201);
+  }
+  const created = await createCraftedTool(c.env);
+  if ("error" in created) return c.json({ error: created.error }, 400);
+  return c.json(created, 201);
+});
+
+app.get("/api/admin/tools/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const turned = await readCraftedTurn(c.env, key);
+  if (turned) return c.json(turned);
+  const tools = await listAdminTools(c.env);
+  const tool = tools.find((item) => item.key === key);
+  if (!tool) return c.json({ error: "That tool is not on this deployment." }, 404);
+  return c.json({ tool, messages: [], tools });
+});
+
+app.patch("/api/admin/tools/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const body = await c.req.json<{ key?: unknown; name?: unknown; description?: unknown; settings?: unknown; secrets?: unknown }>().catch(() => null);
+  const instance = await readToolInstance(c.env, key);
+  if (instance) {
+    const saved = await saveInstanceTool(c.env, key, {
+      name: typeof body?.name === "string" ? body.name : instance.name,
+      description: typeof body?.description === "string" ? body.description : instance.description,
+      settings: body && "settings" in body ? body.settings : parseSettings(instance.settings),
+    });
+    if ("error" in saved) return c.json({ error: saved.error }, 400);
+    return c.json(saved);
+  }
+  const current = await readCraftedTurn(c.env, key);
+  if (!current) return c.json({ error: "That tool is not on this deployment." }, 404);
+  const saved = await saveCraftedToolSettings(c.env, key, {
+    name: typeof body?.name === "string" ? body.name : current.tool.name,
+    description: typeof body?.description === "string" ? body.description : current.tool.description,
+    secrets: body && "secrets" in body ? body.secrets : current.tool.secrets,
+  });
+  if ("error" in saved) return c.json({ error: saved.error }, 400);
+  return c.json(saved);
+});
+
+app.post("/api/admin/tools/:key/test", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const body = await c.req.json<{ input?: unknown }>().catch(() => null);
+  const read = readTestArgs(body?.input);
+  if ("error" in read) return c.json({ error: read.error }, 400);
+  const result = await testTool(c.env, c.get("user").id, key, read.args);
+  if ("error" in result) {
+    const status = result.error === "That tool is not on this deployment." ? 404 : 400;
+    return c.json({ error: result.error }, status);
+  }
+  return c.json({ output: result.output });
+});
+
+app.post("/api/admin/tools/:key/messages", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const body = await c.req.json<{ content?: unknown }>().catch(() => null);
+  const content = body && typeof body.content === "string" ? body.content.trim() : "";
+  if (content.length < 1 || content.length > MAX_CRAFTED_MESSAGE) {
+    return c.json({ error: `Write a message of ${MAX_CRAFTED_MESSAGE} characters or fewer.` }, 400);
+  }
+  const turned = await replyCraftedTool(c.env, key, content);
+  if ("error" in turned) {
+    const status = turned.error === "That tool is not on this deployment." ? 404 : 400;
+    return c.json({ error: turned.error }, status);
+  }
+  const saved = await readCraftedTurn(c.env, key);
+  if (!saved) return c.json({ error: "That tool is not on this deployment." }, 404);
+  return c.json(saved);
+});
+
+app.delete("/api/admin/tools/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const deleted = await deleteCraftedTool(c.env, key);
+  if ("error" in deleted) {
+    const status = deleted.error === "That tool is not on this deployment." ? 404 : 400;
+    return c.json({ error: deleted.error }, status);
+  }
+  return c.json(deleted);
+});
+
+function parseSettings(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+app.get("/api/admin/settings", async (c) => {
+  return c.json({
+    admins: parseAdminEmails(c.env.ADMIN_EMAILS),
+    accent: await readAccent(c.env),
+    guestAccess: await readGuestAccess(c.env),
+    llm: await readLlmPublic(c.env),
+    interfaceModel: await readInterfaceModel(c.env),
+  });
+});
+
+app.put("/api/admin/settings", async (c) => {
+  const body = await c.req.json<{
+    accent?: string;
+    guestAccess?: boolean;
+    llm?: { provider?: string; model?: string; models?: string[] };
+    interfaceModel?: { provider?: string; model?: string };
+  }>();
+  if (body.accent !== undefined) {
+    if (!isAccentColor(body.accent)) {
+      return c.json({ error: "Choose an accent from the theme list." }, 400);
+    }
+    await writeAccent(c.env, body.accent);
+  }
+  if (body.guestAccess !== undefined) {
+    if (typeof body.guestAccess !== "boolean") {
+      return c.json({ error: "Choose whether guest access is on." }, 400);
+    }
+    await writeGuestAccess(c.env, body.guestAccess);
+  }
+  if (body.llm !== undefined) {
+    const models = Array.isArray(body.llm.models)
+      ? body.llm.models.filter((item): item is string => typeof item === "string")
+      : undefined;
+    const error = await writeLlmSettings(c.env, {
+      provider: body.llm.provider ?? "",
+      ...(models ? { models } : { model: body.llm.model ?? "" }),
+    });
+    if (error) return c.json({ error }, 400);
+  }
+  if (body.interfaceModel !== undefined) {
+    const provider = body.interfaceModel.provider ?? "";
+    const model = (body.interfaceModel.model ?? "").trim();
+    if (!isLlmProviderId(provider) || !model) {
+      return c.json({ error: "Choose a model from the ones this deployment offers." }, 400);
+    }
+    const error = await writeInterfaceModel(c.env, { provider, model });
+    if (error) return c.json({ error }, 400);
+  }
+  return c.json({
+    accent: await readAccent(c.env),
+    guestAccess: await readGuestAccess(c.env),
+    llm: await readLlmPublic(c.env),
+    interfaceModel: await readInterfaceModel(c.env),
+  });
+});
+
+function isUpload(value: unknown): value is Blob {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "arrayBuffer" in value &&
+    typeof value.arrayBuffer === "function"
+  );
+}
+
+export { PlatformAgent } from "./agent";
+export { ToolOutbound } from "./tool-outbound";
+export { RunWorkflow } from "./workflow";
+export { TurnWorkflow } from "./turn-workflow";
+
+export default app;

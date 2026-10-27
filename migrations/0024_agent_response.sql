@@ -1,0 +1,1 @@
+ALTER TABLE agents ADD COLUMN response_schema TEXT NOT NULL DEFAULT '';

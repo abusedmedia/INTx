@@ -1,0 +1,1 @@
+ALTER TABLE crafted_tools ADD COLUMN secrets TEXT NOT NULL DEFAULT '[]';

@@ -1,0 +1,118 @@
+# AGENTS.md
+
+Instructions for coding agents working in this repository.
+
+## What this repo is
+
+INTx is an open-source platform for agents. It stays generic. Cloudflare is the deployment platform. Google is the auth mechanism: a person signs in with Google. INTx groups decide which agents that person can open.
+
+A connector is a REST API the deployment can call. An agent may call one only after a person grants it. An artifact is the interface of an agent, read-only or interactive, rendered by the platform. It has no share list of its own. The people who can open the agent can open its artifact.
+
+Files in `internal/` are raw notes and use cases. They do not narrow the product. The README and this file are the spec. When they disagree with a note, follow the README and this file.
+
+## Decisions already made
+
+- People sign in with Google OAuth. INTx has no password store and no second user directory.
+- Login scopes are `openid`, `email`, and `profile`. Ask for a further scope when a capability needs it.
+- An agent is an id in INTx. One Agents SDK object, a Durable Object, exists per person and agent. Chat, a schedule, an API call, a function call, an app call, and an MCP call start the same turn on that object. The turn is a Workflow. It reads the agent, the input, and any chat it needs from D1, and it finishes after the caller disconnects. `schedule()` only starts the turn. Connector runs still use `startRun`, and the steps of that run are their own Workflow. An MCP call does not add a chat message.
+- A connector declares its base URL and the requests an agent may make. Its credential is a Worker secret. The agent gets a tool that performs those requests. The tool checks the grant first.
+- Before a call, INTx checks that this agent was granted this capability. A failed check stops the call. An external API, and Google for a Google resource, keep their own access rules.
+- A tool is instantiable or private. Instantiable tools are a code tool, an API request, and a PG connector. **New tool** offers those three. Each save creates an instance with a generated id. The id is unique, it is not shown, and it is not edited. The model calls that id. The list shows the name. Private tools are INTx Agents and INTx Store. They are not created, their settings are read only, and they are not exposed to MCP. Selecting a tool shows its payload and code in the main area. A code tool's right sidebar has Build, Test, and Settings. An API tool and a PG tool have Test and Settings. Test runs the tool with the input on the panel and shows what it returns. Test stays when Editing is closed for Tools. Settings edits the name and description, names Worker secrets, enables the tool, exposes it to MCP, and deletes it. The tool starts off, and the MCP switch stays off until it is turned on. An agent then chooses which enabled tools it can call. Until that choice is saved, no tool is injected. A code tool and an API tool can name a list of secrets. A PG tool names one connection. The name starts with `TOOL_`, `HTTP_`, or `POSTGRES_`. `run` reads the value from `env`. The value stays out of D1, Settings, the client, and the model. Add each name to `secrets.required`. An API tool stores a method, a URL, literal headers, and a body. A `{name}` in an HTTP path, query, or body is an argument, and the host stays fixed. The template's own id is not offered.
+- A code tool is a record. Build is a chat. Later messages revise it. The app/tools model returns a name, a description, parameters, and one JavaScript function, `run(args, secrets)`. `secrets` is an object of the named Worker secrets, filled when the tool runs. A turn that changes the tool saves that definition. The chat keeps every message. On a call, the Worker Loader binding `LOADER` runs that source in a new Worker. That Worker receives the arguments and those secret values, and returns JSON. It has no other `env`, no D1, and no session. It can call fetch for an http or https URL. Each call loads a new Worker, so one call cannot leave values for the next. Deleting a code tool removes it.
+- An artifact is the agent's interface. The owner can open the agent, and so can a member of a group that includes it. The artifact follows that access. It has no share list of its own. Groups are records in INTx. Google Workspace is not read, and no directory scope is requested.
+- A group grants agents and apps, records tools, and grants widgets. Text is granted to every person and cannot be turned off. It also records which of Apps, Agents, Skills, Tools, Tables, Activities, and Settings its members can open, and Editing for each of those sections. Editing is how an item in that section is changed. A person in more than one group can open the union of those sections, and can edit a section when any of their groups allows it. A person in no group can open and edit Apps, Agents, and Skills. A new group includes Apps, Agents, and Skills, with Editing on. A group that already exists keeps its sections until Skills is checked, and keeps Editing on for the sections it already opens. An admin in `ADMIN_EMAILS` can open and edit every section. A direct request for a closed section is refused. While Editing is closed for a section, New stays hidden and a direct edit is refused. On an agent, editing still stays with the owner. Membership is one or more groups per person. Agent settings, triggers, tool selection, and delete stay with the owner, in a right sidebar on that agent: Settings (name, instructions, model, JSON reply, and delete), Tools, and Triggers. A group member opens the agent's chat. While a chat or a schedule is running, the reasoning and tool calls received so far are shown in the thread, and the finished reply replaces them. An assistant reply with no JSON reply is one widget object. The text widget is `{"type":"text","content":"..."}`. `content` is markdown, and chat renders that widget. In an agent chat, `@` lists the apps that person can open. A message that names one with `@name` tells the turn that app's id, name, and input model when it has one. When showing the page is the answer, the reply is `{"type":"app","content":"<id>"}`. An `input` object on that reply carries the model's fields. Chat renders that app in a sandboxed frame and passes the object in as `intx.input`. The frame calls tools and agents the same way the Apps page does. Opening the frame still requires that this person can open that app. A schedule, an API call, a function call, and an MCP call do not name an app. The text widget's instructions are always in the system prompt. Another widget is added when this person may use it. The app widget is added when a message names an app and this person may use that widget. A person in no group may use every widget. A person in a group may use Text and the widgets any of their groups allow. A group that already exists includes the App widget. A new group does not, until it is checked. A schedule, an API call, a function call, and an MCP call use Text only. A saved JSON reply is that object's fields instead, shown as text. Hover a reply to copy its text or see when it was sent. Anyone who can open the agent can fork that reply into a new agent they own. The fork copies instructions, model, JSON reply, tool choice, and the messages up through that reply. Triggers stay on the original. Clear in the composer removes the messages and leaves the agent. It waits until the agent is not running. Pasting an image in the composer adds a preview above the draft. Each later paste adds another. PNG, JPEG, GIF, and WebP are accepted, up to 8 MB each. Sending the text leaves those previews in the composer. A run does not consult the group's tool list yet.
+- Activities lists agent runs for anyone who can open that section. The list is agents that have a run. Owner and launcher narrow it. Owner is the person who owns the agent. Launcher is the person who started a chat, an app call, or an MCP call, the agent that made a function call, or Schedule or API when no person started it. Selecting an agent lists its runs. The right sidebar shows the selected run: status, how it started, when it started and finished, how long it ran, the tools it called, how many times the model was called while tools were still available, the input, and the output or error. A run that did not save the tools or those model turns shows that they were not recorded. Activities does not change a run. A person in no group does not open it. A new group does not include it. A group that already exists does not include it until it is checked.
+- An invitation names an email, member or guest, and one or more groups. Guest invitations require the guest-access setting, which is off by default. The accept link is shown to the admin once. Mail is not sent. Acceptance adds that Google account to those groups. Sign-in still accepts any Google account.
+- D1 holds people, groups, memberships, group app grants, group widget grants, code app tool and agent choices, invitations, apps, app versions, app records, agent records, skills, skill files, skill shares, crafted tools, crafted tool messages, tool instances, connectors, grants, artifact records, MCP clients, authorization codes, and MCP grants. The Agent object holds the schedule and the current run. Chat uses the model saved on the agent. Settings lists the models each provider offers, and an agent chooses from every provider that is ready. A new agent starts on the app/tools model, and that choice stays on the agent. Until that model is saved, a new agent starts on the first Cloudflare model. Cloudflare Workers AI needs no API key. OpenAI and Anthropic are optional. Their keys are the Worker secrets `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. A provider is ready when that secret is set and Settings lists at least one of its models. The key stays out of D1, Settings, the client, and the model.
+- An app is a page generated for its owner. New app creates one with a default name, an empty page, and the chat. Later messages revise it. The model returns a React component. The Worker compiles it. Settings chooses that model from the models the deployment offers. Until that choice is saved, apps, new tools, and new agents use the first Cloudflare model. The source, the compiled component, the chat, and an input model are stored on the app. The input model stays empty until the person asks for one. It is a list of up to 16 fields. Each field has a name, a type of text, number, or yes or no, and a description. Settings shows it. The page reads `intx.input`, an object of those fields, or null. A turn that changes the page or the input model commits that source and model as a version. The compiled page stays on the current version and is rebuilt when an older version is opened. History lists those versions. Opening one shows that page and the chat up to the next change. A new message from an older version removes the later ones. The page is shown in a sandboxed frame that does not receive the parent origin. The same frame can appear in an agent chat when a reply names this app. The frame loads a separate runtime of React, Mantine, and Mantine dates, not the app bundle. It cannot open its own network connection. The sidebar has Build, History, Tools, Agents, and Settings. Settings renames the app, shows its input model, and deletes it. Tools and Agents list every tool enabled on the deployment and every agent this person can open, with a checkbox on each. A tool shows its name and starts unchecked. An agent starts unchecked. Checking one saves that choice on the app. The system prompt names the checked tools and agents. A call from the frame is a message to the page. The page asks INTx, with the signed-in session, to run one checked tool or one turn of one checked agent. Until a tool choice is saved, no tool is included. A new app includes no agents. An app that has never saved an agent choice still includes every agent this person can open. INTx returns only the result. The frame does not receive the session, a token, or a tool secret. That agent call does not add a message to the agent's chat. The INTx Store tool (`intx_store`) keeps one JSON object for the app or agent that calls it. The INTx Agents tool (`intx_agents`) lists the agents this person can open, creates one they own, and starts a turn on it. The page or the agent defines the shape and when to save. The server keys the row by that app id or agent id. Tables lists every saved record for anyone who can open that section. A member of a group that includes an app can open it. Editing stays with the owner. The right sidebar stays hidden for a member. An app can also ship in `src/apps`, one folder each, and it uses the same frame. An admin sees Tools and Agents on that page and saves the choice for the deployment. Until tools are saved, the page calls none. Until agents are saved, the page can call every agent the signed-in person can open. A tool call is allowed when that key is saved and the tool is enabled. An agent call is allowed when that id is saved, or when no agent choice is saved yet, and this person can open the agent. The page cannot be renamed, revised, or deleted, so Build, History, and Settings stay hidden. Someone who is not an admin does not see that sidebar. An admin can open every app in that folder. Someone in no group can open every app in that folder. A person in a group can open one when the group includes it. A run still does not consult a group's tool list.
+- A skill is a collection of files. Skills lists the skills this person owns, and skills shared with a group they belong to. New skill creates one with a default name and a markdown page. Import reads a folder or a zip. The markdown file is shown in the main area. Source shows that markdown. Preview shows any frontmatter in its own block, then renders the rest. A file named SKILL.md is that page when the collection has more than one markdown file. The other text files are listed under Files. The right sidebar has Files and Settings. Settings renames the skill, edits its description, and deletes it. Share, in Settings, lists every group. A group stays unchecked until the owner checks it. A member of a checked group can open the skill and use `/name`. The list, the page, and the slash picker mark it Shared. They cannot change it. New skill, Import, saving the markdown, and that sidebar stay closed when Editing is closed for Skills. Share stays with the owner. The name is the slash command. In an agent chat or an app chat, `/name` adds that markdown and the other files to the instructions for the person who sent the message. A skill they own is used when a shared skill has the same name. A schedule, an API call, a function call, and an MCP call do not. A skill belongs to the person who created it.
+- An external MCP client connects to `/mcp`. INTx is the OAuth 2.1 authorization server for that connection. The person approves the client with the existing Google session. The grant stores that user id. No new Google scope is requested, and there is no second user directory. The token can call a tool only when that tool is enabled and its MCP switch is on, except INTx Store and INTx Agents, which are never exposed. It can call an agent only when that agent's MCP trigger is on and this person can open the agent. Both switches stay off until someone turns them on. The call checks that account again. A group's recorded tools are still not consulted. `@modelcontextprotocol/server` speaks streamable HTTP. `zod` describes each tool's arguments.
+- A Google account per agent, a platform service account, and domain-wide delegation stay optional later paths.
+- Admins are Google accounts listed in the deployment secret `ADMIN_EMAILS`. The check uses the signed-in email. An admin can open Apps, Agents, Skills, Tools, Tables, Activities, and Settings. System settings live in D1. Settings edits the models each provider offers, the app/tools model a new agent starts on, the groups, the invitations, the people who have signed in, and whether guest invitations are allowed. A group can open Settings, Tools, Tables, or Activities for someone who is not an admin. An empty Cloudflare list uses the `AI_MODEL` var. The model an agent runs is stored on the agent.
+
+## Open
+
+These are named so a later change can pick them. Do not invent a default while doing other work.
+
+- How a deployment tells a personal Google install from an organization install.
+- How a personal install assigns groups when any Google account may sign in.
+- Which transport sends an invitation email.
+- Whose membership limits tools on a chat, a schedule, an API call, or a function call.
+- How to tell a guest Google account from an account inside the organization.
+
+## Layout
+
+```
+src/client/     React UI
+  agents/       Agent list, chat, and settings
+  activities/   Agent runs
+  interfaces/   App pages
+  skills/       Skill files
+  tools/        Tool list, definition, and settings
+  tables/       App store records
+  settings/     Admin settings
+  invite/       Invitation accept page
+  shell/        App shell
+  theme/        Accent and Mantine theme
+  chat/         Chat panel and mentions
+src/interface-runtime/ React and Mantine for an app frame
+src/extension/  Chrome side panel that runs the client
+src/worker/     Hono API, Google OAuth, PlatformAgent, RunWorkflow
+src/tools/      Tool plugins, one folder each
+src/apps/       Apps that ship with the deployment, one folder each
+src/widgets/    Chat reply widgets, one folder each
+migrations/     D1 SQL
+```
+
+`wrangler.jsonc` and `.dev.vars` are local and gitignored. The tracked templates are `wrangler.jsonc.example` and `.dev.vars.example`.
+
+## Commands
+
+```bash
+npm run dev                 # http://localhost:5173
+npm run build
+npm run build:extension    # Chrome side panel in dist/extension
+npm run deploy              # build + wrangler deploy
+npm run cf-typegen          # regenerate binding types from wrangler.jsonc.example
+npm run db:migrate:local
+npm run db:migrate:remote
+npm test
+```
+
+## Stack
+
+- TypeScript, ESM, Node.js 22 or newer
+- React UI with Mantine (`@mantine/core`)
+- One Worker for the API and the UI static assets
+- Agents SDK (`agents`), D1, Workers AI
+- Google OAuth (authorization code) for sign-in
+- A dependency only when a change needs it, with the reason stated in the change
+
+Prefer current Cloudflare and Google docs over memory for APIs, scopes, bindings, limits, and configuration. A new Worker uses a current compatibility date and turns on logs and traces.
+
+## How to work here
+
+- Read this file and the README before adding code.
+- Write repo text in English, including notes in `internal/`.
+- Keep the platform generic. A use case in `internal/` can exercise a feature. It does not rename the product or decide the domain model.
+- Keep a change small enough to explain: what it owns, what it reads, and what it writes.
+- Match the style of the file you are editing.
+- Name every new OAuth scope in the change, and request it when the feature needs it.
+- Keep secrets out of the repo. Commit example config only. A real account id, OAuth client, or connector credential stays in local Wrangler config, `.dev.vars`, or Wrangler secrets.
+- Keep connector credentials and Google refresh tokens out of logs, traces, prompts, the artifact, and the client.
+- Never open a browser to test. Testing the app is a manual activity for the person working in this repo. Verify with `npm test`, `npm run build`, and by reading the change.
+
+## What to leave alone
+
+- Leave a use case's nouns out of the public docs and out of the schema.
+- Leave the artifact's audience on the agent. A group grant is access to that agent, not a second share list on the artifact.
+- Do not read Google Workspace groups or request a directory scope.
+- Do not give an app frame the parent origin, the session, or the app bundle. The frame's React and Mantine runtime is a separate asset.
+- Do not pick a mail transport, an install-kind rule, or a tool-grant subject except in a change about that choice.
+- Keep per-agent Google accounts, service accounts, and domain-wide delegation out until a change asks for that path.
+- Keep `internal/` as working notes. Public behavior belongs in the README.
+- Do not start the dev server to click through the UI, and do not drive a browser against it.
+
+## Done means
+
+A change is done when it fits these decisions, secrets stay out of the repo, and the README still describes the generic platform.

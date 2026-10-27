@@ -1,0 +1,3 @@
+ALTER TABLE group_sections ADD COLUMN editing INTEGER NOT NULL DEFAULT 1;
+
+ALTER TABLE groups DROP COLUMN sidebar;

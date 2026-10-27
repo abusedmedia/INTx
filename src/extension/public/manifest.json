@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "INTx",
+  "version": "0.0.0",
+  "description": "Side panel that runs the INTx client for one deployment.",
+  "permissions": ["cookies", "sidePanel", "storage", "tabs"],
+  "optional_host_permissions": ["http://*:*/*", "https://*:*/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "INTx"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "options_page": "options.html"
+}
