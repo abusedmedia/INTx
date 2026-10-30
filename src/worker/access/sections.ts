@@ -1,3 +1,4 @@
+import { isToolRunRequest } from "../tools/tool-triggers.ts";
 import { isAgentRunRequest } from "../triggers/triggers.ts";
 
 export const MAIN_SECTIONS = ["interfaces", "agents", "skills", "tools", "tables", "activities", "settings"] as const;
@@ -59,6 +60,8 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "PUT" && path === "/api/admin/tools") return "tools";
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/admin\/tools\/[^/]+$/.test(path)) return "tools";
   if (method === "POST" && /^\/api\/admin\/tools\/[^/]+\/messages$/.test(path)) return "tools";
+  if (method === "PUT" && /^\/api\/admin\/tools\/[^/]+\/triggers$/.test(path)) return "tools";
+  if (method === "POST" && /^\/api\/admin\/tools\/[^/]+\/api-token$/.test(path)) return "tools";
 
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/skills\/[^/]+$/.test(path)) return "skills";
   if (method === "PUT" && /^\/api\/skills\/[^/]+\/shares$/.test(path)) return "skills";
@@ -79,7 +82,7 @@ export function editSection(method: string, path: string): MainSection | null {
 }
 
 export function sectionForPath(method: string, path: string): MainSection | null {
-  if (isAgentRunRequest(method, path)) return null;
+  if (isAgentRunRequest(method, path) || isToolRunRequest(method, path)) return null;
   if (path === "/api/interfaces" || path.startsWith("/api/interfaces/")) return "interfaces";
   if (path === "/api/agents" || path.startsWith("/api/agents/")) return "agents";
   if (path === "/api/activities" || path.startsWith("/api/activities/")) return "activities";

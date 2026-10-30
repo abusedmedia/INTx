@@ -90,6 +90,13 @@ describe("buildAgentSystemPrompt", () => {
     assert.doesNotMatch(buildAgentSystemPrompt("Be brief.", []), /Private database/);
   });
 
+  it("leaves selection and select out of a turn no person started", () => {
+    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", "", ["text"], null, false);
+    assert.match(prompt, /type "text"/);
+    assert.doesNotMatch(prompt, /"selection"/);
+    assert.doesNotMatch(prompt, /"select"/);
+  });
+
   it("asks for the JSON object after the tools", () => {
     const prompt = buildAgentSystemPrompt(
       "Compare the weather.",

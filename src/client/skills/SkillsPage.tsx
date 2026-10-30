@@ -50,6 +50,7 @@ type SkillSummary = {
   id: string;
   name: string;
   description: string;
+  createdAt: string;
   updatedAt: string;
   role: "owner" | "member";
   ownerEmail: string;
@@ -63,7 +64,6 @@ type SkillFile = {
 
 type SkillRecord = SkillSummary & {
   body: string;
-  createdAt: string;
   files: SkillFile[];
   groups: SkillGroup[];
 };
@@ -108,6 +108,7 @@ export function SkillsPage({
         id: saved.id,
         name: saved.name,
         description: saved.description,
+        createdAt: saved.createdAt,
         updatedAt: saved.updatedAt,
         role: saved.role,
         ownerEmail: saved.ownerEmail,

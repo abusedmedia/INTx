@@ -7,6 +7,7 @@ export type InterfacePick = {
   name: string;
   description: string;
   selected: boolean;
+  locked?: boolean;
 };
 
 export function InterfacePickList({
@@ -56,11 +57,12 @@ export function InterfacePickList({
   }, []);
 
   function toggle(id: string, checked: boolean) {
+    if (rowsRef.current.some((item) => item.id === id && item.locked)) return;
     const rev = ++revision.current;
     const next = rowsRef.current.map((item) => (item.id === id ? { ...item, selected: checked } : item));
     rowsRef.current = next;
     setRows(next);
-    const ids = next.filter((item) => item.selected).map((item) => item.id);
+    const ids = next.filter((item) => item.selected && !item.locked).map((item) => item.id);
     chain.current = chain.current.then(async () => {
       try {
         const saved = await saveRef.current(ids);
@@ -107,6 +109,7 @@ export function InterfacePickList({
             label={item.name}
             description={item.description || undefined}
             checked={item.selected}
+            disabled={item.locked === true}
             onChange={(event) => toggle(item.id, event.currentTarget.checked)}
           />
         ))}

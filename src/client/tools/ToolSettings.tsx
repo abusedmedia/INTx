@@ -8,24 +8,18 @@ export function ToolSettings({
   description: savedDescription,
   secrets: savedSecrets,
   enabled,
-  mcpEnabled,
-  showMcp,
   busy,
   onSave,
   onToggleEnabled,
-  onToggleMcp,
   onDelete,
 }: {
   name: string;
   description: string;
   secrets: string[];
   enabled: boolean;
-  mcpEnabled: boolean;
-  showMcp: boolean;
   busy: boolean;
   onSave?: (settings: { name: string; description: string; secrets: string[] }) => Promise<void>;
   onToggleEnabled: (enabled: boolean) => Promise<void>;
-  onToggleMcp: (mcpEnabled: boolean) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
   const [name, setName] = useState(savedName);
@@ -120,15 +114,6 @@ export function ToolSettings({
             disabled={locked}
             onChange={(event) => void onToggleEnabled(event.currentTarget.checked)}
           />
-          {showMcp ? (
-            <Switch
-              label="MCP"
-              description="External clients can call this tool. Off until you turn it on, and the tool must also be enabled."
-              checked={mcpEnabled}
-              disabled={locked}
-              onChange={(event) => void onToggleMcp(event.currentTarget.checked)}
-            />
-          ) : null}
           {error ? (
             <Text size="sm" c="red">
               {error}

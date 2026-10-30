@@ -30,3 +30,19 @@ test("a test input keeps the fields the tool declared", () => {
   assert.equal(prettyTestOutput("{\"rows\":[]}"), "{\n  \"rows\": []\n}");
   assert.equal(prettyTestOutput("not json"), "not json");
 });
+
+test("a fixed list uses one of its values", () => {
+  const operation = {
+    type: "object",
+    properties: {
+      operation: { type: "string", enum: ["list_folder", "list_continue"] },
+      path: { type: "string" },
+    },
+    required: ["operation"],
+  };
+  assert.deepEqual(argsFromTestInput(operation, {}, {}), { args: { operation: "list_folder" } });
+  assert.deepEqual(argsFromTestInput(operation, { operation: "list_continue", path: "/Roster" }, {}), {
+    args: { operation: "list_continue", path: "/Roster" },
+  });
+  assert.deepEqual(argsFromTestInput(operation, { operation: "nope" }, {}), { args: { operation: "list_folder" } });
+});

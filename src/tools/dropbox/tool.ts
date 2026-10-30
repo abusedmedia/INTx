@@ -1,0 +1,129 @@
+import { prefixedBinding } from "../instance-settings.ts";
+import type { ToolPlugin, ToolSettingValue } from "../types.ts";
+import { DROPBOX_OPERATIONS, runDropbox, type DropboxSecrets } from "./api.ts";
+
+const DROPBOX_PREFIX = "DROPBOX_";
+
+const tool: ToolPlugin = {
+  key: "dropbox",
+  name: "Dropbox",
+  description:
+    "Uses this Dropbox account when the person asks to list, find, read, upload, or change a file or folder. Pass operation and the fields that operation needs. An empty path is the root. Returns a short JSON result.",
+  parameters: {
+    type: "object",
+    properties: {
+      operation: {
+        type: "string",
+        enum: DROPBOX_OPERATIONS,
+        description:
+          "list_folder starts at path. list_continue passes cursor for the next page of that listing. A cursor does not open a different path.",
+      },
+      path: {
+        type: "string",
+        description:
+          "Path starting with /, or a Dropbox id. Empty lists or searches the root. This is the source path for move and copy.",
+      },
+      toPath: {
+        type: "string",
+        description: "Destination path for move and copy. Starts with /.",
+      },
+      query: {
+        type: "string",
+        description: "Text for search.",
+      },
+      cursor: {
+        type: "string",
+        description: "Cursor from a result with hasMore. Pass it with list_continue or search_continue. It continues that listing.",
+      },
+      contents: {
+        type: "string",
+        description: "Text for upload. Dropbox refuses the call when that path already exists.",
+      },
+    },
+    required: ["operation"],
+  },
+  settings: [
+    {
+      type: "secret",
+      key: "appKey",
+      label: "App key",
+      description: "Name of a Worker secret that holds the Dropbox app key. It starts with DROPBOX_. The value stays on the Worker.",
+      prefix: DROPBOX_PREFIX,
+      default: "DROPBOX_APP_KEY",
+    },
+    {
+      type: "secret",
+      key: "appSecret",
+      label: "App secret",
+      description: "Name of a Worker secret that holds the Dropbox app secret. It starts with DROPBOX_. The value stays on the Worker.",
+      prefix: DROPBOX_PREFIX,
+      default: "DROPBOX_APP_SECRET",
+    },
+    {
+      type: "secret",
+      key: "refreshToken",
+      label: "Refresh token",
+      description:
+        "Name of a Worker secret that holds the refresh token from an offline Dropbox authorization. It starts with DROPBOX_. The Dropbox app needs account_info.read, files.metadata.read, files.content.read, and files.content.write. The value stays on the Worker.",
+      prefix: DROPBOX_PREFIX,
+      default: "DROPBOX_REFRESH_TOKEN",
+    },
+  ],
+  code: `const accessToken = await refreshAccessToken(appKey, appSecret, refreshToken);
+if (operation === "upload") {
+  return fetch("https://content.dropboxapi.com/2/files/upload", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + accessToken,
+      "Content-Type": "application/octet-stream",
+      "Dropbox-API-Arg": JSON.stringify({ path, mode: "add" }),
+    },
+    body: contents,
+  });
+}
+if (operation === "download") {
+  return fetch("https://content.dropboxapi.com/2/files/download", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + accessToken, "Dropbox-API-Arg": JSON.stringify({ path }) },
+  });
+}
+return fetch("https://api.dropboxapi.com" + endpoint, {
+  method: "POST",
+  headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});`,
+  run(args, env, values) {
+    const secrets = resolveDropboxSecrets(env, values);
+    if ("error" in secrets) return JSON.stringify({ error: secrets.error });
+    return runDropbox(args, secrets);
+  },
+};
+
+function resolveDropboxSecrets(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+): DropboxSecrets | { error: string } {
+  const appKey = secretValue(env, values, "appKey", "App key");
+  if (typeof appKey !== "string") return appKey;
+  const appSecret = secretValue(env, values, "appSecret", "App secret");
+  if (typeof appSecret !== "string") return appSecret;
+  const refreshToken = secretValue(env, values, "refreshToken", "Refresh token");
+  if (typeof refreshToken !== "string") return refreshToken;
+  return { appKey, appSecret, refreshToken };
+}
+
+function secretValue(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+  key: string,
+  label: string,
+): string | { error: string } {
+  const raw = values?.[key];
+  const name = typeof raw === "string" ? raw : "";
+  if (!name) return { error: `Name the ${label.toLowerCase()}.` };
+  const value = prefixedBinding(env as object, name, DROPBOX_PREFIX);
+  if (typeof value !== "string" || !value.trim()) return { error: `${name} is not set on the Worker.` };
+  return value.trim();
+}
+
+export default tool;

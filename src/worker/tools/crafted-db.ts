@@ -1,6 +1,6 @@
 import { readCodeSecretNames } from "../../tools/instance-settings.ts";
 import type { ToolParameters } from "../../tools/types.ts";
-import { acceptParameters, type CraftedDraft } from "./crafted-source.ts";
+import { acceptCraftedCode, acceptParameters, type CraftedDraft } from "./crafted-source.ts";
 
 export type CraftedToolRecord = {
   key: string;
@@ -101,6 +101,25 @@ export async function writeCraftedEnabled(env: Env, key: string, enabled: boolea
   return (result.meta.changes ?? 0) > 0;
 }
 
+export async function writeCraftedCode(env: Env, key: string, code: string): Promise<boolean> {
+  const result = await env.DB.prepare("UPDATE crafted_tools SET code = ?, updated_at = ? WHERE key = ?")
+    .bind(code, new Date().toISOString(), key)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+export async function saveCraftedCode(
+  env: Env,
+  key: string,
+  value: string,
+): Promise<{ code: string } | { error: string }> {
+  const accepted = acceptCraftedCode(value);
+  if ("error" in accepted) return accepted;
+  const updated = await writeCraftedCode(env, key, accepted.code);
+  if (!updated) return { error: "That tool is not on this deployment." };
+  return accepted;
+}
+
 export async function writeCraftedSettings(
   env: Env,
   key: string,
@@ -192,6 +211,7 @@ export async function deleteCraftedToolRow(env: Env, key: string): Promise<boole
     env.DB.prepare("DELETE FROM interface_tools WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM group_tools WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM crafted_tool_messages WHERE tool_key = ?").bind(key),
+    env.DB.prepare("DELETE FROM tool_triggers WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM crafted_tools WHERE key = ?").bind(key),
   ]);
   return true;

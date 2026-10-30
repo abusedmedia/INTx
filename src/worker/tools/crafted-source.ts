@@ -1,6 +1,7 @@
 import { transform } from "sucrase";
 import { isToolKey } from "../../tools/select.ts";
 import type { ToolParameters, ToolProperty } from "../../tools/types.ts";
+import { widgetPrompt } from "../../widgets/registry.ts";
 
 export const MAX_CRAFTED_PROMPT = 2000;
 export const MAX_CRAFTED_MESSAGE = 4000;
@@ -146,6 +147,9 @@ export function craftedToolPrompt(): string {
     "Do not import code. Do not open a raw socket. Do not call eval or Function. Do not use Node.js or Worker bindings.",
     "Do not put a credential, token, or secret in the source.",
     "Example: {\"name\":\"Add\",\"description\":\"Adds two numbers. Use when the person asks for a sum. Returns the sum.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\",\"description\":\"First number.\"},\"b\":{\"type\":\"number\",\"description\":\"Second number.\"}},\"required\":[\"a\",\"b\"]},\"code\":\"export async function run(args) { return { sum: Number(args.a) + Number(args.b) }; }\"}",
+    "When the person must choose before you can continue, the reply is a widget and nothing else.",
+    widgetPrompt(),
+    "Use that widget reply only for the choice. Any other reply stays the tool JSON described above.",
   ].join("\n");
 }
 
@@ -202,12 +206,15 @@ export function craftedWorkerCode(source: string, outbound: Fetcher | null): Cra
   };
 }
 
-export function acceptCraftedCode(value: string): { code: string } | { error: string } {
+export function acceptCraftedCode(
+  value: string,
+  exportError = "Export async function run(args).",
+): { code: string } | { error: string } {
   const code = value.trim();
   if (code.length < 1) return { error: "The tool has no code." };
   if (code.length > MAX_CRAFTED_CODE) return { error: "The tool code is too long." };
   if (code.includes("\0")) return { error: "The tool code could not be read." };
-  if (!RUN_EXPORT.test(code)) return { error: "Export async function run(args)." };
+  if (!RUN_EXPORT.test(code)) return { error: exportError };
   const withoutRun = code.replace(RUN_EXPORT, "function run");
   if (/(^|[;\n])\s*export\b/m.test(withoutRun)) return { error: "Export only run." };
   for (const banned of BANNED) {

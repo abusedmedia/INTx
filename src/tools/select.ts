@@ -17,6 +17,25 @@ export function isToolEnabled(enabled: ReadonlyMap<string, boolean>, key: string
   return enabled.get(key) ?? true;
 }
 
+/** A function trigger adds an enabled tool that this agent has not checked. */
+export function includeFunctionTools<T extends { key: string }>(
+  selected: readonly T[],
+  plugins: readonly T[],
+  enabled: ReadonlyMap<string, boolean>,
+  functionKeys: ReadonlySet<string>,
+): T[] {
+  if (functionKeys.size === 0) return [...selected];
+  const seen = new Set(selected.map((plugin) => plugin.key));
+  const extra = plugins.filter(
+    (plugin) =>
+      functionKeys.has(plugin.key) &&
+      !seen.has(plugin.key) &&
+      isToolKey(plugin.key) &&
+      isToolEnabled(enabled, plugin.key),
+  );
+  return [...selected, ...extra];
+}
+
 /** An agent or app that has never saved a tool selection calls none of them. */
 export function selectAgentTools<T extends { key: string }>(
   plugins: readonly T[],

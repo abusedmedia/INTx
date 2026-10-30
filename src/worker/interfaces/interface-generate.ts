@@ -92,8 +92,19 @@ export async function reviseInterface(
         };
       }
     }
+    if (turned.reply && !turned.input) {
+      return {
+        source: "",
+        compiled: "",
+        reply: turned.reply,
+        provider: modelRef.provider,
+        model: modelRef.model,
+        changed: false,
+        inputSchema: current?.inputSchema ?? "",
+      };
+    }
     if (turned.input && "error" in turned.input) return { error: turned.input.error };
-    return { error: turned.reply || "The model did not return an app." };
+    return { error: "The model did not return an app." };
   }
   const compiled = compileInterfaceSource(turned.source);
   if ("error" in compiled) {

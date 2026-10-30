@@ -62,6 +62,10 @@
   background-color: #f4f4f5;
 }
 
+.intx-nav-filter {
+  flex: none;
+}
+
 .intx-navlink {
   --nl-bg: #e4e4e7;
   --nl-hover: #dcdce0;
@@ -324,9 +328,51 @@
   min-height: 0;
 }
 
+.intx-tool-test-bar {
+  flex: none;
+  border-bottom: 1px solid var(--mantine-color-gray-2);
+}
+
 .intx-tool-test-output {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.intx-code-tool {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+}
+
+.intx-code-tool-meta {
+  flex: none;
+}
+
+.intx-code-editor {
+  flex: 1 0 320px;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+}
+
+.intx-code-editor-frame {
+  flex: 1;
+  min-height: 280px;
+  display: grid;
+  grid-template-rows: minmax(280px, 1fr);
+  border: 1px solid var(--mantine-color-gray-2);
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+}
+
+.intx-code-editor-frame > * {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
 }
 
 .intx-aside-footer {

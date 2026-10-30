@@ -25,6 +25,7 @@ export type SkillSummary = {
   id: string;
   name: string;
   description: string;
+  createdAt: string;
   updatedAt: string;
   role: SkillRole;
   ownerEmail: string;
@@ -76,18 +77,19 @@ const VISIBLE_SKILL = `s.owner_id = ?
 
 export async function listSkills(env: Env, userId: string): Promise<SkillSummary[]> {
   const result = await env.DB.prepare(
-    `SELECT s.id, s.owner_id, s.name, s.description, s.updated_at, u.email AS owner_email
+    `SELECT s.id, s.owner_id, s.name, s.description, s.created_at, s.updated_at, u.email AS owner_email
      FROM skills s
      JOIN users u ON u.id = s.owner_id
      WHERE ${VISIBLE_SKILL}
-     ORDER BY CASE WHEN s.owner_id = ? THEN 0 ELSE 1 END, s.updated_at DESC, s.name`,
+     ORDER BY s.created_at, s.name`,
   )
-    .bind(userId, userId, userId)
+    .bind(userId, userId)
     .all<{
       id: string;
       owner_id: string;
       name: string;
       description: string;
+      created_at: string;
       updated_at: string;
       owner_email: string;
     }>();
@@ -95,6 +97,7 @@ export async function listSkills(env: Env, userId: string): Promise<SkillSummary
     id: row.id,
     name: row.name,
     description: row.description,
+    createdAt: row.created_at,
     updatedAt: row.updated_at,
     role: row.owner_id === userId ? "owner" : "member",
     ownerEmail: row.owner_email,

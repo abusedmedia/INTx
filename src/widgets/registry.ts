@@ -1,5 +1,9 @@
 import { matchResponseObject, type ResponseField } from "../response-model.ts";
+import { choiceReplyFor } from "./choice.ts";
 import { interfaceWidget, LEGACY_INTERFACE_WIDGET } from "./interface/widget.ts";
+import { selectionPlainText } from "./selection/model.ts";
+import { SELECTION_WIDGET, selectionWidgetJson, selectionWidgetPrompt } from "./selection/widget.ts";
+import { SELECT_WIDGET, selectWidgetJson, selectWidgetPrompt } from "./select/widget.ts";
 import { TEXT_WIDGET, textWidget, textWidgetReply, type ChatWidgetSpec } from "./text/widget.ts";
 
 export { textWidgetReply, type ChatWidgetSpec };
@@ -15,7 +19,7 @@ export type WidgetReply = {
   input?: Record<string, unknown>;
 };
 
-export function widgetPrompt(options?: { named?: boolean; types?: readonly string[] }): string {
+export function widgetPrompt(options?: { named?: boolean; types?: readonly string[]; choices?: boolean }): string {
   const allowed = options?.types ? new Set(options.types) : null;
   const widgets = chatWidgets.filter((widget) => {
     if (widget.type !== TEXT_WIDGET && allowed && !allowed.has(widget.type)) return false;
@@ -24,11 +28,13 @@ export function widgetPrompt(options?: { named?: boolean; types?: readonly strin
   const shape = options?.named
     ? 'The object has "type" and "content". When an app lists an input, that reply may also have "input".'
     : 'The object has "type" and "content" and no other fields.';
+  const choices = options?.choices !== false;
   return [
     "Your final reply is one JSON object and nothing else. Do not wrap it in markdown.",
     shape,
     "Use one of these types:",
     ...widgets.map((widget) => `- ${widget.instruction}`),
+    ...(choices ? [...selectionWidgetPrompt, ...selectWidgetPrompt] : []),
     'The default is {"type":"text","content":"your reply"}.',
   ].join("\n");
 }
@@ -46,6 +52,8 @@ export function readWidgetReply(text: string): WidgetReply | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const record = parsed as Record<string, unknown>;
   if (typeof record.type !== "string") return null;
+  const choice = choiceReplyFor(record.type, record.content);
+  if (choice) return { type: choice.type, content: choice.model };
   const widget = widgetForType(record.type);
   if (!widget) return null;
   const content = widget.acceptContent(record.content);
@@ -77,6 +85,11 @@ export function acceptWidgetReply(
 ): string | null {
   const reply = readWidgetReply(text);
   if (!reply) return null;
+  if (reply.type === SELECTION_WIDGET || reply.type === SELECT_WIDGET) {
+    const choice = choiceReplyFor(reply.type, reply.content);
+    if (!choice) return null;
+    return choice.type === SELECT_WIDGET ? selectWidgetJson(choice.model) : selectionWidgetJson(choice.model);
+  }
   if (reply.type !== TEXT_WIDGET && allowedTypes && !allowedTypes.has(reply.type)) return null;
   if (reply.type === interfaceWidget.type) {
     if (typeof reply.content !== "string" || !allowedInterfaceIds?.has(reply.content)) return null;
@@ -93,6 +106,10 @@ export function acceptWidgetReply(
 export function replyPlainText(stored: string): string {
   const reply = readWidgetReply(stored);
   if ((reply?.type === "text" || reply?.type === interfaceWidget.type) && typeof reply.content === "string") return reply.content;
+  if (reply?.type === SELECTION_WIDGET || reply?.type === SELECT_WIDGET) {
+    const plain = selectionPlainText(reply.content);
+    if (plain) return plain;
+  }
   return stored;
 }
 

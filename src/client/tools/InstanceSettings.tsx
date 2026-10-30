@@ -25,12 +25,9 @@ export function InstanceSettings({
   fields,
   settings: savedSettings,
   enabled,
-  mcpEnabled,
-  showMcp,
   busy,
   onSave,
   onToggleEnabled,
-  onToggleMcp,
   onDelete,
 }: {
   name: string;
@@ -39,12 +36,9 @@ export function InstanceSettings({
   fields: InstanceField[] | null;
   settings: InstanceValues | null;
   enabled: boolean;
-  mcpEnabled: boolean;
-  showMcp: boolean;
   busy: boolean;
   onSave: (settings: { name: string; description: string; settings: InstanceValues }) => Promise<void>;
   onToggleEnabled: (enabled: boolean) => Promise<void>;
-  onToggleMcp: (mcpEnabled: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
   const savedJson = JSON.stringify(savedSettings ?? {});
@@ -144,19 +138,6 @@ export function InstanceSettings({
                 disabled={locked}
                 onChange={(event) => void onToggleEnabled(event.currentTarget.checked)}
               />
-              {showMcp ? (
-                <Switch
-                  label="MCP"
-                  description={
-                    pluginName === "MCP server"
-                      ? "External clients can call the tools this server lists. Off until you turn it on, and the server must also be enabled."
-                      : "External clients can call this instance. Off until you turn it on, and the instance must also be enabled."
-                  }
-                  checked={mcpEnabled}
-                  disabled={locked}
-                  onChange={(event) => void onToggleMcp(event.currentTarget.checked)}
-                />
-              ) : null}
             </>
           ) : (
             <Text size="sm">This plugin is no longer installed.</Text>

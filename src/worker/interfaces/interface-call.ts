@@ -5,7 +5,9 @@ import { readInterfaceCall } from "./interface-call-input";
 import { interfaceFocus } from "./interface-focus";
 import { AGENTS_KEY, runAgentsTool } from "../agents/agents-tool";
 import { INTERFACE_STORE_KEY, runStore } from "./interface-store";
-import { runPlugin } from "../tools/tools";
+import { resolveFollowKey } from "../tools/followup-run";
+import { noteToolResult } from "../tools/tool-trigger-run";
+import { finishService, runPlugin } from "../tools/tools";
 
 const MAX_RESULT = 20_000;
 
@@ -24,14 +26,17 @@ export async function callFromInterface(
     if (!plugin) return { error: "This app cannot call that tool." };
     try {
       if (call.name === INTERFACE_STORE_KEY) {
-        const result = await runStore(env, "interface", interfaceId, call.args);
+        const stored = await runStore(env, "interface", interfaceId, call.args, userId);
+        const result = await finishService(env, INTERFACE_STORE_KEY, stored);
         return { result: result.slice(0, MAX_RESULT) };
       }
       if (call.name === AGENTS_KEY) {
-        const result = await runAgentsTool(env, userId, call.args);
+        const result = await finishService(env, AGENTS_KEY, await runAgentsTool(env, userId, call.args));
         return { result: result.slice(0, MAX_RESULT) };
       }
-      const result = await runPlugin(plugin, call.args, env);
+      const result = await noteToolResult(env, resolveFollowKey(plugin, plugin.key), "interface", call.args, () =>
+        runPlugin(plugin, call.args, env),
+      );
       return { result: result.slice(0, MAX_RESULT) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "The tool call failed.";

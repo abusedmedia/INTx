@@ -28,8 +28,8 @@ import {
 import { acceptChatTurn, clearChatMessages, listChatMessages } from "./chat/chat";
 import { forkAgentChat } from "./agents/fork-agent";
 import { transcribeAudio } from "./chat/dictate";
-import { replyCraftedTool } from "./tools/crafted-turn";
 import { MAX_CRAFTED_MESSAGE } from "./tools/crafted-source";
+import { replyToolBuilder } from "./tools/followup-turn";
 import {
   createCraftedTool,
   createInstanceTool,
@@ -37,7 +37,10 @@ import {
   listAdminTools,
   listAgentToolViews,
   readCraftedTurn,
+  readFollowupTurn,
+  saveCraftedToolCode,
   saveCraftedToolSettings,
+  saveFollowupToolCode,
   saveInstanceTool,
   saveAgentTools,
   setToolEnabled,
@@ -46,6 +49,16 @@ import {
 } from "./tools/tools";
 import { readTestArgs, testTool } from "./tools/tool-test";
 import { readToolInstance } from "./tools/tool-instances-db";
+import { readToolTriggerRow } from "./tools/tool-triggers-db";
+import { toolApiResponse } from "./tools/tool-triggers";
+import {
+  issueToolApiToken,
+  readToolTriggerView,
+  runDueToolSchedules,
+  runTriggeredTool,
+  saveToolTriggers,
+  shareableTool,
+} from "./tools/tool-trigger-run";
 import { isAccentColor } from "../accent";
 import { findOffer, isLlmProviderId } from "../llm-providers";
 import { readResponseModel, schemaText } from "../response-model.ts";
@@ -62,6 +75,7 @@ import {
 import { saveAndSyncTriggers } from "./triggers/trigger-settings";
 import { readTriggerRow, readTriggers, rotateApiToken } from "./triggers/triggers-db";
 import { editingForUser, sectionsForUser } from "./access/groups-db";
+import { listCodeApps } from "../apps/index.ts";
 import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./interfaces/interface-store";
 import { editSection, sectionForPath } from "./access/sections";
 import { isToolKey } from "../tools/select.ts";
@@ -115,7 +129,7 @@ app.get("/api/session", async (c) => {
 });
 
 app.get("/api/tables", async (c) => {
-  return c.json({ records: await listStoreRecords(c.env) });
+  return c.json({ records: await listStoreRecords(c.env, listCodeApps()) });
 });
 
 app.delete("/api/tables/:kind/:id", async (c) => {
@@ -485,11 +499,66 @@ app.post("/api/admin/tools", async (c) => {
   return c.json(created, 201);
 });
 
+app.get("/api/admin/tools/:key/triggers", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const triggers = await readToolTriggerView(c.env, key);
+  if (!triggers) return c.json({ error: "That tool is not on this deployment." }, 404);
+  return c.json({ triggers });
+});
+
+app.put("/api/admin/tools/:key/triggers", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const body = await c.req.json().catch(() => null);
+  const saved = await saveToolTriggers(c.env, key, body);
+  if ("error" in saved) {
+    return c.json(
+      {
+        error: saved.error,
+        ...(saved.apiToken ? { apiToken: saved.apiToken } : {}),
+        ...(saved.triggers ? { triggers: saved.triggers } : {}),
+      },
+      saved.error === "That tool is not on this deployment." ? 404 : 400,
+    );
+  }
+  return c.json(saved);
+});
+
+app.post("/api/admin/tools/:key/api-token", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const rotated = await issueToolApiToken(c.env, key);
+  if ("error" in rotated) {
+    const status = rotated.error === "That tool is not on this deployment." ? 404 : 400;
+    return c.json({ error: rotated.error }, status);
+  }
+  return c.json(rotated);
+});
+
+app.post("/api/tools/:key/run", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 404);
+  if (await shareableTool(c.env, key)) return c.json({ error: "That tool is not on this deployment." }, 404);
+  const row = await readToolTriggerRow(c.env, key);
+  if (!row || row.api_enabled !== 1) return c.json({ error: "This tool does not accept API calls." }, 403);
+  const token = bearerToken(c.req.header("authorization"));
+  if (!token || !(await tokenHashMatches(row.api_token_hash, token))) {
+    return c.json({ error: "Send the tool API token as a bearer token." }, 401);
+  }
+  const result = await runTriggeredTool(c.env, key, await c.req.text(), "api");
+  if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404 | 500);
+  const response = toolApiResponse(result.output);
+  return c.body(response.body, 200, { "content-type": response.contentType });
+});
+
 app.get("/api/admin/tools/:key", async (c) => {
   const key = c.req.param("key");
   if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
   const turned = await readCraftedTurn(c.env, key);
   if (turned) return c.json(turned);
+  const follow = await readFollowupTurn(c.env, key);
+  if (follow) return c.json(follow);
   const tools = await listAdminTools(c.env);
   const tool = tools.find((item) => item.key === key);
   if (!tool) return c.json({ error: "That tool is not on this deployment." }, 404);
@@ -499,7 +568,28 @@ app.get("/api/admin/tools/:key", async (c) => {
 app.patch("/api/admin/tools/:key", async (c) => {
   const key = c.req.param("key");
   if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
-  const body = await c.req.json<{ key?: unknown; name?: unknown; description?: unknown; settings?: unknown; secrets?: unknown }>().catch(() => null);
+  const body = await c.req.json<{
+    key?: unknown;
+    name?: unknown;
+    description?: unknown;
+    settings?: unknown;
+    secrets?: unknown;
+    code?: unknown;
+  }>().catch(() => null);
+  if (typeof body?.code === "string") {
+    const current = await readCraftedTurn(c.env, key);
+    if (current) {
+      const saved = await saveCraftedToolCode(c.env, key, body.code);
+      if ("error" in saved) return c.json({ error: saved.error }, 400);
+      return c.json(saved);
+    }
+    const saved = await saveFollowupToolCode(c.env, key, body.code);
+    if ("error" in saved) {
+      const status = saved.error === "That tool is not on this deployment." ? 404 : 400;
+      return c.json({ error: saved.error }, status);
+    }
+    return c.json(saved);
+  }
   const instance = await readToolInstance(c.env, key);
   if (instance) {
     const saved = await saveInstanceTool(c.env, key, {
@@ -558,7 +648,7 @@ app.post("/api/admin/tools/:key/messages", async (c) => {
   if (content.length < 1 || content.length > MAX_CRAFTED_MESSAGE) {
     return c.json({ error: `Write a message of ${MAX_CRAFTED_MESSAGE} characters or fewer.` }, 400);
   }
-  const turned = await replyCraftedTool(c.env, key, content);
+  const turned = await replyToolBuilder(c.env, key, content);
   if ("error" in turned) {
     const status = turned.error === "That tool is not on this deployment." ? 404 : 400;
     return c.json({ error: turned.error }, status);
@@ -657,4 +747,11 @@ export { ToolOutbound } from "./tools/tool-outbound";
 export { RunWorkflow } from "./connectors/workflow";
 export { TurnWorkflow } from "./agents/turn-workflow";
 
-export default app;
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    return app.fetch(request, env, ctx);
+  },
+  scheduled(controller: { scheduledTime: number }, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runDueToolSchedules(env, new Date(controller.scheduledTime)));
+  },
+};

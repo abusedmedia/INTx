@@ -13,6 +13,7 @@ export function buildAgentSystemPrompt(
   interfaces = "",
   widgetTypes?: readonly string[],
   storeSchema?: string | null,
+  choices = true,
 ): string {
   const parts = [instructions.trim() || FALLBACK_INSTRUCTIONS];
   const skillBlock = skills.trim();
@@ -36,6 +37,7 @@ export function buildAgentSystemPrompt(
       widgetPrompt({
         named: Boolean(interfaceBlock),
         ...(widgetTypes ? { types: widgetTypes } : {}),
+        choices,
       }),
   );
   return parts.join("\n");

@@ -12,7 +12,9 @@ import { INTERFACE_STORE_KEY, runStore } from "../interfaces/interface-store";
 import type { ChatStep } from "../chat/chat-steps";
 import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "../llm/llm-complete";
 import type { RunProgress } from "../activities/run-progress";
-import { listToolsForAgent, pluginToLlmTool, runPlugin } from "../tools/tools";
+import { resolveFollowKey } from "../tools/followup-run";
+import { noteToolResult } from "../tools/tool-trigger-run";
+import { finishService, listToolsForAgent, pluginToLlmTool, runPlugin } from "../tools/tools";
 import { listFunctionTools, readTriggers, type FunctionTool } from "../triggers/triggers-db";
 import { readRun } from "../activities/runs-db";
 import { widgetTypesForUser } from "../access/widget-access";
@@ -109,6 +111,7 @@ export async function runTurn(
         interfaceContext.prompt,
         widgetTypes,
         storeSchema,
+        Boolean(options.skillUserId),
       ),
     },
     ...options.messages,
@@ -328,9 +331,15 @@ async function executeToolCall(
   const stored = await runAgentStore(env, ownerId, agentId, call.name, call.arguments);
   if (stored !== null) return stored;
   const plugin = plugins.find((item) => item.key === call.name);
-  if (plugin?.key === INTERFACE_STORE_KEY) return runStore(env, "agent", agentId, call.arguments);
-  if (plugin?.key === AGENTS_KEY) return runAgentsTool(env, ownerId, call.arguments);
-  if (plugin) return runPlugin(plugin, call.arguments, env);
+  if (plugin?.key === INTERFACE_STORE_KEY) {
+    return finishService(env, INTERFACE_STORE_KEY, await runStore(env, "agent", agentId, call.arguments));
+  }
+  if (plugin?.key === AGENTS_KEY) return finishService(env, AGENTS_KEY, await runAgentsTool(env, ownerId, call.arguments));
+  if (plugin) {
+    return noteToolResult(env, resolveFollowKey(plugin, plugin.key), "agent", call.arguments, () =>
+      runPlugin(plugin, call.arguments, env),
+    );
+  }
   const fn = functions.find((item) => item.name === call.name);
   if (!fn) throw new Error("This agent is not allowed to use that tool.");
   const result = await invokeAgent(env, {

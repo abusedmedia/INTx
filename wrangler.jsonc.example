@@ -31,6 +31,10 @@
   // instead. Wrangler puts a .dev.vars name on the local Worker only when
   // that name is also listed in secrets.required above. Add the name in the
   // local wrangler.jsonc, which is gitignored. The value stays in .dev.vars.
+  // A Dropbox tool names secrets that start with DROPBOX_. A new one uses
+  // DROPBOX_APP_KEY, DROPBOX_APP_SECRET, and DROPBOX_REFRESH_TOKEN.
+  // A Trello tool names secrets that start with TRELLO_. A new one uses
+  // TRELLO_API_KEY and TRELLO_TOKEN.
   // "hyperdrive": [
   //   {
   //     "binding": "POSTGRES_APP",
@@ -55,6 +59,10 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PlatformAgent"] }],
   "worker_loaders": [{ "binding": "LOADER" }],
+  // Tool schedules are checked every minute. Each tool stores its own five-field cron.
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
   "workflows": [
     {
       "name": "intx-run",

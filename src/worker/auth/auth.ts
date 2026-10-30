@@ -6,6 +6,7 @@ import { randomToken } from "./crypto";
 import { acceptInvitation } from "../access/invitations-db";
 import { isInviteToken, safeInvitePath } from "../access/invitations";
 import { MCP_NEXT_COOKIE, safeAuthorizePath } from "../mcp/mcp-oauth";
+import { isToolRunRequest } from "../tools/tool-triggers";
 import { isAgentRunRequest } from "../triggers/triggers";
 
 const SESSION_COOKIE = "intx_session";
@@ -53,7 +54,7 @@ export async function getSessionUser(c: Context<AppEnv>): Promise<AuthedUser | n
 }
 
 export async function requireAuth(c: Context<AppEnv>, next: Next) {
-  if (isAgentRunRequest(c.req.method, c.req.path)) {
+  if (isAgentRunRequest(c.req.method, c.req.path) || isToolRunRequest(c.req.method, c.req.path)) {
     await next();
     return;
   }

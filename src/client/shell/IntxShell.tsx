@@ -13,15 +13,19 @@ import {
   Select,
   Stack,
   Text,
+  TextInput,
 } from "@mantine/core";
 import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import {
   IconActivity,
   IconApi,
   IconBook,
+  IconBrandTrello,
+  IconCloud,
   IconCode,
   IconCpu,
   IconDatabase,
+  IconFile,
   IconLayout,
   IconLogout,
   IconMail,
@@ -41,10 +45,12 @@ import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
 import type { AppSection } from "../sections";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
+import { sidebarItems, sidebarStatus } from "./sidebar-list";
 
 export type ShellAgent = {
   id: string;
   name: string;
+  createdAt: string;
   instructions: string;
   provider: string;
   model: string;
@@ -71,6 +77,7 @@ type AgentShellProps = {
 type InterfaceItem = {
   id: string;
   name: string;
+  createdAt: string;
   running?: boolean;
   kind?: "code" | "record";
   role?: "owner" | "member";
@@ -111,18 +118,21 @@ type SettingsShellProps = {
   children: ReactNode;
 };
 
-export type ToolListKind = "code" | "api" | "pg" | "mcp";
+export type ToolListKind = "code" | "api" | "pg" | "mcp" | "dropbox" | "trello";
 
 const TOOL_KIND_ICON = {
   code: IconCode,
   api: IconApi,
   pg: IconDatabase,
   mcp: IconPlugConnected,
+  dropbox: IconCloud,
+  trello: IconBrandTrello,
 } as const;
 
 type ToolItem = {
   key: string;
   name: string;
+  createdAt: string;
   enabled: boolean;
   running?: boolean;
   kind: ToolListKind | null;
@@ -147,12 +157,21 @@ type TableItem = {
   id: string;
   kind: "interface" | "agent";
   name: string;
+  createdAt: string;
   ownerEmail: string;
+  scope?: "app" | "user" | "";
 };
+
+export function tableRecordNote(record: { kind: string; ownerEmail: string; scope?: string }): string {
+  if (record.kind === "agent") return `Agent · ${record.ownerEmail}`;
+  if (record.scope === "user") return record.ownerEmail ? `User · ${record.ownerEmail}` : "User";
+  return record.ownerEmail ? `App · ${record.ownerEmail}` : "App · Built in";
+}
 
 type SkillItem = {
   id: string;
   name: string;
+  createdAt: string;
   description: string;
   role: "owner" | "member";
   ownerEmail: string;
@@ -241,6 +260,19 @@ const HEADER_SECTIONS: { id: AppSection; label: string; href: string }[] = [
   { id: "settings", label: "Settings", href: "/admin" },
 ];
 
+function NameFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <TextInput
+      className="intx-nav-filter"
+      size="xs"
+      placeholder="Filter"
+      aria-label="Filter by name"
+      value={value}
+      onChange={(event) => onChange(event.currentTarget.value)}
+    />
+  );
+}
+
 const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconPalette }[] = [
   { id: "theme", label: "Theme", icon: IconPalette },
   { id: "groups", label: "Groups", icon: IconUsers },
@@ -297,6 +329,37 @@ export function IntxShell(
     recordKind: "interface" | "agent";
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [nameQuery, setNameQuery] = useState("");
+  const agentItems = agentsProps ? sidebarItems(agentsProps.agents, nameQuery) : [];
+  const interfaceItems = interfacesProps ? sidebarItems(interfacesProps.interfaces, nameQuery) : [];
+  const toolItems = toolsProps ? sidebarItems(toolsProps.tools, nameQuery) : [];
+  const skillItems = skillsProps ? sidebarItems(skillsProps.skills, nameQuery) : [];
+  const tableItems = tablesProps ? sidebarItems(tablesProps.records, nameQuery) : [];
+  const agentNote = agentsProps
+    ? sidebarStatus(
+        agentsProps.loadingAgents,
+        agentsProps.agents.length,
+        agentItems.length,
+        agentsProps.editing ? "No agents yet. Create one to start chatting." : "No agents yet.",
+      )
+    : null;
+  const interfaceNote = interfacesProps
+    ? sidebarStatus(
+        interfacesProps.loadingInterfaces,
+        interfacesProps.interfaces.length,
+        interfaceItems.length,
+        interfacesProps.editing ? "No apps yet. Create one to start." : "No apps yet.",
+      )
+    : null;
+  const toolNote = toolsProps
+    ? sidebarStatus(toolsProps.loadingTools, toolsProps.tools.length, toolItems.length, "No tools yet.")
+    : null;
+  const skillNote = skillsProps
+    ? sidebarStatus(skillsProps.loadingSkills, skillsProps.skills.length, skillItems.length, "No skills yet.")
+    : null;
+  const tableNote = tablesProps
+    ? sidebarStatus(tablesProps.loadingRecords, tablesProps.records.length, tableItems.length, "No records yet.")
+    : null;
 
   function closeDelete() {
     if (!deleting) setPendingDelete(null);
@@ -409,6 +472,7 @@ export function IntxShell(
               }}
             />
           ) : null}
+          <NameFilter value={nameQuery} onChange={setNameQuery} />
 
           <ScrollArea flex={1} type="auto" offsetScrollbars>
             {agentsProps.loadingAgents ? (
@@ -416,12 +480,12 @@ export function IntxShell(
                 <Loader size="sm" />
               </Center>
             ) : null}
-            {!agentsProps.loadingAgents && agentsProps.agents.length === 0 ? (
+            {agentNote ? (
               <Text c="dimmed" size="sm" px="sm">
-                {agentsProps.editing ? "No agents yet. Create one to start chatting." : "No agents yet."}
+                {agentNote}
               </Text>
             ) : null}
-            {agentsProps.agents.map((agent) => (
+            {agentItems.map((agent) => (
               <NavLink
                 key={agent.id}
                 className="intx-navlink"
@@ -457,18 +521,19 @@ export function IntxShell(
                 }}
               />
             ) : null}
+            <NameFilter value={nameQuery} onChange={setNameQuery} />
             <ScrollArea flex={1} type="auto" offsetScrollbars>
               {interfacesProps.loadingInterfaces ? (
                 <Center py="md">
                   <Loader size="sm" />
                 </Center>
               ) : null}
-              {!interfacesProps.loadingInterfaces && interfacesProps.interfaces.length === 0 ? (
+              {interfaceNote ? (
                 <Text c="dimmed" size="sm" px="sm">
-                  {interfacesProps.editing ? "No apps yet. Create one to start." : "No apps yet."}
+                  {interfaceNote}
                 </Text>
               ) : null}
-              {interfacesProps.interfaces.map((item) => (
+              {interfaceItems.map((item) => (
                 <NavLink
                   key={item.id}
                   className="intx-navlink"
@@ -498,7 +563,7 @@ export function IntxShell(
         <AppShell.Navbar className="intx-navbar" p={8}>
           <Stack gap={4} h="100%">
             {toolsProps.editing ? (
-              <Menu position="bottom-start" width={200}>
+              <Menu position="bottom-start" width={220}>
                 <Menu.Target>
                   <NavLink className="intx-navlink" label="New tool" leftSection={<IconPlus size={18} stroke={1.5} />} />
                 </Menu.Target>
@@ -539,21 +604,40 @@ export function IntxShell(
                   >
                     New MCP Tool
                   </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconCloud size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance("dropbox");
+                    }}
+                  >
+                    New Dropbox Tool
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconBrandTrello size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance("trello");
+                    }}
+                  >
+                    New Trello Tool
+                  </Menu.Item>
                 </Menu.Dropdown>
               </Menu>
             ) : null}
+            <NameFilter value={nameQuery} onChange={setNameQuery} />
             <ScrollArea flex={1} type="auto" offsetScrollbars>
               {toolsProps.loadingTools ? (
                 <Center py="md">
                   <Loader size="sm" />
                 </Center>
               ) : null}
-              {!toolsProps.loadingTools && toolsProps.tools.length === 0 ? (
+              {toolNote ? (
                 <Text c="dimmed" size="sm" px="sm">
-                  No tools yet.
+                  {toolNote}
                 </Text>
               ) : null}
-              {toolsProps.tools.map((tool) => {
+              {toolItems.map((tool) => {
                 const ToolIcon = tool.kind ? TOOL_KIND_ICON[tool.kind] : IconTool;
                 return (
                   <NavLink
@@ -586,39 +670,45 @@ export function IntxShell(
         <AppShell.Navbar className="intx-navbar" p={8}>
           <Stack gap={4} h="100%">
             {skillsProps.editing ? (
-              <NavLink
-                className="intx-navlink"
-                label="New skill"
-                leftSection={<IconPlus size={18} stroke={1.5} />}
-                onClick={() => {
-                  closeNavIfMobile();
-                  skillsProps.onNewSkill();
-                }}
-              />
+              <Menu position="bottom-start" width={220}>
+                <Menu.Target>
+                  <NavLink className="intx-navlink" label="New skill" leftSection={<IconPlus size={18} stroke={1.5} />} />
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    leftSection={<IconFile size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      skillsProps.onNewSkill();
+                    }}
+                  >
+                    New empty
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconUpload size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      skillsProps.onImportSkill();
+                    }}
+                  >
+                    Import
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
             ) : null}
-            {skillsProps.editing ? (
-              <NavLink
-                className="intx-navlink"
-                label="Import"
-                leftSection={<IconUpload size={18} stroke={1.5} />}
-                onClick={() => {
-                  closeNavIfMobile();
-                  skillsProps.onImportSkill();
-                }}
-              />
-            ) : null}
+            <NameFilter value={nameQuery} onChange={setNameQuery} />
             <ScrollArea flex={1} type="auto" offsetScrollbars>
               {skillsProps.loadingSkills ? (
                 <Center py="md">
                   <Loader size="sm" />
                 </Center>
               ) : null}
-              {!skillsProps.loadingSkills && skillsProps.skills.length === 0 ? (
+              {skillNote ? (
                 <Text c="dimmed" size="sm" px="sm">
-                  No skills yet.
+                  {skillNote}
                 </Text>
               ) : null}
-              {skillsProps.skills.map((skill) => (
+              {skillItems.map((skill) => (
                 <NavLink
                   key={skill.id}
                   className="intx-navlink"
@@ -640,23 +730,24 @@ export function IntxShell(
       {tablesProps ? (
         <AppShell.Navbar className="intx-navbar" p={8}>
           <Stack gap={4} h="100%">
+            <NameFilter value={nameQuery} onChange={setNameQuery} />
             <ScrollArea flex={1} type="auto" offsetScrollbars>
               {tablesProps.loadingRecords ? (
                 <Center py="md">
                   <Loader size="sm" />
                 </Center>
               ) : null}
-              {!tablesProps.loadingRecords && tablesProps.records.length === 0 ? (
+              {tableNote ? (
                 <Text c="dimmed" size="sm" px="sm">
-                  No records yet.
+                  {tableNote}
                 </Text>
               ) : null}
-              {tablesProps.records.map((record) => (
+              {tableItems.map((record) => (
                 <NavLink
                   key={`${record.kind}:${record.id}`}
                   className="intx-navlink"
                   label={record.name}
-                  description={`${record.kind === "agent" ? "Agent" : "App"} · ${record.ownerEmail}`}
+                  description={tableRecordNote(record)}
                   leftSection={<IconTable size={18} stroke={1.5} />}
                   active={`${record.kind}:${record.id}` === tablesProps.selectedInterfaceId}
                   onClick={() => {

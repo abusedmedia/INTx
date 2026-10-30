@@ -1,6 +1,7 @@
 export type TestProperty = {
   type: string;
   description?: string;
+  enum?: readonly string[];
 };
 
 export type TestParameters = {
@@ -22,6 +23,15 @@ export function argsFromTestInput(
       continue;
     }
     const raw = (text[name] ?? "").trim();
+    if (property.enum && property.enum.length > 0) {
+      const choice = property.enum.includes(raw) ? raw : "";
+      if (!choice) {
+        if (required) args[name] = property.enum[0];
+        continue;
+      }
+      args[name] = choice;
+      continue;
+    }
     if (!raw) {
       if (required) return { error: `Enter ${name}.` };
       continue;

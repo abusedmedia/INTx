@@ -8,6 +8,8 @@ import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DEFAULT_ACCENT, isAccentColor, type AccentColor } from "../accent.ts";
 import { createIntxTheme } from "../client/theme/theme.ts";
+import { SelectWidget } from "../widgets/select/SelectWidget.tsx";
+import { SelectionWidget } from "../widgets/selection/SelectionWidget.tsx";
 import {
   INTX_CALL,
   INTX_CALL_AGENT,
@@ -28,6 +30,8 @@ type RuntimeGlobals = typeof globalThis & {
     readonly input: Record<string, unknown> | null;
     callTool: (name: string, args?: Record<string, unknown>) => Promise<string>;
     callAgent: (agentId: string, input: string) => Promise<string>;
+    Selection: typeof SelectionWidget;
+    Select: typeof SelectWidget;
   };
   __INTX_INTERFACE__?: () => React.ReactNode;
   __INTX_MOUNT__?: () => void;
@@ -127,6 +131,8 @@ runtime.intx = {
   callAgent(agentId, input) {
     return callParent({ kind: INTX_CALL_AGENT, agentId, input });
   },
+  Selection: SelectionWidget,
+  Select: SelectWidget,
 };
 runtime.__INTX_MOUNT__ = mount;
 

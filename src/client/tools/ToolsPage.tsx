@@ -1,7 +1,6 @@
-import { ActionIcon, Alert, Box, Center, Code, Loader, ScrollArea, Stack, Tabs, Text } from "@mantine/core";
+import { ActionIcon, Alert, Box, Center, Loader, Stack, Tabs, Text } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
-import { toolMcpClosed } from "../../tools/select";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
 import { api, messageOf } from "../api";
 import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
@@ -12,13 +11,20 @@ import { InstanceSettings, type InstanceField, type InstanceValues } from "./Ins
 import { McpServerTools, McpToolTest } from "./McpTools";
 import { PrivateToolSettings, ToolSettings } from "./ToolSettings";
 import { ToolTest } from "./ToolTest";
+import { ToolTriggers } from "./ToolTriggers";
+
+const CodeToolEditor = lazy(() => import("./CodeToolEditor").then((mod) => ({ default: mod.CodeToolEditor })));
 
 type User = { email: string; name: string };
 type AdminTool = {
   key: string;
   name: string;
   description: string;
-  parameters: { type: string; properties: Record<string, { type: string; description?: string }>; required: string[] };
+  parameters: {
+    type: string;
+    properties: Record<string, { type: string; description?: string; enum?: readonly string[] }>;
+    required: string[];
+  };
   code: string;
   enabled: boolean;
   mcpEnabled: boolean;
@@ -29,6 +35,7 @@ type AdminTool = {
   settings: InstanceValues | null;
   fields: InstanceField[] | null;
   secrets: string[];
+  createdAt: string;
   private: boolean;
 };
 
@@ -36,6 +43,8 @@ function toolKind(tool: AdminTool): ToolListKind | null {
   if (tool.pluginKey === "http_request") return "api";
   if (tool.pluginKey === "postgres") return "pg";
   if (tool.pluginKey === MCP_PLUGIN_KEY) return "mcp";
+  if (tool.pluginKey === "dropbox") return "dropbox";
+  if (tool.pluginKey === "trello") return "trello";
   if (tool.crafted) return "code";
   return null;
 }
@@ -68,12 +77,10 @@ export function ToolsPage({
   const [error, setError] = useState<string | null>(null);
   const creating = useRef(false);
   const selectedKeyRef = useRef(selectedKey);
-  const toolsRef = useRef(tools);
   const runningRef = useRef(runningByKey);
   const messagesRef = useRef(messagesByKey);
   const skipLoad = useRef<string | null>(null);
   selectedKeyRef.current = selectedKey;
-  toolsRef.current = tools;
   messagesRef.current = messagesByKey;
 
   function setRunning(key: string, running: boolean) {
@@ -109,11 +116,6 @@ export function ToolsPage({
       setLoadingChat(false);
       return;
     }
-    const tool = toolsRef.current.find((item) => item.key === selectedKey);
-    if (!tool?.crafted) {
-      setLoadingChat(false);
-      return;
-    }
     const key = selectedKey;
     if (skipLoad.current === key) {
       skipLoad.current = null;
@@ -142,24 +144,6 @@ export function ToolsPage({
       cancelled = true;
     };
   }, [selectedKey]);
-
-  async function onToggleMcp(tool: AdminTool, mcpEnabled: boolean) {
-    setError(null);
-    setToolBusy(tool.key);
-    setTools((current) => current.map((item) => (item.key === tool.key ? { ...item, mcpEnabled } : item)));
-    try {
-      const body = await api<{ tools: AdminTool[] }>("/api/admin/tools", {
-        method: "PUT",
-        body: JSON.stringify({ key: tool.key, mcpEnabled }),
-      });
-      setTools(body.tools);
-    } catch (err) {
-      setTools((current) => current.map((item) => (item.key === tool.key ? { ...item, mcpEnabled: tool.mcpEnabled } : item)));
-      setError(messageOf(err));
-    } finally {
-      setToolBusy(null);
-    }
-  }
 
   async function onToggleTool(tool: AdminTool, enabled: boolean) {
     setError(null);
@@ -240,6 +224,14 @@ export function ToolsPage({
     setSelectedKey(body.tool.key);
   }
 
+  async function onSaveCode(key: string, code: string) {
+    const body = await api<{ tool: AdminTool }>(`/api/admin/tools/${key}`, {
+      method: "PATCH",
+      body: JSON.stringify({ code }),
+    });
+    setTools((current) => current.map((item) => (item.key === key ? body.tool : item)));
+  }
+
   async function onDelete(tool: AdminTool) {
     const body = await api<{ tools: AdminTool[] }>(`/api/admin/tools/${tool.key}`, { method: "DELETE" });
     setTools(body.tools);
@@ -299,6 +291,7 @@ export function ToolsPage({
       tools={tools.map((tool) => ({
         key: tool.key,
         name: tool.name,
+        createdAt: tool.createdAt,
         enabled: tool.enabled,
         running: runningByKey[tool.key] === true,
         kind: toolKind(tool),
@@ -325,17 +318,9 @@ export function ToolsPage({
             <Box className="intx-interface-stage">
               {selected.instance && !selected.pluginName ? (
                 <EmptyBody picture="tool" sentence="This plugin is no longer installed." />
-              ) : mcpServer ? (
-                <McpServerTools
-                  key={mcpReload}
-                  toolKey={selected.key}
-                  name={selected.name}
-                  description={selected.description}
-                  reloadKey={mcpReload}
-                />
-              ) : hasCode ? (
-                <ScrollArea type="auto" offsetScrollbars>
-                  <Stack gap="md">
+              ) : selected.crafted && (editing || hasCode) ? (
+                <Box className="intx-code-tool">
+                  <Stack gap="md" className="intx-code-tool-meta">
                     <Text fw={600}>{selected.name}</Text>
                     {selected.description ? <Text size="sm">{selected.description}</Text> : null}
                     <Stack gap="xs">
@@ -344,30 +329,72 @@ export function ToolsPage({
                       </Text>
                       <ToolPayload parameters={selected.parameters} />
                     </Stack>
-                    <Stack gap="xs">
-                      <Text size="sm" fw={500}>
-                        Code
-                      </Text>
-                      <Code block>{selected.code}</Code>
-                    </Stack>
                   </Stack>
-                </ScrollArea>
-              ) : (
+                  <ToolSource
+                    sourceKey={selected.key}
+                    code={selected.code}
+                    editing={editing}
+                    locked={runningByKey[selected.key] === true}
+                    onSave={(code) => onSaveCode(selected.key, code)}
+                  />
+                </Box>
+              ) : selected.crafted ? (
                 <EmptyBody picture="tool" sentence="The tool appears here after the first reply." />
+              ) : (
+                <Box className="intx-code-tool">
+                  <Box className="intx-code-tool-meta">
+                    {mcpServer ? (
+                      <McpServerTools
+                        key={mcpReload}
+                        toolKey={selected.key}
+                        name={selected.name}
+                        description={selected.description}
+                        reloadKey={mcpReload}
+                      />
+                    ) : (
+                      <Stack gap="md">
+                        <Text fw={600}>{selected.name}</Text>
+                        {selected.description ? <Text size="sm">{selected.description}</Text> : null}
+                        <Stack gap="xs">
+                          <Text size="sm" fw={500}>
+                            Payload
+                          </Text>
+                          <ToolPayload parameters={selected.parameters} />
+                        </Stack>
+                      </Stack>
+                    )}
+                  </Box>
+                  <ToolSource
+                    sourceKey={selected.key}
+                    code={selected.code}
+                    editing={editing}
+                    locked={runningByKey[selected.key] === true}
+                    title="Transform result"
+                    note={
+                      selected.private
+                        ? "This runs after the service returns."
+                        : "Test runs the service, then the saved transform."
+                    }
+                    onSave={(code) => onSaveCode(selected.key, code)}
+                  />
+                </Box>
               )}
             </Box>
             <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>
               <Tabs
                 key={`${selected.key}:${editing ? "edit" : "open"}:${selected.private ? "private" : "instance"}`}
-                defaultValue={selected.private ? "settings" : editing && selected.crafted ? "build" : "test"}
+                defaultValue={
+                  selected.private ? (editing ? "build" : "settings") : editing && selected.crafted ? "build" : "test"
+                }
                 keepMounted
                 keepMountedMode="display-none"
                 className="intx-interface-tabs"
               >
                 <div className="intx-interface-aside-bar">
                   <Tabs.List>
-                    {editing && selected.crafted ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
+                    {editing ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
                     {selected.private ? null : <Tabs.Tab value="test">Test</Tabs.Tab>}
+                    {!selected.private && editing ? <Tabs.Tab value="triggers">Triggers</Tabs.Tab> : null}
                     {selected.private || editing ? <Tabs.Tab value="settings">Settings</Tabs.Tab> : null}
                   </Tabs.List>
                   <ActionIcon
@@ -390,7 +417,7 @@ export function ToolsPage({
                   )}
                 </Tabs.Panel>
                 )}
-                {editing && selected.crafted ? (
+                {editing ? (
                   <Tabs.Panel value="build" className="intx-interface-tab">
                     <ChatPanel
                       key={selected.key}
@@ -399,9 +426,22 @@ export function ToolsPage({
                       busy={runningByKey[selected.key] === true}
                       onSend={onSend}
                       onError={setError}
-                      placeholder="Describe the tool, or ask for a change…"
-                      emptyLabel="Describe the tool. Later messages revise it."
+                      placeholder={
+                        selected.crafted
+                          ? "Describe the tool, or ask for a change…"
+                          : "Describe how to change the response…"
+                      }
+                      emptyLabel={
+                        selected.crafted
+                          ? "Describe the tool. Later messages revise it."
+                          : "data is the service response. The default returns it unchanged."
+                      }
                     />
+                  </Tabs.Panel>
+                ) : null}
+                {!selected.private && editing ? (
+                  <Tabs.Panel value="triggers" className="intx-interface-tab">
+                    <ToolTriggers key={selected.key} toolKey={selected.key} mcpServer={mcpServer} />
                   </Tabs.Panel>
                 ) : null}
                 {selected.private || editing ? (
@@ -417,12 +457,9 @@ export function ToolsPage({
                       fields={selected.fields}
                       settings={selected.settings}
                       enabled={selected.enabled}
-                      mcpEnabled={selected.mcpEnabled}
-                      showMcp={!toolMcpClosed(selected.key)}
                       busy={toolBusy === selected.key}
                       onSave={(settings) => onSaveSettings(selected.key, settings)}
                       onToggleEnabled={(enabled) => onToggleTool(selected, enabled)}
-                      onToggleMcp={(mcpEnabled) => onToggleMcp(selected, mcpEnabled)}
                       onDelete={() => onDelete(selected)}
                     />
                   ) : (
@@ -432,12 +469,9 @@ export function ToolsPage({
                       description={selected.description}
                       secrets={selected.secrets}
                       enabled={selected.enabled}
-                      mcpEnabled={selected.mcpEnabled}
-                      showMcp={!toolMcpClosed(selected.key)}
                       busy={toolBusy === selected.key || runningByKey[selected.key] === true}
                       onSave={(settings) => onSaveSettings(selected.key, settings)}
                       onToggleEnabled={(enabled) => onToggleTool(selected, enabled)}
-                      onToggleMcp={(mcpEnabled) => onToggleMcp(selected, mcpEnabled)}
                       onDelete={() => onDelete(selected)}
                     />
                   )}
@@ -455,13 +489,52 @@ export function ToolsPage({
                   ? "No tools yet."
                   : "Select a tool."
                 : tools.length === 0
-                  ? "Create a code tool, an API tool, a PG tool, or an MCP tool."
+                  ? "Create a code tool, an API tool, a PG tool, an MCP tool, a Dropbox tool, or a Trello tool."
                   : "Select a tool to enable it for this deployment."
             }
           />
         )}
       </Box>
     </IntxShell>
+  );
+}
+
+function ToolSource({
+  sourceKey,
+  code,
+  editing,
+  locked,
+  title,
+  note,
+  onSave,
+}: {
+  sourceKey: string;
+  code: string;
+  editing: boolean;
+  locked: boolean;
+  title?: string;
+  note?: string;
+  onSave: (code: string) => Promise<void>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <Center className="intx-code-editor-frame">
+          <Loader size="sm" />
+        </Center>
+      }
+    >
+      <CodeToolEditor
+        key={sourceKey}
+        sourceKey={sourceKey}
+        code={code}
+        editing={editing}
+        locked={locked}
+        title={title}
+        note={note}
+        onSave={onSave}
+      />
+    </Suspense>
   );
 }
 
@@ -494,6 +567,11 @@ function ToolPayload({ parameters }: { parameters: AdminTool["parameters"] }) {
             {property.description ? (
               <Text size="xs" c="dimmed">
                 {property.description}
+              </Text>
+            ) : null}
+            {property.enum && property.enum.length > 0 ? (
+              <Text size="xs" c="dimmed">
+                {property.enum.join(", ")}
               </Text>
             ) : null}
           </Stack>

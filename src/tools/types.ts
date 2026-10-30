@@ -3,6 +3,7 @@ export const CODE_SECRET_PREFIX = "TOOL_";
 export type ToolProperty = {
   type: string;
   description?: string;
+  enum?: readonly string[];
 };
 
 export type ToolParameters = {
@@ -49,6 +50,7 @@ export type ToolSettingSecret = {
   description: string;
   prefix: string;
   optional?: boolean;
+  default?: string;
 };
 
 export type ToolSettingSecrets = {

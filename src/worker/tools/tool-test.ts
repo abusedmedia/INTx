@@ -4,7 +4,7 @@ import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { remoteToolName } from "../../tools/mcp/offer.ts";
 import { mcpAuth } from "../../tools/mcp/settings.ts";
 import { readTestArgs } from "./tool-test-input.ts";
-import { loadToolCatalog, runPlugin } from "./tools.ts";
+import { finishService, loadToolCatalog, runPlugin } from "./tools.ts";
 
 const MAX_TEST_OUTPUT = 100_000;
 
@@ -30,7 +30,7 @@ export async function testTool(
     const auth = mcpAuth(env, meta.settings);
     if ("error" in auth) return auth;
     try {
-      const output = await mcpCallTool(auth, remote, args);
+      const output = await finishService(env, key, await mcpCallTool(auth, remote, args));
       if (output.length > MAX_TEST_OUTPUT) return { output: JSON.stringify({ error: "The result is too long." }) };
       return { output };
     } catch (error) {
@@ -39,7 +39,8 @@ export async function testTool(
     }
   }
   try {
-    const output = plugin.key === AGENTS_KEY ? await runAgentsTool(env, userId, args) : await runPlugin(plugin, args, env);
+    const service = plugin.key === AGENTS_KEY ? await runAgentsTool(env, userId, args) : await runPlugin(plugin, args, env);
+    const output = plugin.key === AGENTS_KEY ? await finishService(env, AGENTS_KEY, service) : service;
     if (output.length > MAX_TEST_OUTPUT) return { output: JSON.stringify({ error: "The result is too long." }) };
     return { output };
   } catch (error) {

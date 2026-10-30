@@ -24,10 +24,16 @@ type Agent = {
   role: "owner" | "member";
 };
 
-type AgentTool = { key: string; name: string; description: string; selected: boolean };
+type AgentTool = { key: string; name: string; description: string; selected: boolean; locked?: boolean };
 
 function toolPick(tool: AgentTool): InterfacePick {
-  return { id: tool.key, name: tool.name, description: "", selected: tool.selected };
+  return {
+    id: tool.key,
+    name: tool.name,
+    description: tool.locked ? "Included for every agent." : "",
+    selected: tool.selected,
+    locked: tool.locked === true,
+  };
 }
 
 function loadAgentTools(agentId: string): Promise<InterfacePick[]> {
@@ -217,7 +223,7 @@ function AgentWorkspace({
             <InterfacePickList
               load={() => loadAgentTools(agent.id)}
               save={(ids) => saveAgentTools(agent.id, ids)}
-              hint="Checked tools are the ones this agent can call. Only tools enabled in Tools are listed."
+              hint="Checked tools are the ones this agent can call. A tool with Function on is included for every agent. Only tools enabled in Tools are listed."
               empty="No tools are enabled."
               onError={onError}
             />
@@ -478,6 +484,7 @@ export function AgentsPage({
       sections={sections}
       agents={agents.map((agent) => ({
         ...agent,
+        createdAt: agent.created_at,
         running: runningByAgent[agent.id] === true || pendingByAgent[agent.id] === true,
       }))}
       loadingAgents={loadingAgents}

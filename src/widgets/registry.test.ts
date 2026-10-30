@@ -11,6 +11,44 @@ import { textWidgetReply } from "./text/widget.ts";
 
 const INTERFACE_ID = "11111111-1111-4111-8111-111111111111";
 
+test("a selection widget is stored and named in the shared widget prompt", () => {
+  const json = JSON.stringify({
+    type: "selection",
+    content: {
+      multiple: false,
+      prompt: "Who?",
+      options: [{ value: "user", label: "Only me" }],
+    },
+  });
+  assert.deepEqual(JSON.parse(acceptWidgetReply(json) ?? "null"), JSON.parse(json));
+  assert.equal(replyPlainText(json), "Who?\nOnly me");
+  assert.deepEqual(readWidgetReply(json)?.type, "selection");
+  assert.match(widgetPrompt(), /"selection"/);
+  assert.match(widgetPrompt(), /"select"/);
+  assert.match(widgetPrompt(), /at most 5 options/);
+  assert.match(widgetPrompt(), /more than 5 options/);
+  assert.doesNotMatch(widgetPrompt({ choices: false }), /"selection"/);
+  assert.doesNotMatch(widgetPrompt({ choices: false }), /"select"/);
+});
+
+test("a select widget is stored for the chat", () => {
+  const options = Array.from({ length: 6 }, (_, index) => ({ value: `v${index}`, label: `L${index}` }));
+  const json = JSON.stringify({
+    type: "select",
+    content: { multiple: false, prompt: "Which?", options },
+  });
+  assert.deepEqual(JSON.parse(acceptWidgetReply(json) ?? "null"), JSON.parse(json));
+  assert.equal(readWidgetReply(json)?.type, "select");
+  assert.equal(replyPlainText(json), ["Which?", ...options.map((option) => option.label)].join("\n"));
+  const short = JSON.stringify({
+    type: "select",
+    content: { multiple: false, options: [{ value: "a", label: "A" }] },
+  });
+  assert.equal(readWidgetReply(short)?.type, "selection");
+  const long = JSON.stringify({ type: "selection", content: { multiple: true, options } });
+  assert.equal(readWidgetReply(long)?.type, "select");
+});
+
 test("the prompt requires a widget object and names the text widget", () => {
   const prompt = widgetPrompt();
   assert.match(prompt, /one JSON object and nothing else/);

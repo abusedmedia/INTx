@@ -71,6 +71,7 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
     env.DB.prepare(
       "DELETE FROM interface_records WHERE interface_id IN (SELECT id FROM interfaces WHERE owner_id = ?)",
     ).bind(userId),
+    env.DB.prepare("DELETE FROM interface_records WHERE user_id = ?").bind(userId),
     env.DB.prepare(
       "DELETE FROM interface_tools WHERE interface_id IN (SELECT id FROM interfaces WHERE owner_id = ?)",
     ).bind(userId),

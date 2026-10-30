@@ -21,6 +21,12 @@ import { api } from "../api";
 import { EmptyBody } from "../shell/EmptyBody";
 import { isJsonObjectText, readWidgetReply, replyPlainText } from "../../widgets/registry";
 import { renderChatWidget } from "../../widgets/render";
+import { readSelectModel } from "../../widgets/select/model";
+import { SelectWidget } from "../../widgets/select/SelectWidget";
+import { SELECT_WIDGET } from "../../widgets/select/widget";
+import { readSelectionModel, selectionValuesForText, type SelectionModel } from "../../widgets/selection/model";
+import { SelectionWidget } from "../../widgets/selection/SelectionWidget";
+import { SELECTION_WIDGET } from "../../widgets/selection/widget";
 import { TextWidget } from "../../widgets/text/TextWidget";
 import { InterfaceReply } from "./InterfaceReply";
 import { ChatMessageText, MentionTextarea } from "./MentionTextarea";
@@ -326,7 +332,7 @@ export function ChatPanel({
           </Text>
         ) : null}
         <Stack gap="sm">
-          {messages.map((message) => (
+          {messages.map((message, index) => (
             <Group key={message.id} justify={message.role === "user" ? "flex-end" : "flex-start"}>
               <Stack
                 gap={6}
@@ -345,6 +351,9 @@ export function ChatPanel({
                     message={message}
                     skills={useSkills ? skillMentions : undefined}
                     interfaces={useInterfaces ? interfaceMentions : undefined}
+                    disabled={busy}
+                    answered={messages[index + 1]?.role === "user" ? messages[index + 1]?.content : undefined}
+                    onSelect={(choice) => void sendContent(choice)}
                   />
                 </Paper>
                 {message.role === "assistant" ? (
@@ -588,16 +597,34 @@ function MessageBody({
   message,
   skills,
   interfaces,
+  disabled,
+  answered,
+  onSelect,
 }: {
   message: ChatMessage;
   skills?: MentionItem[];
   interfaces?: MentionItem[];
+  disabled?: boolean;
+  answered?: string;
+  onSelect?: (labels: string) => void;
 }) {
+  const renderChoice = (Widget: typeof SelectionWidget, model: SelectionModel) => (
+    <Widget
+      model={model}
+      disabled={disabled || answered !== undefined}
+      value={answered === undefined ? undefined : selectionValuesForText(model, answered)}
+      onSubmit={answered === undefined ? onSelect : undefined}
+    />
+  );
   if (message.role === "assistant") {
     const reply = readWidgetReply(message.content);
     if (reply?.type === "app" && typeof reply.content === "string") {
       return <InterfaceReply interfaceId={reply.content} input={reply.input ?? null} />;
     }
+    const selection = reply?.type === SELECTION_WIDGET ? readSelectionModel(reply.content) : null;
+    if (selection) return renderChoice(SelectionWidget, selection);
+    const select = reply?.type === SELECT_WIDGET ? readSelectModel(reply.content) : null;
+    if (select) return renderChoice(SelectWidget, select);
     const widget = reply ? renderChatWidget(reply) : null;
     if (widget) return widget;
     if (!isJsonObjectText(message.content)) return <TextWidget content={message.content} />;

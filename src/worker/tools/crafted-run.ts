@@ -18,6 +18,7 @@ export async function executeCraftedTool(
   outbound: Fetcher | null,
   secrets: Record<string, string> = {},
 ): Promise<string> {
+  if (source.trim().length < 1) return JSON.stringify({ error: "The tool has no code." });
   if (!loader || typeof loader.load !== "function") {
     return JSON.stringify({ error: "This deployment cannot run that tool." });
   }

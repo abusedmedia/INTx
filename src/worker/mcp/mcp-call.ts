@@ -3,7 +3,9 @@ import { getAgentAccess } from "../agents/agents-db";
 import { startAgentTurn } from "../agents/agent-stub";
 import { waitForRun } from "../agents/agent-run";
 import { inputFromToolArguments } from "../triggers/triggers";
-import { listMcpTools, runPlugin } from "../tools/tools";
+import { resolveFollowKey } from "../tools/followup-run";
+import { noteToolResult } from "../tools/tool-trigger-run";
+import { finishService, listMcpTools, runPlugin } from "../tools/tools";
 import type { McpAgentRow, McpCall } from "./mcp-catalog.ts";
 
 const MAX_RESULT = 20_000;
@@ -43,7 +45,10 @@ export async function callMcpTool(
   if (call.kind === "tool") {
     const tool = (await listMcpTools(env)).find((item) => item.key === call.key);
     if (!tool) throw new Error("That tool is not available.");
-    const result = call.key === AGENTS_KEY ? await runAgentsTool(env, userId, args) : await runPlugin(tool, args, env);
+    const result = await noteToolResult(env, resolveFollowKey(tool, tool.key), "mcp", args, async () => {
+      const service = call.key === AGENTS_KEY ? await runAgentsTool(env, userId, args) : await runPlugin(tool, args, env);
+      return call.key === AGENTS_KEY ? finishService(env, AGENTS_KEY, service) : service;
+    });
     return result.slice(0, MAX_RESULT);
   }
   const access = await getAgentAccess(env, userId, call.agentId);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectAgentTools } from "../../tools/select.ts";
+import { includeFunctionTools, selectAgentTools } from "../../tools/select.ts";
 
 const plugins = [
   { key: "current_datetime" },
@@ -22,4 +22,24 @@ test("a saved selection keeps only the checked tools that are still enabled", ()
     ["lookup_notes"],
   );
   assert.deepEqual(selectAgentTools(plugins, enabled, true, []), []);
+});
+
+test("a function trigger adds an enabled tool the agent has not checked", () => {
+  const enabled = new Map<string, boolean>([
+    ["lookup_notes", true],
+    ["current_datetime", false],
+  ]);
+  const selected = selectAgentTools(plugins, enabled, true, []);
+  assert.deepEqual(
+    includeFunctionTools(selected, plugins, enabled, new Set(["lookup_notes", "current_datetime"])).map(
+      (plugin) => plugin.key,
+    ),
+    ["lookup_notes"],
+  );
+  assert.deepEqual(
+    includeFunctionTools([{ key: "lookup_notes" }], plugins, enabled, new Set(["lookup_notes"])).map(
+      (plugin) => plugin.key,
+    ),
+    ["lookup_notes"],
+  );
 });

@@ -1,0 +1,522 @@
+const RPC = "https://api.dropboxapi.com";
+const CONTENT = "https://content.dropboxapi.com";
+const MAX_RESULT = 12_000;
+const MAX_PATH = 1024;
+const MAX_QUERY = 500;
+const MAX_CURSOR = 8_000;
+const MAX_UPLOAD = 100_000;
+const MAX_DOWNLOAD = 100_000;
+const MAX_TEXT = 10_000;
+const LIST_LIMIT = 50;
+const SEARCH_LIMIT = 20;
+
+export const DROPBOX_OPERATIONS = [
+  "list_folder",
+  "list_continue",
+  "get_metadata",
+  "search",
+  "search_continue",
+  "create_folder",
+  "delete",
+  "move",
+  "copy",
+  "upload",
+  "download",
+  "temporary_link",
+] as const;
+
+const OPERATIONS = new Set<string>(DROPBOX_OPERATIONS);
+
+export type DropboxSecrets = {
+  appKey: string;
+  appSecret: string;
+  refreshToken: string;
+};
+
+type Item = {
+  tag: string;
+  name: string;
+  path: string;
+  size?: number;
+};
+
+type RpcCall = { kind: "rpc"; url: string; body: unknown };
+type UploadCall = { kind: "upload"; arg: unknown; contents: string };
+type DownloadCall = { kind: "download"; arg: unknown; path: string };
+type LinkCall = { kind: "link"; url: string; body: unknown; path: string };
+type DropboxCall = RpcCall | UploadCall | DownloadCall | LinkCall;
+
+type CachedToken = { accessToken: string; expiresAt: number };
+
+const tokenCache = new Map<string, CachedToken>();
+const pathRoots = new Map<string, string | null>();
+
+export function clearDropboxTokens(): void {
+  tokenCache.clear();
+  pathRoots.clear();
+}
+
+export async function runDropbox(
+  args: Record<string, unknown>,
+  secrets: DropboxSecrets,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  const hidden = [secrets.appKey, secrets.appSecret, secrets.refreshToken].filter((value) => value.length >= 8);
+  const built = buildCall(args);
+  if ("error" in built) return seal({ error: built.error }, hidden);
+  try {
+    const token = await accessToken(secrets, fetchImpl, false);
+    if ("error" in token) return seal({ error: token.error }, hidden);
+    let response = await send(built.call, token.accessToken, fetchImpl);
+    let tokens = [...hidden, token.accessToken];
+    if (response.status === 401) {
+      await response.body?.cancel();
+      tokenCache.delete(secrets.refreshToken);
+      pathRoots.delete(token.accessToken);
+      const again = await accessToken(secrets, fetchImpl, true);
+      if ("error" in again) return seal({ error: again.error }, tokens);
+      response = await send(built.call, again.accessToken, fetchImpl);
+      tokens = [...tokens, again.accessToken];
+      if (response.status === 401) {
+        tokenCache.delete(secrets.refreshToken);
+        pathRoots.delete(again.accessToken);
+      }
+    }
+    return seal(await readResult(built.call, response), tokens);
+  } catch (error) {
+    return seal({ error: failureMessage(error) }, hidden);
+  }
+}
+
+function buildCall(args: Record<string, unknown>): { call: DropboxCall } | { error: string } {
+  const operation = typeof args.operation === "string" ? args.operation.trim() : "";
+  if (!OPERATIONS.has(operation)) return { error: "Pass an operation." };
+  if (operation === "list_continue" || operation === "search_continue") {
+    const cursor = readCursor(operation === "list_continue" ? listCursor(args) : args.cursor);
+    if (typeof cursor !== "string") return cursor;
+    const path = operation === "list_continue" ? "/2/files/list_folder/continue" : "/2/files/search/continue_v2";
+    return { call: { kind: "rpc", url: `${RPC}${path}`, body: { cursor } } };
+  }
+  if (operation === "search") {
+    const query = readBounded(args.query, "the search text", MAX_QUERY, true);
+    if (typeof query !== "string") return query;
+    const path = readPath(args.path, true);
+    if (typeof path !== "string") return path;
+    const options: { max_results: number; path?: string } = { max_results: SEARCH_LIMIT };
+    if (path) options.path = path;
+    return { call: { kind: "rpc", url: `${RPC}/2/files/search_v2`, body: { query, options } } };
+  }
+  if (operation === "list_folder") {
+    const pending = listCursor(args);
+    if (pending !== undefined) {
+      const cursor = readCursor(pending);
+      if (typeof cursor !== "string") return cursor;
+      return { call: { kind: "rpc", url: `${RPC}/2/files/list_folder/continue`, body: { cursor } } };
+    }
+    const path = readPath(args.path, true);
+    if (typeof path !== "string") return path;
+    return {
+      call: {
+        kind: "rpc",
+        url: `${RPC}/2/files/list_folder`,
+        body: { path, limit: LIST_LIMIT, recursive: false },
+      },
+    };
+  }
+  if (operation === "move" || operation === "copy") {
+    const fromPath = readPath(args.path, false);
+    if (typeof fromPath !== "string") return fromPath;
+    const toPath = readPath(args.toPath, false);
+    if (typeof toPath !== "string") return { error: "Pass a destination path that starts with /." };
+    if (fromPath === toPath) return { error: "Pass a destination path that starts with /." };
+    const endpoint = operation === "move" ? "move_v2" : "copy_v2";
+    return {
+      call: {
+        kind: "rpc",
+        url: `${RPC}/2/files/${endpoint}`,
+        body: { from_path: fromPath, to_path: toPath },
+      },
+    };
+  }
+  const path = readPath(args.path, false);
+  if (typeof path !== "string") return path;
+  if (operation === "upload") {
+    if (typeof args.contents !== "string") return { error: "Pass the text to upload." };
+    if (args.contents.length > MAX_UPLOAD) return { error: "The text is too long." };
+    return {
+      call: {
+        kind: "upload",
+        arg: { path, mode: "add", autorename: false, mute: true },
+        contents: args.contents,
+      },
+    };
+  }
+  if (operation === "download") return { call: { kind: "download", arg: { path }, path } };
+  if (operation === "temporary_link") {
+    return { call: { kind: "link", url: `${RPC}/2/files/get_temporary_link`, body: { path }, path } };
+  }
+  const endpoint = operation === "create_folder" ? "create_folder_v2" : operation === "delete" ? "delete_v2" : "get_metadata";
+  return { call: { kind: "rpc", url: `${RPC}/2/files/${endpoint}`, body: { path } } };
+}
+
+async function accessToken(
+  secrets: DropboxSecrets,
+  fetchImpl: typeof fetch,
+  force: boolean,
+): Promise<{ accessToken: string } | { error: string }> {
+  const cached = force ? undefined : tokenCache.get(secrets.refreshToken);
+  if (cached && cached.expiresAt > Date.now()) return { accessToken: cached.accessToken };
+  const response = await dropboxFetch(fetchImpl, `${RPC}/oauth2/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: secrets.refreshToken,
+      client_id: secrets.appKey,
+      client_secret: secrets.appSecret,
+    }).toString(),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = await readJson(response);
+  if (!response.ok) {
+    tokenCache.delete(secrets.refreshToken);
+    return { error: tokenFailure(body) };
+  }
+  const access = textField(body, "access_token");
+  if (!access) return { error: "Dropbox did not refresh the token." };
+  const expiresIn = numberField(body, "expires_in");
+  if (expiresIn > 120) {
+    tokenCache.set(secrets.refreshToken, {
+      accessToken: access,
+      expiresAt: Date.now() + (expiresIn - 60) * 1000,
+    });
+  }
+  return { accessToken: access };
+}
+
+async function send(call: DropboxCall, accessToken: string, fetchImpl: typeof fetch): Promise<Response> {
+  const headers = new Headers({ Authorization: `Bearer ${accessToken}` });
+  const pathRoot = await pathRootFor(accessToken, fetchImpl);
+  if (pathRoot) headers.set("Dropbox-API-Path-Root", pathRoot);
+  if (call.kind === "upload") {
+    headers.set("Dropbox-API-Arg", dropboxArg(call.arg));
+    headers.set("Content-Type", "application/octet-stream");
+    return dropboxFetch(fetchImpl, `${CONTENT}/2/files/upload`, {
+      method: "POST",
+      headers,
+      body: call.contents,
+      signal: AbortSignal.timeout(20_000),
+    });
+  }
+  if (call.kind === "download") {
+    headers.set("Dropbox-API-Arg", dropboxArg(call.arg));
+    return dropboxFetch(fetchImpl, `${CONTENT}/2/files/download`, {
+      method: "POST",
+      headers,
+      signal: AbortSignal.timeout(20_000),
+    });
+  }
+  headers.set("Content-Type", "application/json");
+  return dropboxFetch(fetchImpl, call.url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(call.body),
+    signal: AbortSignal.timeout(10_000),
+  });
+}
+
+async function dropboxFetch(fetchImpl: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  const response = await fetchImpl(url, { ...init, redirect: "manual" });
+  if (response.type === "opaqueredirect" || response.status === 0 || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel();
+    throw new Error("Dropbox redirected the request.");
+  }
+  return response;
+}
+
+async function pathRootFor(accessToken: string, fetchImpl: typeof fetch): Promise<string | null> {
+  const cached = pathRoots.get(accessToken);
+  if (cached !== undefined) return cached;
+  const response = await dropboxFetch(fetchImpl, `${RPC}/2/users/get_current_account`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: "null",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    return null;
+  }
+  const header = pathRootHeader(await readJson(response));
+  pathRoots.set(accessToken, header);
+  return header;
+}
+
+function pathRootHeader(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const info = (body as { root_info?: unknown }).root_info;
+  if (!info || typeof info !== "object") return null;
+  const rootId = textField(info, "root_namespace_id");
+  const homeId = textField(info, "home_namespace_id");
+  if (!rootId || rootId === homeId) return null;
+  return dropboxArg({ ".tag": "root", root: rootId });
+}
+
+async function readResult(call: DropboxCall, response: Response): Promise<Record<string, unknown>> {
+  if (!response.ok) return { error: await readError(response) };
+  if (call.kind === "download") return readDownload(call.path, response);
+  const body = await readJson(response);
+  if (call.kind === "link") {
+    const link = httpsLink(body && typeof body === "object" ? (body as { link?: unknown }).link : undefined);
+    const item = metadataOf(body);
+    if (!link) return { error: "Dropbox did not return a link." };
+    return { name: item?.name ?? "", path: item?.path || call.path, link };
+  }
+  if (call.kind === "rpc" && call.url.endsWith("/list_folder")) {
+    return { path: listedPath(call.body), ...pageOf(body, "entries") };
+  }
+  if (call.kind === "rpc" && call.url.endsWith("/continue")) {
+    return pageOf(body, "entries");
+  }
+  if (call.kind === "rpc" && (call.url.endsWith("/search_v2") || call.url.endsWith("/continue_v2"))) {
+    return pageOf(body, "matches");
+  }
+  const item = metadataOf(body);
+  if (!item) return { error: "Dropbox returned an unexpected result." };
+  return item;
+}
+
+async function readDownload(path: string, response: Response): Promise<Record<string, unknown>> {
+  const header = response.headers.get("dropbox-api-result");
+  let meta: Item | null = null;
+  if (header) {
+    try {
+      meta = itemFrom(JSON.parse(header));
+    } catch {
+      meta = null;
+    }
+  }
+  const limited = await readLimited(response, MAX_DOWNLOAD);
+  const name = meta?.name ?? "";
+  const found = meta?.path || path;
+  const text = limited.truncated ? null : asText(limited.bytes);
+  if (text === null) {
+    return { name, path: found, bytes: limited.total, ...(limited.truncated ? { truncated: true } : { binary: true }) };
+  }
+  if (text.length > MAX_TEXT) return { name, path: found, text: text.slice(0, MAX_TEXT), truncated: true };
+  return { name, path: found, text };
+}
+
+function listedPath(body: unknown): string {
+  if (!body || typeof body !== "object") return "/";
+  const path = (body as { path?: unknown }).path;
+  return typeof path === "string" && path ? path : "/";
+}
+
+function listCursor(args: Record<string, unknown>): unknown {
+  if (typeof args.cursor === "string" && args.cursor.trim()) return args.cursor;
+  if (typeof args.list_continue === "string" && args.list_continue.trim()) return args.list_continue;
+  return undefined;
+}
+
+function pageOf(body: unknown, key: "entries" | "matches"): Record<string, unknown> {
+  const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const raw = Array.isArray(record[key]) ? record[key] : [];
+  const entries = raw
+    .map((item) => (key === "matches" ? matchItem(item) : itemFrom(item)))
+    .filter((item): item is Item => item !== null)
+    .slice(0, key === "matches" ? SEARCH_LIMIT : LIST_LIMIT);
+  const hasMore = record.has_more === true;
+  const cursor = typeof record.cursor === "string" ? record.cursor : "";
+  return {
+    entries,
+    ...(hasMore ? { hasMore: true } : {}),
+    ...(hasMore && cursor ? { cursor } : {}),
+  };
+}
+
+function metadataOf(body: unknown): Item | null {
+  if (!body || typeof body !== "object") return null;
+  const metadata = (body as { metadata?: unknown }).metadata;
+  return itemFrom(metadata ?? body);
+}
+
+function matchItem(value: unknown): Item | null {
+  if (!value || typeof value !== "object") return null;
+  const metadata = (value as { metadata?: unknown }).metadata;
+  if (metadata && typeof metadata === "object" && "metadata" in metadata) {
+    return itemFrom((metadata as { metadata?: unknown }).metadata);
+  }
+  return itemFrom(metadata ?? value);
+}
+
+function itemFrom(value: unknown): Item | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const tag = typeof record[".tag"] === "string" ? record[".tag"] : "";
+  const name = typeof record.name === "string" ? record.name : "";
+  const path = typeof record.path_display === "string" ? record.path_display : typeof record.path_lower === "string" ? record.path_lower : "";
+  if (!tag && !name && !path) return null;
+  const item: Item = { tag, name, path };
+  if (typeof record.size === "number" && Number.isFinite(record.size)) item.size = record.size;
+  return item;
+}
+
+function readPath(value: unknown, allowEmpty: boolean): string | { error: string } {
+  if (value === undefined || value === null) return allowEmpty ? "" : { error: "Pass a path that starts with /." };
+  if (typeof value !== "string") return { error: "Pass a path that starts with /." };
+  const path = value.trim();
+  if (!path) return allowEmpty ? "" : { error: "Pass a path that starts with /." };
+  if (path.startsWith("id:") && path.length > 3 && path.length <= MAX_PATH && !/[\u0000-\u001f]/.test(path)) return path;
+  if (path.length > MAX_PATH || !path.startsWith("/") || path.endsWith("/") || /[\u0000-\u001f\\]/.test(path)) {
+    return { error: "Pass a path that starts with /." };
+  }
+  if (path.split("/").includes("..")) return { error: "Pass a path that starts with /." };
+  return path;
+}
+
+function readCursor(value: unknown): string | { error: string } {
+  return readBounded(value, "the cursor", MAX_CURSOR, true);
+}
+
+function readBounded(value: unknown, label: string, max: number, trim: boolean): string | { error: string } {
+  if (typeof value !== "string") return { error: `Pass ${label}.` };
+  const text = trim ? value.trim() : value;
+  if (!text) return { error: `Pass ${label}.` };
+  if (text.length > max) return { error: `${label} is too long.` };
+  return text;
+}
+
+export function dropboxArg(value: unknown): string {
+  return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+async function readError(response: Response): Promise<string> {
+  if (response.status === 429) return "Dropbox is rate limiting this call.";
+  if (response.status === 401) return "Dropbox refused the access token.";
+  const text = (await response.text()).slice(0, 2000);
+  try {
+    const body = JSON.parse(text) as { error_summary?: unknown };
+    if (typeof body.error_summary === "string" && body.error_summary.trim()) {
+      return body.error_summary.replace(/\s+/g, " ").trim().slice(0, 200);
+    }
+  } catch {
+    return `Dropbox returned ${response.status}.`;
+  }
+  return `Dropbox returned ${response.status}.`;
+}
+
+function tokenFailure(body: unknown): string {
+  const error = textField(body, "error");
+  if (error === "invalid_grant") return "Dropbox did not accept the refresh token.";
+  if (error === "invalid_client") return "Dropbox did not accept the app key or secret.";
+  return "Dropbox did not refresh the token.";
+}
+
+function textField(body: unknown, key: string): string {
+  if (!body || typeof body !== "object") return "";
+  const value = (body as Record<string, unknown>)[key];
+  return typeof value === "string" ? value : "";
+}
+
+function numberField(body: unknown, key: string): number {
+  if (!body || typeof body !== "object") return 0;
+  const value = (body as Record<string, unknown>)[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function httpsLink(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+async function readLimited(response: Response, max: number): Promise<{ bytes: Uint8Array; total: number; truncated: boolean }> {
+  const reader = response.body?.getReader();
+  if (!reader) return { bytes: new Uint8Array(), total: 0, truncated: false };
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    if (total + value.byteLength > max) {
+      chunks.push(value.subarray(0, max - total));
+      total = max;
+      truncated = true;
+      await reader.cancel();
+      break;
+    }
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes, total, truncated };
+}
+
+function asText(bytes: Uint8Array): string | null {
+  if (bytes.includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function failureMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  if (message === "Dropbox redirected the request.") return message;
+  if (/timeout|timed out|aborted/i.test(message)) return "The request timed out.";
+  return "The request failed.";
+}
+
+function seal(body: Record<string, unknown>, hidden: readonly string[]): string {
+  let json = JSON.stringify(fit(body));
+  for (const secret of hidden) {
+    if (secret.length >= 8) json = json.split(secret).join("…");
+  }
+  return json;
+}
+
+function fit(body: Record<string, unknown>): Record<string, unknown> {
+  let json = JSON.stringify(body);
+  const entries = body.entries;
+  if (Array.isArray(entries)) {
+    while (json.length > MAX_RESULT && entries.length > 0) {
+      entries.pop();
+      body.truncated = true;
+      json = JSON.stringify(body);
+    }
+  }
+  if (json.length > MAX_RESULT && typeof body.text === "string") {
+    body.text = body.text.slice(0, MAX_TEXT);
+    body.truncated = true;
+    json = JSON.stringify(body);
+  }
+  if (json.length > MAX_RESULT) return { error: "The result is too large.", truncated: true };
+  return body;
+}

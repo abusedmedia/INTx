@@ -11,6 +11,8 @@ const outputs = [
 const inputs = [
   "src/interface-runtime/main.ts",
   "src/interface-runtime/messages.ts",
+  "src/widgets/selection/SelectionWidget.tsx",
+  "src/widgets/selection/model.ts",
   "src/client/theme/theme.ts",
   "src/accent.ts",
   "vite.runtime.config.ts",

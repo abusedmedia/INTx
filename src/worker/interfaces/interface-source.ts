@@ -1,5 +1,7 @@
 import { DEFAULT_ACCENT, isAccentColor } from "../../accent.ts";
 import { readResponseModel, schemaText, type ResponseField } from "../../response-model.ts";
+import { choiceWidgetReply, withoutChoiceWidget } from "../../widgets/choice.ts";
+import { widgetPrompt } from "../../widgets/registry.ts";
 
 export const MAX_INTERFACE_NAME = 80;
 export const MAX_INTERFACE_PROMPT = 4000;
@@ -51,6 +53,7 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     "You write one React component for an INTx app.",
     "Start with one or two sentences for the person.",
     "Then return the whole component source in one tsx fence.",
+    "When you need the person to choose before that page can be written, the reply is a selection widget or a select widget and nothing else. Do not add sentences around it, and do not return a component.",
     "When the person asks for a change, return the whole source again and keep what they did not mention.",
     "Revise the source. Do not return compiled JavaScript.",
     "Export default function Interface().",
@@ -61,8 +64,12 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     "Call a tool from the list below with intx.callTool(name, args). args is an object. The promise resolves to a string.",
     "Call an agent from the list below with intx.callAgent(agentId, input). The promise resolves to the agent's reply. That text is a widget object, and the text widget's content is markdown. When the agent lists a JSON reply, that text is the JSON object instead.",
     "intx.input is the object sent with this page, or null. Read it when the page should start from those values. Each field name is a property.",
+    widgetPrompt(),
+    "Use that widget reply only when the person must choose. Any other reply is the component described above.",
     'When the person asks for an input model, or to change or remove one, add one input fence outside the component. The fence is a JSON list of up to 16 fields. Each field has name, type, and description. type is "string", "number", or "boolean". A name uses letters, numbers, and underscores. An empty list removes the model. Leave the fence out to keep the current model.',
     "Do not import anything else. Do not use browser storage, cookies, or the parent page, and do not open a network request. Persist only by calling a tool from the list below.",
+    'When the person asks to save data, intx_store is in the tool list, and they have not said who can read it, the reply is a selection widget and no component. multiple is false. prompt asks who can read the saved data. One option value is "user" and its label says the signed-in person. The other option value is "app" and its label says everyone who can open the app.',
+    'After they answer, the next message is the chosen label. Call intx_store with scope "user" for the signed-in person or scope "app" for everyone. Do not send a user id. The server stores a user row under the app id and that person, and an app row under the app id.',
     "Do not call a tool or an agent that is not in these lists.",
     "Tools this app may call:",
     tools,
@@ -80,11 +87,16 @@ export function interfaceChatReply(text: string): {
 } {
   const source = readInterfaceSource(text);
   const input = readInterfaceInput(text);
+  if (!source) {
+    const selection = choiceWidgetReply(text);
+    if (selection) return { source: "", reply: selection, input: null };
+  }
   const reply = text
     .replace(/```input\s*\n[\s\S]*?```/gi, "")
     .replace(/```(?:tsx|jsx)\s*\n[\s\S]*?```/gi, "")
     .trim();
-  if (reply) return { source, reply, input };
+  const cleaned = source && choiceWidgetReply(reply) ? withoutChoiceWidget(reply) : reply;
+  if (cleaned) return { source, reply: cleaned, input };
   if (source) return { source, reply: "Updated the page.", input };
   return { source: "", reply: "", input };
 }

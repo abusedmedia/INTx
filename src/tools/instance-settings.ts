@@ -63,7 +63,7 @@ export function defaultSettingValues(fields: readonly ToolSetting[]): Record<str
   for (const field of fields) {
     if (field.type === "headers" || field.type === "secrets") values[field.key] = [];
     else if (field.type === "choice") values[field.key] = field.choices[0] ?? "";
-    else if (field.type === "string" || field.type === "text") values[field.key] = field.default ?? "";
+    else if (field.type === "string" || field.type === "text" || field.type === "secret") values[field.key] = field.default ?? "";
     else values[field.key] = "";
   }
   return values;

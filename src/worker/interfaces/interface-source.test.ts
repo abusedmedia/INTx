@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readInterfaceFrameHeight } from "../../interface-runtime/messages.ts";
+import { widgetPrompt } from "../../widgets/registry.ts";
+import { craftedToolPrompt } from "../tools/crafted-source.ts";
+import { followupPrompt } from "../tools/followup-source.ts";
 import {
   INTERFACE_FRAME_SANDBOX,
   interfaceAppDoc,
@@ -41,6 +44,53 @@ test("reads a short reply and keeps the component beside it", () => {
   assert.equal(interfaceChatReply("```tsx\nexport default function Interface(){return null}\n```").reply, "Updated the page.");
   assert.equal(interfaceChatReply("I cannot do that.").source, "");
   assert.equal(interfaceChatReply("I cannot do that.").input, null);
+});
+
+test("stores a selection widget as the reply and leaves the page unchanged", () => {
+  const widget = {
+    type: "selection",
+    content: {
+      multiple: false,
+      prompt: "Who can read it?",
+      options: [
+        { value: "user", label: "Only the signed-in person" },
+        { value: "app", label: "Everyone who can open the app" },
+      ],
+    },
+  };
+  const turned = interfaceChatReply(`Choose below.\n${JSON.stringify(widget)}`);
+  assert.equal(turned.source, "");
+  assert.equal(turned.input, null);
+  assert.deepEqual(JSON.parse(turned.reply), widget);
+  const fenced = interfaceChatReply(["```json", JSON.stringify({ ...widget, extra: true }), "```"].join("\n"));
+  assert.equal(fenced.source, "");
+  assert.deepEqual(JSON.parse(fenced.reply), widget);
+  const page = interfaceChatReply(
+    ["Kept the page.", JSON.stringify(widget), "```tsx", "export default function Interface() { return null }", "```"].join(
+      "\n",
+    ),
+  );
+  assert.match(page.source, /function Interface/);
+  assert.equal(page.reply, "Kept the page.");
+});
+
+test("stores a select widget when the choice has more than 5 options", () => {
+  const options = Array.from({ length: 6 }, (_, index) => ({ value: `v${index}`, label: `L${index}` }));
+  const widget = { type: "select", content: { multiple: false, prompt: "Which?", options } };
+  const turned = interfaceChatReply(JSON.stringify(widget));
+  assert.equal(turned.source, "");
+  assert.deepEqual(JSON.parse(turned.reply), widget);
+  const rewritten = interfaceChatReply(
+    JSON.stringify({ type: "selection", content: { multiple: true, options } }),
+  );
+  assert.equal(JSON.parse(rewritten.reply).type, "select");
+  const short = interfaceChatReply(
+    JSON.stringify({
+      type: "select",
+      content: { multiple: false, options: [{ value: "user", label: "Only me" }] },
+    }),
+  );
+  assert.equal(JSON.parse(short.reply).type, "selection");
 });
 
 test("reads an input model fence and keeps it out of the reply", () => {
@@ -117,11 +167,36 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /intx\.callTool/);
   assert.match(prompt, /intx\.callAgent/);
   assert.match(prompt, /intx\.input is the object sent with this page, or null/);
+  assert.match(prompt, /the reply is a selection widget or a select widget and nothing else/);
+  assert.ok(prompt.includes(widgetPrompt()));
+  assert.ok(craftedToolPrompt().includes(widgetPrompt()));
+  assert.ok(followupPrompt().includes(widgetPrompt()));
+  assert.match(prompt, /Use that widget reply only when the person must choose/);
+  assert.match(prompt, /\{"type":"selection"/);
+  assert.match(prompt, /at most 5 options/);
+  assert.match(prompt, /The chat renders a selection widget in place of text/);
+  assert.match(prompt, /render intx\.Selection/);
+  assert.match(prompt, /multiple true renders a checkbox/);
+  assert.match(prompt, /multiple false renders a radio button/);
+  assert.match(prompt, /\{"type":"select"/);
+  assert.match(prompt, /more than 5 options/);
+  assert.match(prompt, /render intx\.Select/);
+  assert.match(prompt, /dropdown that keeps one option/);
+  assert.match(prompt, /dropdown that keeps every chosen option/);
+  assert.match(prompt, /onChange receives the selection/);
+  assert.match(prompt, /The next message is the label of each chosen option/);
   assert.match(prompt, /one input fence/);
   assert.match(prompt, /Leave the fence out to keep the current model/);
   assert.match(prompt, /That text is a widget object, and the text widget's content is markdown/);
   assert.match(prompt, /When the agent lists a JSON reply, that text is the JSON object instead/);
   assert.match(prompt, /Persist only by calling a tool from the list below/);
+  assert.match(prompt, /they have not said who can read it/);
+  assert.match(prompt, /the reply is a selection widget and no component/);
+  assert.match(prompt, /option value is "user"/);
+  assert.match(prompt, /option value is "app"/);
+  assert.match(prompt, /scope "user"/);
+  assert.match(prompt, /scope "app"/);
+  assert.match(prompt, /Do not send a user id/);
   assert.match(prompt, /Do not use browser storage/);
   assert.match(prompt, /Tools this app may call/);
   assert.match(prompt, /Agents this app may call/);

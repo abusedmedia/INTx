@@ -30,6 +30,27 @@ test("a crafted tool call returns the worker JSON", async () => {
   assert.equal(sawEnv, false);
 });
 
+test("a call with no saved source does not run", async () => {
+  let loaded = false;
+  const loader = {
+    load() {
+      loaded = true;
+      return {
+        getEntrypoint() {
+          return {
+            fetch() {
+              return Promise.resolve(Response.json({ ok: true }));
+            },
+          };
+        },
+      };
+    },
+  };
+  const text = await executeCraftedTool(loader, "  ", {}, null);
+  assert.equal(text, '{"error":"The tool has no code."}');
+  assert.equal(loaded, false);
+});
+
 test("a crafted tool failure stays a JSON error", async () => {
   const loader = {
     load() {

@@ -10,7 +10,7 @@ npm install
 npx wrangler login
 ```
 
-`npm install` copies `wrangler.jsonc.example` to `wrangler.jsonc` when that file is missing. `wrangler.jsonc` stays on your machine.
+`npm install` copies `wrangler.jsonc.example` to `wrangler.jsonc` when that file is missing. `wrangler.jsonc` stays on your machine. The example runs a cron every minute so a tool schedule can fire. Copy that `triggers` block into an existing `wrangler.jsonc`.
 
 3. If `npx wrangler whoami` lists more than one account, set `account_id` in `wrangler.jsonc` to the account that should own the Worker.
 4. Create the database and copy the printed `database_id` into `wrangler.jsonc` under `d1_databases[0].database_id`:
@@ -50,6 +50,6 @@ npx wrangler secret put OPENAI_API_KEY
 npx wrangler secret put ANTHROPIC_API_KEY
 ```
 
-Leave a provider unset to keep it off. A PG tool names a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`. An API tool names secrets that start with `HTTP_`. A code tool names secrets that start with `TOOL_`. An MCP server names a secret that starts with `MCP_` when the server asks for a bearer token. Add each of those names to `secrets.required` in `wrangler.jsonc` before you set it.
+Leave a provider unset to keep it off. A PG tool names a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`. An API tool names secrets that start with `HTTP_`. A code tool names secrets that start with `TOOL_`. An MCP server names a secret that starts with `MCP_` when the server asks for a bearer token. A Dropbox tool names an app key, an app secret, and a refresh token. Each name starts with `DROPBOX_`. A Trello tool names an API key and a token. Each name starts with `TRELLO_`. Add each of those names to `secrets.required` in `wrangler.jsonc` before you set it.
 
 Open the printed `*.workers.dev` URL and sign in with a Google account listed as a test user.
