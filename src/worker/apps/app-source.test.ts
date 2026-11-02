@@ -164,6 +164,9 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /Do not add the app name, a title, or a description on the page unless the person asks for one/);
   assert.match(prompt, /@mantine\/dates/);
   assert.match(prompt, /DatePicker/);
+  assert.match(prompt, /echarts-for-react/);
+  assert.match(prompt, /import ReactECharts from "echarts-for-react"/);
+  assert.match(prompt, /import \* as echarts from "echarts"/);
   assert.match(prompt, /intx\.callTool/);
   assert.match(prompt, /intx\.callAgent/);
   assert.match(prompt, /intx\.input is the object sent with this page, or null/);

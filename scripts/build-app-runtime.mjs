@@ -19,6 +19,8 @@ const inputs = [
   "node_modules/@mantine/core/package.json",
   "node_modules/@mantine/dates/package.json",
   "node_modules/dayjs/package.json",
+  "node_modules/echarts/package.json",
+  "node_modules/echarts-for-react/package.json",
   "node_modules/react/package.json",
   "node_modules/react-dom/package.json",
 ];

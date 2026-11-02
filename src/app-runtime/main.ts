@@ -4,6 +4,8 @@ import * as MantineCore from "@mantine/core";
 import * as MantineDates from "@mantine/dates";
 import dayjs from "dayjs";
 import customParseFormat from "dayjs/plugin/customParseFormat";
+import * as echarts from "echarts";
+import EChartsReactImport from "echarts-for-react";
 import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DEFAULT_ACCENT, isAccentColor, type AccentColor } from "../accent.ts";
@@ -23,9 +25,21 @@ dayjs.extend(customParseFormat);
 
 const Mantine = { ...MantineDates, ...MantineCore };
 
+function unwrapDefault<T>(value: T | { default: T }): T {
+  if (value && typeof value === "object" && "default" in value) {
+    const nested = (value as { default: unknown }).default;
+    if (typeof nested === "function") return nested as T;
+  }
+  return value as T;
+}
+
+const ReactECharts = unwrapDefault(EChartsReactImport);
+
 type RuntimeGlobals = typeof globalThis & {
   React: typeof React;
   Mantine: typeof Mantine;
+  ECharts: typeof echarts;
+  ReactECharts: typeof ReactECharts;
   intx: {
     readonly input: Record<string, unknown> | null;
     callTool: (name: string, args?: Record<string, unknown>) => Promise<string>;
@@ -116,6 +130,8 @@ function callParent(message: Omit<InterfaceCallMessage, "type" | "id">): Promise
 
 runtime.React = React;
 runtime.Mantine = Mantine;
+runtime.ECharts = echarts;
+runtime.ReactECharts = ReactECharts;
 function readInput(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   return value as Record<string, unknown>;

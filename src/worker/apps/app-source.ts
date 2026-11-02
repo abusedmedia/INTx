@@ -57,7 +57,7 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     "When the person asks for a change, return the whole source again and keep what they did not mention.",
     "Revise the source. Do not return compiled JavaScript.",
     "Export default function Interface().",
-    "Import only from react, @mantine/core, and @mantine/dates, and only values those packages export. Hooks come from react. Components such as Stack, Group, Title, Text, Button, TextInput, Textarea, Paper, and Badge come from @mantine/core. DatePicker, DatePickerInput, DateInput, and Calendar come from @mantine/dates.",
+    "Import only from react, @mantine/core, @mantine/dates, echarts, and echarts-for-react, and only values those packages export. Hooks come from react. Components such as Stack, Group, Title, Text, Button, TextInput, Textarea, Paper, and Badge come from @mantine/core. DatePicker, DatePickerInput, DateInput, and Calendar come from @mantine/dates. Charts use echarts-for-react: import ReactECharts from \"echarts-for-react\" and pass an ECharts option object. Import helpers from echarts when needed, for example import * as echarts from \"echarts\". Give every chart a height, for example style={{ height: 360 }}.",
     "Give the page padding with a Stack or a Box so it matches the rest of INTx.",
     "Do not add the app name, a title, or a description on the page unless the person asks for one.",
     "intx is already available. Do not import it.",

@@ -22,11 +22,41 @@ test("compiles a React component and rewrites the allowed imports", () => {
   assert.doesNotMatch(result.compiled, /\bimport\b/);
 });
 
-test("rejects an import outside react and Mantine", () => {
+test("rejects an import outside react, Mantine, and echarts", () => {
   const result = compileInterfaceSource(
     ['import fs from "node:fs";', "export default function Interface() { return null; }"].join("\n"),
   );
   assert.deepEqual(result, { error: "Import node:fs is not available." });
+});
+
+test("compiles an echarts-for-react chart", () => {
+  const result = compileInterfaceSource(
+    [
+      'import ReactECharts from "echarts-for-react";',
+      'import { init } from "echarts";',
+      "export default function Interface() {",
+      "  void init;",
+      "  return <ReactECharts option={{ series: [] }} style={{ height: 360 }} />;",
+      "}",
+    ].join("\n"),
+  );
+  assert.ok("compiled" in result);
+  if (!("compiled" in result)) return;
+  assert.match(result.compiled, /const \{ init \} = ECharts;/);
+  assert.match(result.compiled, /globalThis\.ECharts, globalThis\.ReactECharts/);
+  assert.doesNotMatch(result.compiled, /\bimport\b/);
+});
+
+test("rejects an echarts export the frame does not bundle", () => {
+  const result = compileInterfaceSource(
+    [
+      'import { missingHelper } from "echarts";',
+      "export default function Interface() {",
+      "  return null;",
+      "}",
+    ].join("\n"),
+  );
+  assert.deepEqual(result, { error: "missingHelper is not available from echarts." });
 });
 
 test("rejects a dynamic import", () => {

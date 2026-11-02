@@ -1,11 +1,20 @@
 // sucrase compiles the component in the Worker. The frame has no bundler of its own.
 import { transform } from "sucrase";
-import { DATES_EXPORTS, MANTINE_EXPORTS, REACT_EXPORTS } from "./app-runtime-exports.ts";
+import {
+  DATES_EXPORTS,
+  ECHARTS_EXPORTS,
+  MANTINE_EXPORTS,
+  REACT_ECHARTS_EXPORTS,
+  REACT_EXPORTS,
+} from "./app-runtime-exports.ts";
 import { MAX_INTERFACE_PART } from "./app-source.ts";
 
 const IDENT = "[A-Za-z_$][\\w$]*";
 // Date components share the Mantine global, so a core import can name them too.
 const FRAME_MANTINE = new Set([...MANTINE_EXPORTS, ...DATES_EXPORTS]);
+
+type PackageSpec = "react" | "@mantine/core" | "@mantine/dates" | "echarts" | "echarts-for-react";
+type GlobalRoot = "React" | "Mantine" | "ECharts" | "ReactECharts";
 
 export function compileInterfaceSource(source: string): { compiled: string } | { error: string } {
   if (source.length > MAX_INTERFACE_PART) return { error: "The app is too large." };
@@ -34,11 +43,11 @@ export function compileInterfaceSource(source: string): { compiled: string } | {
   }
   const compiled = [
     "try {",
-    "globalThis.__INTX_INTERFACE__ = (function (React, Mantine) {",
+    "globalThis.__INTX_INTERFACE__ = (function (React, Mantine, ECharts, ReactECharts) {",
     ...stripped.prelude,
     js,
     "return Interface;",
-    "})(globalThis.React, globalThis.Mantine);",
+    "})(globalThis.React, globalThis.Mantine, globalThis.ECharts, globalThis.ReactECharts);",
     "globalThis.__INTX_MOUNT__();",
     "} catch (error) {",
     "const root = document.getElementById('root');",
@@ -55,9 +64,13 @@ type Stripped = {
   react: string[];
   mantine: string[];
   dates: string[];
+  echarts: string[];
+  reactEcharts: string[];
   reactNamespaces: string[];
   mantineNamespaces: string[];
   datesNamespaces: string[];
+  echartsNamespaces: string[];
+  reactEchartsNamespaces: string[];
 };
 
 function stripImports(source: string): Stripped | { error: string } {
@@ -71,9 +84,13 @@ function stripImports(source: string): Stripped | { error: string } {
     react: [],
     mantine: [],
     dates: [],
+    echarts: [],
+    reactEcharts: [],
     reactNamespaces: [],
     mantineNamespaces: [],
     datesNamespaces: [],
+    echartsNamespaces: [],
+    reactEchartsNamespaces: [],
   };
   for (let i = 0; i < lines.length; ) {
     if (!/^\s*import\s/.test(lines[i] ?? "")) {
@@ -99,6 +116,12 @@ function stripImports(source: string): Stripped | { error: string } {
     } else if (taken.from === "@mantine/dates") {
       stripped.dates.push(...taken.names);
       if (taken.namespace) stripped.datesNamespaces.push(taken.namespace);
+    } else if (taken.from === "echarts") {
+      stripped.echarts.push(...taken.names);
+      if (taken.namespace) stripped.echartsNamespaces.push(taken.namespace);
+    } else if (taken.from === "echarts-for-react") {
+      stripped.reactEcharts.push(...taken.names);
+      if (taken.namespace) stripped.reactEchartsNamespaces.push(taken.namespace);
     } else {
       stripped.mantine.push(...taken.names);
       if (taken.namespace) stripped.mantineNamespaces.push(taken.namespace);
@@ -113,7 +136,7 @@ type ImportParts = {
   prelude: string[];
   names: string[];
   namespace: string | null;
-  from: "react" | "@mantine/core" | "@mantine/dates";
+  from: PackageSpec;
 };
 
 function takeImport(block: string): ImportParts | { error: string } {
@@ -129,24 +152,39 @@ function takeImport(block: string): ImportParts | { error: string } {
   if (!allowed(spec)) return { error: `Import ${spec} is not available.` };
   const from = packageName(spec);
   if (/^import\s+type\s/.test(block)) return { prelude: [], names: [], namespace: null, from };
-  const clause = readClause(match[1] ?? "", from === "react" ? "React" : "Mantine");
+  const clause = readClause(match[1] ?? "", globalRoot(from));
   if ("error" in clause) return clause;
   return { ...clause, from };
 }
 
 function allowed(spec: string): boolean {
-  return spec === "react" || spec === "@mantine/core" || spec === "@mantine/dates";
+  return (
+    spec === "react" ||
+    spec === "@mantine/core" ||
+    spec === "@mantine/dates" ||
+    spec === "echarts" ||
+    spec === "echarts-for-react"
+  );
 }
 
-function packageName(spec: string): "react" | "@mantine/core" | "@mantine/dates" {
+function packageName(spec: string): PackageSpec {
   if (spec === "react") return "react";
   if (spec === "@mantine/dates") return "@mantine/dates";
+  if (spec === "echarts") return "echarts";
+  if (spec === "echarts-for-react") return "echarts-for-react";
   return "@mantine/core";
+}
+
+function globalRoot(from: PackageSpec): GlobalRoot {
+  if (from === "react") return "React";
+  if (from === "echarts") return "ECharts";
+  if (from === "echarts-for-react") return "ReactECharts";
+  return "Mantine";
 }
 
 function readClause(
   clause: string,
-  root: "React" | "Mantine",
+  root: GlobalRoot,
 ): { prelude: string[]; names: string[]; namespace: string | null } | { error: string } {
   const text = clause.trim();
   const star = new RegExp(`^\\*\\s+as\\s+(${IDENT})$`).exec(text);
@@ -190,9 +228,13 @@ function unavailableExport(stripped: Stripped): string | null {
     missing(stripped.react, REACT_EXPORTS, "react") ||
     missing(stripped.mantine, FRAME_MANTINE, "@mantine/core") ||
     missing(stripped.dates, DATES_EXPORTS, "@mantine/dates") ||
+    missing(stripped.echarts, ECHARTS_EXPORTS, "echarts") ||
+    missing(stripped.reactEcharts, REACT_ECHARTS_EXPORTS, "echarts-for-react") ||
     missing(memberNames(stripped.code, stripped.reactNamespaces), REACT_EXPORTS, "react") ||
     missing(memberNames(stripped.code, stripped.mantineNamespaces), FRAME_MANTINE, "@mantine/core") ||
-    missing(memberNames(stripped.code, stripped.datesNamespaces), DATES_EXPORTS, "@mantine/dates")
+    missing(memberNames(stripped.code, stripped.datesNamespaces), DATES_EXPORTS, "@mantine/dates") ||
+    missing(memberNames(stripped.code, stripped.echartsNamespaces), ECHARTS_EXPORTS, "echarts") ||
+    missing(memberNames(stripped.code, stripped.reactEchartsNamespaces), REACT_ECHARTS_EXPORTS, "echarts-for-react")
   );
 }
 

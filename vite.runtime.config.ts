@@ -10,7 +10,7 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     cssCodeSplit: false,
-    chunkSizeWarningLimit: 1400,
+    chunkSizeWarningLimit: 4000,
     rollupOptions: {
       input: "src/app-runtime/main.ts",
       treeshake: false,
