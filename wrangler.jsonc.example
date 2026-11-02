@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "intx",
+  "account_id": "<CLOUDFLARE_ACCOUNT_ID>",
   "main": "./src/worker/index.ts",
   "compatibility_date": "2026-10-19",
   "compatibility_flags": ["nodejs_compat"],
@@ -33,6 +34,8 @@
   // local wrangler.jsonc, which is gitignored. The value stays in .dev.vars.
   // A Dropbox tool names secrets that start with DROPBOX_. A new one uses
   // DROPBOX_APP_KEY, DROPBOX_APP_SECRET, and DROPBOX_REFRESH_TOKEN.
+  // A Google Drive tool names secrets that start with DRIVE_. A new one uses
+  // DRIVE_CLIENT_ID, DRIVE_CLIENT_SECRET, and DRIVE_REFRESH_TOKEN.
   // A Trello tool names secrets that start with TRELLO_. A new one uses
   // TRELLO_API_KEY and TRELLO_TOKEN.
   // "hyperdrive": [

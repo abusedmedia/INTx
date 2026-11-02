@@ -185,6 +185,22 @@
   padding: var(--mantine-spacing-md);
 }
 
+.intx-interface-stage--editable {
+  gap: var(--mantine-spacing-sm);
+}
+
+.intx-interface-stage-toggle {
+  align-self: flex-start;
+  flex: none;
+}
+
+.intx-interface-stage--editable > .intx-code-editor,
+.intx-interface-stage--editable > .intx-interface-frame,
+.intx-interface-stage--editable > .intx-empty-body {
+  flex: 1;
+  min-height: 0;
+}
+
 .intx-interface-stage--chat {
   padding: 0;
 }
@@ -279,14 +295,14 @@
   min-height: 0;
 }
 
-.intx-interface-versions {
+.intx-app-versions {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: var(--mantine-spacing-xs);
 }
 
-.intx-interface-versions-empty {
+.intx-app-versions-empty {
   flex: 1;
   min-height: 0;
 }
@@ -461,6 +477,19 @@
 
 .intx-bubble {
   max-width: 75%;
+}
+
+.intx-bubble--editing {
+  width: min(36rem, 75%);
+}
+
+.intx-message-actions--end {
+  align-self: flex-end;
+}
+
+.intx-message-actions--end .intx-message-actions-inner {
+  padding-inline-start: 0;
+  padding-inline-end: var(--mantine-spacing-sm);
 }
 
 .intx-chat-paste {

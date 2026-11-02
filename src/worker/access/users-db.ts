@@ -61,24 +61,24 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
     await deleteOwnedAgent(env, userId, agent.id);
   }
 
-  const interfaces = await env.DB.prepare("SELECT id FROM interfaces WHERE owner_id = ?")
+  const interfaces = await env.DB.prepare("SELECT id FROM apps WHERE owner_id = ?")
     .bind(userId)
     .all<{ id: string }>();
   const statements = interfaces.results.map((record) =>
-    env.DB.prepare("DELETE FROM interface_messages WHERE interface_id = ?").bind(record.id),
+    env.DB.prepare("DELETE FROM app_messages WHERE app_id = ?").bind(record.id),
   );
   statements.push(
     env.DB.prepare(
-      "DELETE FROM interface_records WHERE interface_id IN (SELECT id FROM interfaces WHERE owner_id = ?)",
+      "DELETE FROM app_records WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
     ).bind(userId),
-    env.DB.prepare("DELETE FROM interface_records WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM app_records WHERE user_id = ?").bind(userId),
     env.DB.prepare(
-      "DELETE FROM interface_tools WHERE interface_id IN (SELECT id FROM interfaces WHERE owner_id = ?)",
+      "DELETE FROM app_tools WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
     ).bind(userId),
     env.DB.prepare(
-      "DELETE FROM interface_agents WHERE interface_id IN (SELECT id FROM interfaces WHERE owner_id = ?)",
+      "DELETE FROM app_agents WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
     ).bind(userId),
-    env.DB.prepare("DELETE FROM interfaces WHERE owner_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM apps WHERE owner_id = ?").bind(userId),
     env.DB.prepare(
       "DELETE FROM skill_shares WHERE skill_id IN (SELECT id FROM skills WHERE owner_id = ?)",
     ).bind(userId),

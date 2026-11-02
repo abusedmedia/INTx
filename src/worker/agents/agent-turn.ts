@@ -24,6 +24,8 @@ export type TurnRequest = {
   visited: string[];
   skillUserId?: string;
   launcherUserId?: string;
+  /** When set, that user message and everything after it are removed before this input is stored. */
+  replaceMessageId?: string;
 };
 
 export type TurnStart = {
@@ -109,6 +111,8 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       : [];
   const messages = history.length > 0 ? history : [{ role: "user" as const, content: run.input }];
   const writer = createProgressWriter((progress) => writeRunProgress(env, runId, progress));
+  const controller = new AbortController();
+  const watching = watchUntilStopped(env, runId, controller);
   try {
     const result = await runTurn(env, {
       ownerId: agent.owner_id,
@@ -120,6 +124,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       messages,
       visited: run.visited,
       skillUserId: run.skillUserId,
+      signal: controller.signal,
       onProgress: (progress) => writer.update(progress),
     });
     return {
@@ -129,11 +134,47 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       thought: result.thought.slice(0, 8000),
     };
   } catch (error) {
+    if (isAbortError(error) || controller.signal.aborted) return { ok: false, error: "Stopped." };
     if (error instanceof ResponseModelError) return { ok: false, error: error.message };
     throw error;
   } finally {
+    controller.abort();
+    await watching;
     await writer.finish();
   }
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+/** Aborts the model call once this run is no longer running. */
+async function watchUntilStopped(env: Env, runId: string, controller: AbortController): Promise<void> {
+  while (!controller.signal.aborted) {
+    try {
+      const run = await readRun(env, runId);
+      if (!run || run.status !== "running") {
+        controller.abort();
+        return;
+      }
+    } catch {
+      // A missed read leaves the turn going until the next check.
+    }
+    await pause(400, controller.signal);
+  }
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(finish, ms);
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    }
+    if (signal.aborted) finish();
+    else signal.addEventListener("abort", finish, { once: true });
+  });
 }
 
 export async function saveTurnResult(
@@ -146,6 +187,8 @@ export async function saveTurnResult(
   if (!run || run.status !== "running") return;
   const text = outcome.ok ? outcome.text : outcome.error.slice(0, MAX_TRIGGER_INPUT);
   if (run.trigger === "chat" || run.trigger === "schedule") {
+    const current = await readRun(env, runId);
+    if (!current || current.status !== "running") return;
     if (sql) {
       await writeChatRow(env, run.agentId, sql, {
         id: runId,

@@ -1,4 +1,4 @@
-import { widgetPrompt } from "../../widgets/registry.ts";
+import { choiceWidgetPrompt } from "../../widgets/registry.ts";
 import {
   acceptCraftedCode,
   CRAFTED_COMPATIBILITY_DATE,
@@ -89,7 +89,7 @@ export function followupPrompt(): string {
     "Do not put a credential, token, or secret in the source.",
     `Example: {"code":${JSON.stringify(DEFAULT_FOLLOWUP_CODE)}}`,
     "When the person must choose before you can continue, the reply is a widget and nothing else.",
-    widgetPrompt(),
+    choiceWidgetPrompt(),
     "Use that widget reply only for the choice. Any other reply stays the follow-up JSON described above.",
   ].join("\n");
 }

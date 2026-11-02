@@ -4,7 +4,7 @@ import { editableSections, editSection, parseSectionList, sectionForPath, visibl
 
 test("an admin can open every section", () => {
   assert.deepEqual(visibleSections(true, []), [
-    "interfaces",
+    "apps",
     "agents",
     "skills",
     "tools",
@@ -13,7 +13,7 @@ test("an admin can open every section", () => {
     "settings",
   ]);
   assert.deepEqual(visibleSections(true, ["agents"]), [
-    "interfaces",
+    "apps",
     "agents",
     "skills",
     "tools",
@@ -23,8 +23,8 @@ test("an admin can open every section", () => {
   ]);
 });
 
-test("a person in no group can open interfaces, agents, and skills", () => {
-  assert.deepEqual(visibleSections(false, []), ["interfaces", "agents", "skills"]);
+test("a person in no group opens no section", () => {
+  assert.deepEqual(visibleSections(false, []), []);
 });
 
 test("a group member can open the union of checked sections", () => {
@@ -36,7 +36,7 @@ test("a group member can open the union of checked sections", () => {
 
 test("editing follows each section a person belongs to", () => {
   assert.deepEqual(editableSections(true, []), [
-    "interfaces",
+    "apps",
     "agents",
     "skills",
     "tools",
@@ -44,7 +44,7 @@ test("editing follows each section a person belongs to", () => {
     "activities",
     "settings",
   ]);
-  assert.deepEqual(editableSections(false, []), ["interfaces", "agents", "skills"]);
+  assert.deepEqual(editableSections(false, []), []);
   assert.deepEqual(
     editableSections(false, [
       { section: "agents", editing: false },
@@ -54,7 +54,7 @@ test("editing follows each section a person belongs to", () => {
     ]),
     ["agents", "tools"],
   );
-  assert.deepEqual(editableSections(false, [{ section: "interfaces", editing: false }]), []);
+  assert.deepEqual(editableSections(false, [{ section: "apps", editing: false }]), []);
 });
 
 test("editing is the change to an item in one section", () => {
@@ -68,14 +68,15 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("DELETE", "/api/agents/abc/messages"), null);
   assert.equal(editSection("POST", "/api/agents/abc/fork"), null);
   assert.equal(editSection("POST", "/api/agents/abc/run"), null);
-  assert.equal(editSection("POST", "/api/interfaces/abc/messages"), "interfaces");
-  assert.equal(editSection("POST", "/api/interfaces/abc/versions/v1/restore"), "interfaces");
-  assert.equal(editSection("PUT", "/api/interfaces/abc/tools"), "interfaces");
-  assert.equal(editSection("PUT", "/api/interfaces/abc/agents"), "interfaces");
-  assert.equal(editSection("PATCH", "/api/interfaces/abc"), "interfaces");
-  assert.equal(editSection("DELETE", "/api/interfaces/abc"), "interfaces");
-  assert.equal(editSection("POST", "/api/interfaces"), null);
-  assert.equal(editSection("POST", "/api/interfaces/abc/calls"), null);
+  assert.equal(editSection("POST", "/api/agents/abc/stop"), null);
+  assert.equal(editSection("POST", "/api/apps/abc/messages"), "apps");
+  assert.equal(editSection("POST", "/api/apps/abc/versions/v1/restore"), "apps");
+  assert.equal(editSection("PUT", "/api/apps/abc/tools"), "apps");
+  assert.equal(editSection("PUT", "/api/apps/abc/agents"), "apps");
+  assert.equal(editSection("PATCH", "/api/apps/abc"), "apps");
+  assert.equal(editSection("DELETE", "/api/apps/abc"), "apps");
+  assert.equal(editSection("POST", "/api/apps"), null);
+  assert.equal(editSection("POST", "/api/apps/abc/calls"), null);
   assert.equal(editSection("PUT", "/api/admin/tools"), "tools");
   assert.equal(editSection("PATCH", "/api/admin/tools/add_numbers"), "tools");
   assert.equal(editSection("POST", "/api/admin/tools/add_numbers/messages"), "tools");
@@ -93,7 +94,7 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("DELETE", "/api/skills/abc/files/file-1"), "skills");
   assert.equal(editSection("POST", "/api/skills"), null);
   assert.equal(editSection("GET", "/api/skills/abc"), null);
-  assert.equal(editSection("DELETE", "/api/tables/interface/abc"), "tables");
+  assert.equal(editSection("DELETE", "/api/tables/app/abc"), "tables");
   assert.equal(editSection("GET", "/api/tables"), null);
   assert.equal(editSection("GET", "/api/activities"), null);
   assert.equal(editSection("DELETE", "/api/activities/abc"), null);
@@ -111,7 +112,7 @@ test("a section list only accepts the main sections", () => {
 });
 
 test("a request maps to the section it opens", () => {
-  assert.equal(sectionForPath("GET", "/api/interfaces/abc"), "interfaces");
+  assert.equal(sectionForPath("GET", "/api/apps/abc"), "apps");
   assert.equal(sectionForPath("POST", "/api/agents"), "agents");
   assert.equal(sectionForPath("POST", "/api/agents/abc/fork"), "agents");
   assert.equal(sectionForPath("POST", "/api/agents/abc/run"), null);

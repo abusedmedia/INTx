@@ -1,6 +1,6 @@
 node_modules
 dist
-public/interface-runtime
+public/app-runtime
 .wrangler
 .dev.vars
 .dev.vars*

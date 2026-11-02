@@ -44,10 +44,10 @@ export type ActiveMention = {
   end: number;
 };
 
-export function mentionLists(skills: MentionItem[], interfaces?: MentionItem[]): Record<MentionTrigger, MentionList> {
+export function mentionLists(skills: MentionItem[], apps?: MentionItem[]): Record<MentionTrigger, MentionList> {
   return {
     ...MENTION_LISTS,
-    ...(interfaces ? { "@": { title: "Apps", items: interfaces } } : {}),
+    ...(apps ? { "@": { title: "Apps", items: apps } } : {}),
     "/": { title: "Skills", items: skills },
   };
 }

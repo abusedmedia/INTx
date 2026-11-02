@@ -2,7 +2,7 @@ import { MAX_TRIGGER_INPUT, type TriggerSettings } from "../triggers/triggers.ts
 
 const MAX_CALLS = 4;
 
-export type TurnTrigger = "chat" | "schedule" | "api" | "function" | "interface" | "mcp";
+export type TurnTrigger = "chat" | "schedule" | "api" | "function" | "app" | "mcp";
 
 export function turnInputMessageId(runId: string): string {
   return `${runId}:input`;

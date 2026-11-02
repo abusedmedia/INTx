@@ -28,7 +28,7 @@ import {
   modelRefKey,
   offeredModels,
   parseModelRefKey,
-  resolveInterfaceModel,
+  resolveAppModel,
   type LlmModelRef,
   type LlmProviderId,
 } from "../../llm-providers";
@@ -158,7 +158,7 @@ export function SettingsPage({
     openai: [],
     anthropic: [],
   });
-  const [interfaceModel, setInterfaceModel] = useState<LlmModelRef | null>(null);
+  const [appModel, setInterfaceModel] = useState<LlmModelRef | null>(null);
   const [savingInterfaceModel, setSavingInterfaceModel] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -178,7 +178,7 @@ export function SettingsPage({
         apiKeys: { openai: boolean; anthropic: boolean };
         cloudflareDefault: string;
       };
-      interfaceModel: LlmModelRef | null;
+      appModel: LlmModelRef | null;
     }>("/api/admin/settings")
       .then((body) => {
         setAdmins(body.admins);
@@ -189,7 +189,7 @@ export function SettingsPage({
           anthropic: draftFromModels(body.llm.allowed.anthropic),
         });
         setSavedAllowed(body.llm.allowed);
-        setInterfaceModel(body.interfaceModel);
+        setInterfaceModel(body.appModel);
         setApiKeys(body.llm.apiKeys);
         setCloudflareDefault(body.llm.cloudflareDefault);
         setLlmReady(true);
@@ -279,7 +279,7 @@ export function SettingsPage({
           apiKeys: { openai: boolean; anthropic: boolean };
           cloudflareDefault: string;
         };
-        interfaceModel: LlmModelRef | null;
+        appModel: LlmModelRef | null;
       }>("/api/admin/settings", {
         method: "PUT",
         body: JSON.stringify({
@@ -296,7 +296,7 @@ export function SettingsPage({
       setApiKeys(body.llm.apiKeys);
       setCloudflareDefault(body.llm.cloudflareDefault);
       setSavedAllowed(body.llm.allowed);
-      setInterfaceModel(body.interfaceModel);
+      setInterfaceModel(body.appModel);
       setSaved(true);
     } catch (err) {
       setSettingsError(messageOf(err));
@@ -308,7 +308,7 @@ export function SettingsPage({
     keys: apiKeys,
     cloudflareModel: cloudflareDefault,
   });
-  const interfaceSelection = resolveInterfaceModel(interfaceOffers, interfaceModel, cloudflareDefault);
+  const interfaceSelection = resolveAppModel(interfaceOffers, appModel, cloudflareDefault);
   const interfaceValue = interfaceOffers.some(
     (item) => item.provider === interfaceSelection.provider && item.model === interfaceSelection.model,
   )
@@ -321,11 +321,11 @@ export function SettingsPage({
     setSettingsError(null);
     setSavingInterfaceModel(true);
     try {
-      const body = await api<{ interfaceModel: LlmModelRef | null }>("/api/admin/settings", {
+      const body = await api<{ appModel: LlmModelRef | null }>("/api/admin/settings", {
         method: "PUT",
-        body: JSON.stringify({ interfaceModel: parsed }),
+        body: JSON.stringify({ appModel: parsed }),
       });
-      setInterfaceModel(body.interfaceModel);
+      setInterfaceModel(body.appModel);
     } catch (err) {
       setSettingsError(messageOf(err));
     } finally {
@@ -509,8 +509,8 @@ export function SettingsPage({
                       Add a model before choosing one for apps, tools, and new agents.
                     </Text>
                   ) : null}
-                  {interfaceModel &&
-                  !findOffer(interfaceOffers, interfaceModel.provider, interfaceModel.model) ? (
+                  {appModel &&
+                  !findOffer(interfaceOffers, appModel.provider, appModel.model) ? (
                     <Text size="xs" c="dimmed">
                       The saved app/tools model is no longer offered. Apps, new tools, and new agents use{" "}
                       {interfaceSelection.model} until you choose another.

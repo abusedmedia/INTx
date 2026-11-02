@@ -49,7 +49,7 @@ test("a schedule or an API call has no person", () => {
     "API",
   );
   assert.equal(
-    launcherDetail({ ...schedule, trigger: "interface", launcherUserId: "user-9", launcherEmail: "bea@example.com" }),
+    launcherDetail({ ...schedule, trigger: "app", launcherUserId: "user-9", launcherEmail: "bea@example.com" }),
     "App · bea@example.com",
   );
 });

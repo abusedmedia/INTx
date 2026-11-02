@@ -2,6 +2,7 @@ import { Agent } from "agents";
 import {
   chatHasId,
   clearChatRows,
+  dropChatFrom,
   ensureChatSchema,
   insertChatRows,
   listChatRows,
@@ -10,6 +11,7 @@ import {
 import { parseAgentObjectName } from "./agent-name";
 import { readOwnedSchema, runOwnedStatement, type AgentSqlValue, type StoreKind } from "./agent-store";
 import { adoptLegacyChat } from "../chat/chat-store";
+import { cutAtUserMessage } from "../chat/edit-message.ts";
 import { openTurn, recordTurnInput, saveTurnResult, type TurnRequest, type TurnStart } from "./agent-turn";
 import { isCron } from "../triggers/cron";
 
@@ -51,6 +53,13 @@ export class PlatformAgent extends Agent<Env, AgentState> {
       };
     }
 
+    const replaceMessageId = request.trigger === "chat" ? request.replaceMessageId?.trim() ?? "" : "";
+    if (replaceMessageId) {
+      await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
+      const cut = cutAtUserMessage(listChatRows(this.ctx.storage.sql), replaceMessageId);
+      if ("error" in cut) return { started: false, runId: "", reason: cut.error };
+    }
+
     const opened = await openTurn(this.env, {
       ownerId: parsed.ownerId,
       agentId: parsed.agentId,
@@ -71,6 +80,14 @@ export class PlatformAgent extends Agent<Env, AgentState> {
 
     this.setState({ runningRunId: opened.runId });
     try {
+      if (replaceMessageId) {
+        const dropped = dropChatFrom(this.ctx.storage.sql, replaceMessageId);
+        if ("error" in dropped) {
+          await saveTurnResult(this.env, opened.runId, { ok: false, error: dropped.error }, this.ctx.storage.sql);
+          this.setState({ runningRunId: null });
+          return { started: false, runId: opened.runId, reason: dropped.error };
+        }
+      }
       await recordTurnInput(
         this.env,
         parsed.agentId,

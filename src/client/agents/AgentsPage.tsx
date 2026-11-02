@@ -1,10 +1,10 @@
 import { ActionIcon, Alert, Box, Center, Loader, Tabs } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, messageOf } from "../api";
+import { api, messageOf, wasAborted } from "../api";
 import { readAppLocation, updateAppSearch } from "../extension-context";
 import { ChatPanel, EMPTY_CHAT_ACTIVITY, type ChatActivity, type ChatMessage } from "../chat/ChatPanel";
-import { InterfacePickList, type InterfacePick } from "../interfaces/InterfacePickList";
+import { AppPickList, type AppPick } from "../apps/AppPickList";
 import { applyPermalink, permalinkId } from "../permalink";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
@@ -26,7 +26,7 @@ type Agent = {
 
 type AgentTool = { key: string; name: string; description: string; selected: boolean; locked?: boolean };
 
-function toolPick(tool: AgentTool): InterfacePick {
+function toolPick(tool: AgentTool): AppPick {
   return {
     id: tool.key,
     name: tool.name,
@@ -36,11 +36,11 @@ function toolPick(tool: AgentTool): InterfacePick {
   };
 }
 
-function loadAgentTools(agentId: string): Promise<InterfacePick[]> {
+function loadAgentTools(agentId: string): Promise<AppPick[]> {
   return api<{ tools: AgentTool[] }>(`/api/agents/${agentId}/tools`).then((body) => body.tools.map(toolPick));
 }
 
-function saveAgentTools(agentId: string, ids: string[]): Promise<InterfacePick[]> {
+function saveAgentTools(agentId: string, ids: string[]): Promise<AppPick[]> {
   return api<{ tools: AgentTool[] }>(`/api/agents/${agentId}/tools`, {
     method: "PUT",
     body: JSON.stringify({ keys: ids }),
@@ -149,6 +149,8 @@ function AgentWorkspace({
   busy,
   activity,
   onSend,
+  onEdit,
+  onStop,
   onFork,
   onClear,
   onError,
@@ -164,6 +166,8 @@ function AgentWorkspace({
   busy: boolean;
   activity: ChatActivity | null;
   onSend: (content: string) => Promise<void>;
+  onEdit: (messageId: string, content: string) => Promise<void>;
+  onStop: () => Promise<void>;
   onFork: (messageId: string) => Promise<void>;
   onClear: () => Promise<void>;
   onError: (message: string | null) => void;
@@ -179,12 +183,14 @@ function AgentWorkspace({
       busy={busy}
       activity={activity}
       onSend={onSend}
+      onEdit={onEdit}
+      onStop={onStop}
       onFork={onFork}
       onClear={onClear}
       onError={onError}
       emptyPicture="agent"
       useSkills
-      useInterfaces
+      useApps
     />
   );
   if (agent.role === "member" || !editing) return chat;
@@ -220,7 +226,7 @@ function AgentWorkspace({
             <AgentSettings agent={agent} onSave={onSave} onDelete={onDelete} />
           </Tabs.Panel>
           <Tabs.Panel value="tools" className="intx-interface-tab">
-            <InterfacePickList
+            <AppPickList
               load={() => loadAgentTools(agent.id)}
               save={(ids) => saveAgentTools(agent.id, ids)}
               hint="Checked tools are the ones this agent can call. A tool with Function on is included for every agent. Only tools enabled in Tools are listed."
@@ -271,6 +277,9 @@ export function AgentsPage({
   const selectedIdRef = useRef(selectedId);
   const runningRef = useRef(runningByAgent);
   const pendingRef = useRef(pendingByAgent);
+  const stoppingRef = useRef(false);
+  const submitAbort = useRef<AbortController | null>(null);
+  const submitRequest = useRef<Promise<unknown> | null>(null);
   const messagesRef = useRef(messagesByAgent);
   selectedIdRef.current = selectedId;
   messagesRef.current = messagesByAgent;
@@ -324,7 +333,7 @@ export function AgentsPage({
       return;
     }
     const agentId = selectedId;
-    if (pendingRef.current[agentId]) {
+    if (pendingRef.current[agentId] || stoppingRef.current) {
       setLoadingChat(false);
       return;
     }
@@ -335,7 +344,7 @@ export function AgentsPage({
       `/api/agents/${agentId}/messages`,
     )
       .then((body) => {
-        if (cancelled || pendingRef.current[agentId]) return;
+        if (cancelled || pendingRef.current[agentId] || stoppingRef.current) return;
         setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
         setRunning(agentId, body.running === true);
         setActivity(agentId, body.running ? activityOf(body.activity) : null);
@@ -358,11 +367,11 @@ export function AgentsPage({
     let cancelled = false;
 
     async function pull() {
-      if (pendingRef.current[agentId]) return;
+      if (pendingRef.current[agentId] || stoppingRef.current) return;
       const body = await api<{ messages: ChatMessage[]; running: boolean; activity?: ChatActivity | null }>(
         `/api/agents/${agentId}/messages`,
       );
-      if (cancelled || pendingRef.current[agentId]) return;
+      if (cancelled || pendingRef.current[agentId] || stoppingRef.current) return;
       const previous = messagesRef.current[agentId] ?? [];
       const next = body.messages;
       const lastPrevious = previous[previous.length - 1];
@@ -432,6 +441,90 @@ export function AgentsPage({
     }
   }
 
+  async function editMessage(messageId: string, content: string) {
+    const agentId = selectedIdRef.current;
+    const trimmed = content.trim();
+    if (!agentId || !trimmed) {
+      const message = "The message could not be sent.";
+      setError(message);
+      throw new Error(message);
+    }
+    if (pendingRef.current[agentId] || runningRef.current[agentId]) {
+      const message = "This agent is already running.";
+      setError(message);
+      throw new Error(message);
+    }
+    setPending(agentId, true);
+    setActivity(agentId, null);
+    setError(null);
+    const previous = messagesRef.current[agentId] ?? [];
+    const index = previous.findIndex((message) => message.id === messageId);
+    const optimistic: ChatMessage = {
+      id: `pending-${Date.now()}`,
+      role: "user",
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+      steps: [],
+      thought: "",
+    };
+    setMessagesByAgent((current) => ({
+      ...current,
+      [agentId]: [...(index < 0 ? previous : previous.slice(0, index)), optimistic],
+    }));
+    const controller = new AbortController();
+    submitAbort.current = controller;
+    const request = api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content: trimmed, messageId }),
+      signal: controller.signal,
+    });
+    submitRequest.current = request;
+    try {
+      const body = await request;
+      setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+      setRunning(agentId, body.running === true);
+    } catch (err) {
+      if (wasAborted(err) || stoppingRef.current) return;
+      try {
+        const body = await api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`);
+        setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+        setRunning(agentId, body.running === true);
+      } catch {
+        setMessagesByAgent((current) => ({ ...current, [agentId]: previous }));
+      }
+      if (selectedIdRef.current === agentId) setError(messageOf(err));
+      throw err;
+    } finally {
+      if (submitRequest.current === request) submitRequest.current = null;
+      setPending(agentId, false);
+    }
+  }
+
+  async function stopSubmit() {
+    const agentId = selectedIdRef.current;
+    if (!agentId) return;
+    const pending = submitRequest.current;
+    stoppingRef.current = true;
+    submitAbort.current?.abort();
+    setError(null);
+    try {
+      await applyStop(agentId);
+      if (pending) {
+        await pending.catch(() => undefined);
+        if (selectedIdRef.current === agentId) await applyStop(agentId);
+      }
+    } finally {
+      stoppingRef.current = false;
+    }
+  }
+
+  async function applyStop(agentId: string) {
+    const body = await api<{ messages: ChatMessage[] }>(`/api/agents/${agentId}/stop`, { method: "POST" });
+    setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+    setRunning(agentId, false);
+    setActivity(agentId, null);
+  }
+
   async function sendContent(content: string) {
     const agentId = selectedIdRef.current;
     const trimmed = content.trim();
@@ -451,14 +544,20 @@ export function AgentsPage({
       ...current,
       [agentId]: [...(current[agentId] ?? []), optimistic],
     }));
+    const controller = new AbortController();
+    submitAbort.current = controller;
+    const request = api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content: trimmed }),
+      signal: controller.signal,
+    });
+    submitRequest.current = request;
     try {
-      const body = await api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ content: trimmed }),
-      });
+      const body = await request;
       setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
       setRunning(agentId, body.running === true);
     } catch (err) {
+      if (wasAborted(err) || stoppingRef.current) return;
       try {
         const body = await api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`);
         setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
@@ -472,6 +571,7 @@ export function AgentsPage({
       if (selectedIdRef.current === agentId) setError(messageOf(err));
       throw err;
     } finally {
+      if (submitRequest.current === request) submitRequest.current = null;
       setPending(agentId, false);
     }
   }
@@ -540,6 +640,8 @@ export function AgentsPage({
                 : null
             }
             onSend={sendContent}
+            onEdit={editMessage}
+            onStop={stopSubmit}
             onFork={forkAt}
             onClear={clearMessages}
             onError={setError}

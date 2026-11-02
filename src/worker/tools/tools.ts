@@ -323,7 +323,7 @@ export async function saveFollowupToolCode(
 ): Promise<{ tool: ToolAdminView } | { error: string }> {
   const tools = await listAdminTools(env);
   const tool = tools.find((item) => item.key === key);
-  if (!tool || tool.crafted) return { error: "That tool is not on this deployment." };
+  if (!tool || tool.crafted || tool.private) return { error: "That tool is not on this deployment." };
   const saved = await saveFollowupCode(env, key, code);
   if ("error" in saved) return saved;
   const next = await listAdminTools(env);
@@ -494,6 +494,7 @@ export function pluginToLlmTool(plugin: ToolPlugin): AiTextGenerationToolLegacyI
 }
 
 export function finishService(env: Env, key: string, serviceResult: string): Promise<string> {
+  if (getToolPlugin(key)?.private) return Promise.resolve(serviceResult);
   return applyFollowup(env, key, serviceResult, toolOutbound());
 }
 

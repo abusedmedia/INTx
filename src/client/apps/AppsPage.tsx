@@ -1,0 +1,599 @@
+import { ActionIcon, Alert, Box, Center, Loader, SegmentedControl, Tabs, Text } from "@mantine/core";
+import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { api, messageOf, wasAborted } from "../api";
+import { readAppLocation, updateAppSearch } from "../extension-context";
+import { useExtension } from "../extension";
+import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
+import { AppFrame, interfaceFrameDoc } from "./AppFrame";
+import { AppPickList, type AppPick } from "./AppPickList";
+import { AppSettings } from "./AppSettings";
+import { AppVersions, type AppVersionPick } from "./AppVersions";
+import { applyPermalink, permalinkId } from "../permalink";
+import type { AppSection } from "../sections";
+import { EmptyBody } from "../shell/EmptyBody";
+import { IntxShell } from "../shell/IntxShell";
+import { useAccent } from "../theme/AccentProvider";
+
+const CodeToolEditor = lazy(() =>
+  import("../tools/CodeToolEditor").then((mod) => ({ default: mod.CodeToolEditor })),
+);
+
+type StageView = "preview" | "source";
+
+type AppSummary = {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  kind: "code" | "record";
+  role: "owner" | "member";
+};
+
+function sortApps(items: AppSummary[]): AppSummary[] {
+  return [...items].sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "code" ? 1 : -1;
+    if (a.kind === "code") return a.name.localeCompare(b.name);
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+}
+
+type AppRecord = AppSummary & {
+  prompt: string;
+  html: string;
+  css: string;
+  js: string;
+  source: string;
+  compiled: string;
+  inputSchema: string;
+  headVersionId: string | null;
+};
+
+type AppTurnBody = {
+  app: AppRecord;
+  messages: ChatMessage[];
+  versions: AppVersionPick[];
+};
+
+type ToolChoice = { key: string; name: string; description: string; selected: boolean };
+type AgentChoice = { id: string; name: string; selected: boolean; shared: boolean };
+
+function toolPick(tool: ToolChoice): AppPick {
+  return { id: tool.key, name: tool.name, description: "", selected: tool.selected };
+}
+
+function agentPick(agent: AgentChoice): AppPick {
+  return {
+    id: agent.id,
+    name: agent.name,
+    description: agent.shared ? "Shared" : "",
+    selected: agent.selected,
+  };
+}
+
+function loadTools(appId: string): Promise<AppPick[]> {
+  return api<{ tools: ToolChoice[] }>(`/api/apps/${appId}/tools`).then((body) => body.tools.map(toolPick));
+}
+
+function saveTools(appId: string, ids: string[]): Promise<AppPick[]> {
+  return api<{ tools: ToolChoice[] }>(`/api/apps/${appId}/tools`, {
+    method: "PUT",
+    body: JSON.stringify({ keys: ids }),
+  }).then((body) => body.tools.map(toolPick));
+}
+
+function loadAgents(appId: string): Promise<AppPick[]> {
+  return api<{ agents: AgentChoice[] }>(`/api/apps/${appId}/agents`).then((body) =>
+    body.agents.map(agentPick),
+  );
+}
+
+function saveAgents(appId: string, ids: string[]): Promise<AppPick[]> {
+  return api<{ agents: AgentChoice[] }>(`/api/apps/${appId}/agents`, {
+    method: "PUT",
+    body: JSON.stringify({ ids }),
+  }).then((body) => body.agents.map(agentPick));
+}
+
+function appIdFromUrl(): string | null {
+  return permalinkId(readAppLocation().search, "i");
+}
+
+function setAppInUrl(appId: string | null) {
+  updateAppSearch("/apps", (url) => applyPermalink(url, "i", appId));
+}
+
+export function AppsPage({
+  user,
+  admin,
+  sections,
+  editing,
+  active,
+}: {
+  user: { email: string; name: string };
+  admin: boolean;
+  sections: AppSection[];
+  editing: boolean;
+  active: boolean;
+}) {
+  const { accent } = useAccent();
+  const extension = useExtension();
+  const [apps, setApps] = useState<AppSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(() => appIdFromUrl());
+  const [recordsById, setRecordsById] = useState<Record<string, AppRecord>>({});
+  const [messagesById, setMessagesById] = useState<Record<string, ChatMessage[]>>({});
+  const [versionsById, setVersionsById] = useState<Record<string, AppVersionPick[]>>({});
+  const [runningById, setRunningById] = useState<Record<string, boolean>>({});
+  const [loadingChat, setLoadingChat] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [asideOpen, setAsideOpen] = useState(true);
+  const [stageView, setStageView] = useState<StageView>("preview");
+  const creating = useRef(false);
+  const selectedIdRef = useRef(selectedId);
+  const runningRef = useRef(runningById);
+  const messagesRef = useRef(messagesById);
+  const submitAbort = useRef<AbortController | null>(null);
+  const skipLoad = useRef<string | null>(null);
+  selectedIdRef.current = selectedId;
+  messagesRef.current = messagesById;
+
+  function applyTurn(appId: string, body: AppTurnBody) {
+    const saved = body.app;
+    setApps((current) => {
+      const rest = current.filter((item) => item.id !== saved.id);
+      return sortApps([...rest, saved]);
+    });
+    setRecordsById((current) => ({ ...current, [appId]: saved }));
+    setMessagesById((current) => ({ ...current, [appId]: body.messages }));
+    setVersionsById((current) => ({ ...current, [appId]: body.versions }));
+  }
+
+  useEffect(() => {
+    if (!active) return;
+    setAppInUrl(selectedId);
+  }, [active, selectedId]);
+
+  useEffect(() => {
+    api<{ apps: AppSummary[] }>("/api/apps")
+      .then((body) => setApps(sortApps(body.apps)))
+      .catch((err: unknown) => setError(messageOf(err)))
+      .finally(() => setLoading(false));
+  }, []);
+
+  function setRunning(appId: string, running: boolean) {
+    const next = { ...runningRef.current, [appId]: running };
+    runningRef.current = next;
+    setRunningById(next);
+  }
+
+  useEffect(() => {
+    if (!selectedId) {
+      setLoadingChat(false);
+      return;
+    }
+    const appId = selectedId;
+    if (skipLoad.current === appId) {
+      skipLoad.current = null;
+      setLoadingChat(false);
+      return;
+    }
+    if (runningRef.current[appId]) {
+      setLoadingChat(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingChat(!messagesRef.current[appId]);
+    setError(null);
+    api<AppTurnBody>(`/api/apps/${appId}`)
+      .then((body) => {
+        if (cancelled || runningRef.current[appId]) return;
+        applyTurn(appId, body);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(messageOf(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingChat(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId]);
+
+  function selectInterface(id: string | null) {
+    setSelectedId(id);
+    setStageView("preview");
+    setError(null);
+  }
+
+  async function onNewInterface() {
+    if (creating.current) return;
+    creating.current = true;
+    setError(null);
+    try {
+      const body = await api<{ app: AppRecord }>("/api/apps", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      const saved = body.app;
+      setApps((current) => sortApps([...current, saved]));
+      skipLoad.current = saved.id;
+      setRecordsById((current) => ({ ...current, [saved.id]: saved }));
+      setMessagesById((current) => ({ ...current, [saved.id]: [] }));
+      setVersionsById((current) => ({ ...current, [saved.id]: [] }));
+      selectInterface(saved.id);
+      setStageView("source");
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      creating.current = false;
+    }
+  }
+
+  async function onRename(id: string, name: string) {
+    const body = await api<{ app: AppRecord }>(`/api/apps/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
+    const saved = body.app;
+    setApps((current) => current.map((item) => (item.id === id ? { ...item, name: saved.name } : item)));
+    setRecordsById((current) => {
+      const row = current[id];
+      if (!row) return current;
+      return { ...current, [id]: { ...row, name: saved.name } };
+    });
+  }
+
+  async function onSaveSource(id: string, source: string) {
+    if (runningRef.current[id]) {
+      throw new Error("This app is already running.");
+    }
+    const body = await api<AppTurnBody>(`/api/apps/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ source }),
+    });
+    applyTurn(id, body);
+    setStageView("preview");
+  }
+
+  async function onDelete(id: string) {
+    await api(`/api/apps/${id}`, { method: "DELETE" });
+    setApps((current) => current.filter((item) => item.id !== id));
+    setVersionsById((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    if (selectedIdRef.current === id) selectInterface(null);
+  }
+
+  async function onRestoreVersion(versionId: string) {
+    const appId = selectedIdRef.current;
+    if (!appId || runningRef.current[appId]) return;
+    setError(null);
+    try {
+      const body = await api<AppTurnBody>(
+        `/api/apps/${appId}/versions/${versionId}/restore`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      applyTurn(appId, body);
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
+
+  async function onEdit(messageId: string, content: string) {
+    const appId = selectedIdRef.current;
+    const trimmed = content.trim();
+    if (!appId || !trimmed) {
+      const message = "The message could not be sent.";
+      setError(message);
+      throw new Error(message);
+    }
+    if (runningRef.current[appId]) {
+      const message = "This app is already running.";
+      setError(message);
+      throw new Error(message);
+    }
+    setRunning(appId, true);
+    setError(null);
+    const previous = messagesRef.current[appId] ?? [];
+    const index = previous.findIndex((message) => message.id === messageId);
+    const optimistic: ChatMessage = {
+      id: `pending-${Date.now()}`,
+      role: "user",
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+    setMessagesById((current) => ({
+      ...current,
+      [appId]: [...(index < 0 ? previous : previous.slice(0, index)), optimistic],
+    }));
+    try {
+      const controller = new AbortController();
+      submitAbort.current = controller;
+      const body = await api<AppTurnBody>(`/api/apps/${appId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ content: trimmed, messageId }),
+        signal: controller.signal,
+      });
+      applyTurn(appId, body);
+    } catch (err) {
+      if (wasAborted(err)) {
+        try {
+          const body = await api<AppTurnBody>(`/api/apps/${appId}`);
+          applyTurn(appId, body);
+        } catch {
+          setMessagesById((current) => ({ ...current, [appId]: previous }));
+        }
+        return;
+      }
+      try {
+        const body = await api<AppTurnBody>(`/api/apps/${appId}`);
+        applyTurn(appId, body);
+      } catch {
+        setMessagesById((current) => ({ ...current, [appId]: previous }));
+      }
+      if (selectedIdRef.current === appId) setError(messageOf(err));
+      throw err;
+    } finally {
+      setRunning(appId, false);
+    }
+  }
+
+  async function onSend(content: string) {
+    const appId = selectedIdRef.current;
+    if (!appId || runningRef.current[appId]) return;
+    setRunning(appId, true);
+    setError(null);
+    const optimistic: ChatMessage = {
+      id: `pending-${Date.now()}`,
+      role: "user",
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    setMessagesById((current) => ({
+      ...current,
+      [appId]: [...(current[appId] ?? []), optimistic],
+    }));
+    try {
+      const controller = new AbortController();
+      submitAbort.current = controller;
+      const body = await api<AppTurnBody>(`/api/apps/${appId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ content }),
+        signal: controller.signal,
+      });
+      applyTurn(appId, body);
+    } catch (err) {
+      if (wasAborted(err)) {
+        try {
+          const body = await api<AppTurnBody>(`/api/apps/${appId}`);
+          applyTurn(appId, body);
+        } catch {
+          setMessagesById((current) => ({
+            ...current,
+            [appId]: (current[appId] ?? []).filter((message) => message.id !== optimistic.id),
+          }));
+        }
+        return;
+      }
+      setMessagesById((current) => ({
+        ...current,
+        [appId]: (current[appId] ?? []).filter((message) => message.id !== optimistic.id),
+      }));
+      if (selectedIdRef.current !== appId) return;
+      setError(messageOf(err));
+      throw err;
+    } finally {
+      setRunning(appId, false);
+    }
+  }
+
+  const record = selectedId ? (recordsById[selectedId] ?? null) : null;
+  const summary = selectedId ? apps.find((item) => item.id === selectedId) : undefined;
+  const kind = record?.kind ?? summary?.kind;
+  const role = record?.role ?? summary?.role;
+  const configureBuiltIn = admin && kind === "code";
+  const showAside = (editing && kind === "record" && role === "owner") || configureBuiltIn;
+  const canEditSource = kind === "record" && role === "owner";
+  const versions = selectedId ? (versionsById[selectedId] ?? []) : [];
+  const currentVersion = versions.find((version) => version.current);
+  const headIsLatest = !currentVersion || currentVersion.id === versions[versions.length - 1]?.id;
+  const frame = record ? interfaceFrameDoc(record, extension.origin ?? window.location.origin, accent) : null;
+  const showSource = canEditSource && stageView === "source";
+
+  return (
+    <IntxShell
+      section="apps"
+      user={user}
+      admin={admin}
+      sections={sections}
+      apps={apps.map((item) => ({ ...item, running: runningById[item.id] === true }))}
+      loadingInterfaces={loading}
+      selectedAppId={selectedId}
+      onSelectInterface={selectInterface}
+      onNewInterface={() => void onNewInterface()}
+      editing={editing}
+    >
+      <Box className={`intx-page ${selectedId ? "intx-page--interface" : "intx-page--empty"}`}>
+        {error ? (
+          <Alert color="red" title="Something went wrong" m="sm">
+            {error}
+          </Alert>
+        ) : null}
+        {selectedId ? (
+        <Box className="intx-interface-workspace">
+          <Box className={`intx-interface-stage${canEditSource ? " intx-interface-stage--editable" : ""}`}>
+            {canEditSource ? (
+              <SegmentedControl
+                size="xs"
+                value={stageView}
+                onChange={(next) => setStageView(next === "source" ? "source" : "preview")}
+                aria-label="App view"
+                data={[
+                  { label: "Preview", value: "preview" },
+                  { label: "Source", value: "source" },
+                ]}
+                className="intx-interface-stage-toggle"
+              />
+            ) : null}
+            {showSource && record ? (
+              <Suspense
+                fallback={
+                  <Center className="intx-code-editor-frame">
+                    <Loader size="sm" />
+                  </Center>
+                }
+              >
+                <CodeToolEditor
+                  key={record.id}
+                  sourceKey={record.id}
+                  code={record.source}
+                  editing={editing}
+                  locked={runningById[record.id] === true}
+                  title="Source"
+                  note="Save compiles the source and updates the page."
+                  extension="tsx"
+                  onSave={(source) => onSaveSource(record.id, source)}
+                />
+              </Suspense>
+            ) : frame && record ? (
+              <AppFrame
+                appId={record.id}
+                title={record.name}
+                doc={frame.doc}
+                className="intx-interface-frame"
+                frameKey={record.updatedAt}
+                notifyTheme={frame.theme}
+              />
+            ) : (
+              <EmptyBody
+                picture="interface"
+                sentence={
+                  kind === "code"
+                    ? "This page ships with the deployment."
+                    : canEditSource
+                      ? "The page appears here after the first reply, or write the source."
+                      : "The page appears here after the first reply."
+                }
+              />
+            )}
+          </Box>
+          {showAside ? (
+          <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>
+            <Tabs
+              key={selectedId}
+              defaultValue={kind === "code" ? "tools" : "build"}
+              keepMounted
+              keepMountedMode="display-none"
+              className="intx-interface-tabs"
+            >
+              <div className="intx-interface-aside-bar">
+                <Tabs.List>
+                  {kind === "code" ? null : <Tabs.Tab value="build">Build</Tabs.Tab>}
+                  {kind === "code" ? null : <Tabs.Tab value="history">History</Tabs.Tab>}
+                  <Tabs.Tab value="tools">Tools</Tabs.Tab>
+                  <Tabs.Tab value="agents">Agents</Tabs.Tab>
+                  {kind === "code" ? null : <Tabs.Tab value="settings">Settings</Tabs.Tab>}
+                </Tabs.List>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="sm"
+                  aria-label={asideOpen ? "Close sidebar" : "Open sidebar"}
+                  aria-expanded={asideOpen}
+                  onClick={() => setAsideOpen((open) => !open)}
+                >
+                  {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
+                </ActionIcon>
+              </div>
+              {kind === "code" ? null : (
+              <Tabs.Panel value="build" className="intx-interface-tab">
+                {!headIsLatest ? (
+                  <Text size="xs" c="dimmed" px="sm" pt="xs" className="intx-interface-version-warn">
+                    A new message, an edit, or saving the source removes later versions.
+                  </Text>
+                ) : null}
+                <ChatPanel
+                  key={selectedId}
+                  messages={messagesById[selectedId] ?? []}
+                  loading={loadingChat}
+                  busy={runningById[selectedId] === true}
+                  onSend={onSend}
+                  onEdit={onEdit}
+                  onStop={async () => {
+                    submitAbort.current?.abort();
+                  }}
+                  onError={setError}
+                  placeholder="Describe the page, or ask for a change… Type / to use a skill"
+                  useSkills
+                  emptyLabel="Describe the page. Later messages revise it."
+                />
+              </Tabs.Panel>
+              )}
+              {kind === "code" ? null : (
+              <Tabs.Panel value="history" className="intx-interface-tab">
+                <AppVersions
+                  versions={versions}
+                  disabled={runningById[selectedId] === true}
+                  onSelect={(versionId) => void onRestoreVersion(versionId)}
+                />
+              </Tabs.Panel>
+              )}
+              <Tabs.Panel value="tools" className="intx-interface-tab">
+                <AppPickList
+                  load={() => loadTools(selectedId)}
+                  save={(ids) => saveTools(selectedId, ids)}
+                  hint="Checked tools are named in the prompt and can be called from this page."
+                  empty="No tools are enabled."
+                  onError={setError}
+                />
+              </Tabs.Panel>
+              <Tabs.Panel value="agents" className="intx-interface-tab">
+                <AppPickList
+                  load={() => loadAgents(selectedId)}
+                  save={(ids) => saveAgents(selectedId, ids)}
+                  hint="Checked agents are named in the prompt and can be called from this page."
+                  empty="No agents are open to you."
+                  onError={setError}
+                />
+              </Tabs.Panel>
+              {kind === "code" ? null : (
+              <Tabs.Panel value="settings" className="intx-interface-tab">
+                <AppSettings
+                  key={selectedId}
+                  name={record?.name ?? apps.find((item) => item.id === selectedId)?.name ?? ""}
+                  inputSchema={record?.inputSchema ?? ""}
+                  onSave={(name) => onRename(selectedId, name)}
+                  onDelete={() => onDelete(selectedId)}
+                />
+              </Tabs.Panel>
+              )}
+            </Tabs>
+          </Box>
+          ) : null}
+        </Box>
+        ) : loading ? (
+          <Center className="intx-empty-body">
+            <Loader size="sm" />
+          </Center>
+        ) : (
+          <EmptyBody
+            picture="interface"
+            sentence={
+              !editing
+                ? apps.length === 0
+                  ? "No apps yet."
+                  : "Select an app."
+                : apps.length === 0
+                  ? "Create an app, then describe the page."
+                  : "Select an app, or create one to start."
+            }
+          />
+        )}
+      </Box>
+    </IntxShell>
+  );
+}

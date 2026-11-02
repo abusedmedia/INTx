@@ -11,6 +11,8 @@ export function CodeToolEditor({
   locked,
   title = "Code",
   note,
+  language = "javascript",
+  extension = "js",
   onSave,
 }: {
   code: string;
@@ -19,6 +21,8 @@ export function CodeToolEditor({
   locked: boolean;
   title?: string;
   note?: string;
+  language?: string;
+  extension?: string;
   onSave: (code: string) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(code);
@@ -59,9 +63,9 @@ export function CodeToolEditor({
       <div className="intx-code-editor-frame">
         <Editor
           height="100%"
-          language="javascript"
+          language={language}
           theme="light"
-          path={`file:///${sourceKey}.js`}
+          path={`file:///${sourceKey}.${extension}`}
           value={draft}
           loading={
             <Center h="100%">

@@ -1,7 +1,7 @@
 import { parseChatSteps } from "../chat/chat-steps.ts";
 import { parseRunProgress } from "./run-progress.ts";
 
-const TRIGGERS = ["chat", "schedule", "api", "function", "interface", "mcp"] as const;
+const TRIGGERS = ["chat", "schedule", "api", "function", "app", "mcp"] as const;
 
 export type ActivityTrigger = (typeof TRIGGERS)[number];
 
@@ -26,7 +26,7 @@ export function triggerLabel(trigger: string): string {
   if (trigger === "schedule") return "Schedule";
   if (trigger === "api") return "API";
   if (trigger === "function") return "Function";
-  if (trigger === "interface") return "App";
+  if (trigger === "app") return "App";
   if (trigger === "mcp") return "MCP";
   return "Run";
 }

@@ -19,7 +19,7 @@ export type ToolTriggerSettings = ToolTriggerInput & {
   apiTokenPrefix: string;
 };
 
-export type ToolCallTrigger = "schedule" | "api" | "agent" | "interface" | "mcp";
+export type ToolCallTrigger = "schedule" | "api" | "agent" | "app" | "mcp";
 
 export type ToolWebhookBody = {
   trigger: ToolCallTrigger;

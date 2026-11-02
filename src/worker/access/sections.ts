@@ -1,11 +1,11 @@
 import { isToolRunRequest } from "../tools/tool-triggers.ts";
 import { isAgentRunRequest } from "../triggers/triggers.ts";
 
-export const MAIN_SECTIONS = ["interfaces", "agents", "skills", "tools", "tables", "activities", "settings"] as const;
+export const MAIN_SECTIONS = ["apps", "agents", "skills", "tools", "tables", "activities", "settings"] as const;
 
 export type MainSection = (typeof MAIN_SECTIONS)[number];
 
-export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["interfaces", "agents", "skills"];
+export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["apps", "agents", "skills"];
 
 export function isMainSection(value: string): value is MainSection {
   return (MAIN_SECTIONS as readonly string[]).includes(value);
@@ -21,10 +21,9 @@ export function parseSectionList(value: unknown): MainSection[] | null {
   return sections;
 }
 
-/** An admin can open every section. A person in no group can open Apps, Agents, and Skills. */
+/** An admin can open every section. A person in no group opens none. */
 export function visibleSections(admin: boolean, memberSections: readonly (string | null)[]): MainSection[] {
   if (admin) return [...MAIN_SECTIONS];
-  if (memberSections.length === 0) return ["interfaces", "agents", "skills"];
   const granted = new Set(
     memberSections.filter((section): section is MainSection => section !== null && isMainSection(section)),
   );
@@ -33,10 +32,9 @@ export function visibleSections(admin: boolean, memberSections: readonly (string
 
 export type MembershipEditing = { section: string | null; editing: boolean };
 
-/** An admin can edit every section. A person in no group can edit Apps, Agents, and Skills. */
+/** An admin can edit every section. A person in no group edits none. */
 export function editableSections(admin: boolean, rows: readonly MembershipEditing[]): MainSection[] {
   if (admin) return [...MAIN_SECTIONS];
-  if (rows.length === 0) return ["interfaces", "agents", "skills"];
   const granted = new Set(
     rows
       .filter((row) => row.editing && row.section !== null && isMainSection(row.section))
@@ -52,10 +50,10 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "PUT" && /^\/api\/agents\/[^/]+\/(?:tools|triggers)$/.test(path)) return "agents";
   if (method === "POST" && /^\/api\/agents\/[^/]+\/api-token$/.test(path)) return "agents";
 
-  if ((method === "PATCH" || method === "DELETE") && /^\/api\/interfaces\/[^/]+$/.test(path)) return "interfaces";
-  if (method === "PUT" && /^\/api\/interfaces\/[^/]+\/(?:tools|agents)$/.test(path)) return "interfaces";
-  if (method === "POST" && /^\/api\/interfaces\/[^/]+\/messages$/.test(path)) return "interfaces";
-  if (method === "POST" && /^\/api\/interfaces\/[^/]+\/versions\/[^/]+\/restore$/.test(path)) return "interfaces";
+  if ((method === "PATCH" || method === "DELETE") && /^\/api\/apps\/[^/]+$/.test(path)) return "apps";
+  if (method === "PUT" && /^\/api\/apps\/[^/]+\/(?:tools|agents)$/.test(path)) return "apps";
+  if (method === "POST" && /^\/api\/apps\/[^/]+\/messages$/.test(path)) return "apps";
+  if (method === "POST" && /^\/api\/apps\/[^/]+\/versions\/[^/]+\/restore$/.test(path)) return "apps";
 
   if (method === "PUT" && path === "/api/admin/tools") return "tools";
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/admin\/tools\/[^/]+$/.test(path)) return "tools";
@@ -83,7 +81,7 @@ export function editSection(method: string, path: string): MainSection | null {
 
 export function sectionForPath(method: string, path: string): MainSection | null {
   if (isAgentRunRequest(method, path) || isToolRunRequest(method, path)) return null;
-  if (path === "/api/interfaces" || path.startsWith("/api/interfaces/")) return "interfaces";
+  if (path === "/api/apps" || path.startsWith("/api/apps/")) return "apps";
   if (path === "/api/agents" || path.startsWith("/api/agents/")) return "agents";
   if (path === "/api/activities" || path.startsWith("/api/activities/")) return "activities";
   if (path === "/api/skills" || path.startsWith("/api/skills/")) return "skills";

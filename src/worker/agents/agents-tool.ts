@@ -3,7 +3,7 @@ import { deleteOwnedAgent, ensureAgentChat, startAgentTurn } from "./agent-stub"
 import { fieldsFromSchema } from "../../response-model.ts";
 import { createAgent, getAgentAccess, listAgentsForUser } from "./agents-db";
 import { readAgentsTool } from "./agents-tool-input";
-import { resolveStoredInterfaceModel } from "../llm/llm-config";
+import { resolveStoredAppModel } from "../llm/llm-config";
 import { agentIsRunning, readRun } from "../activities/runs-db";
 
 export { AGENTS_KEY };
@@ -22,7 +22,7 @@ export async function runAgentsTool(
     });
   }
   if (call.action === "create") {
-    const initial = await resolveStoredInterfaceModel(env);
+    const initial = await resolveStoredAppModel(env);
     const agent = await createAgent(
       env,
       userId,

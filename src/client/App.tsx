@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ActivitiesPage } from "./activities/ActivitiesPage";
 import { AgentsPage } from "./agents/AgentsPage";
 import { InvitePage } from "./invite/InvitePage";
-import { InterfacesPage } from "./interfaces/InterfacesPage";
+import { AppsPage } from "./apps/AppsPage";
 import { EXTENSION_SESSION, isExtensionContext, readAppLocation } from "./extension-context";
 import { applyPermalink, permalinkId } from "./permalink";
 import { readAppSections, type AppSection } from "./sections";
@@ -41,13 +41,13 @@ export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [kept, setKept] = useState(() => ({
     agents: readAppLocation().pathname === "/agents",
-    interfaces: isAppsPath(readAppLocation().pathname),
+    apps: isAppsPath(readAppLocation().pathname),
   }));
 
   useEffect(() => {
     setKept((current) => ({
       agents: current.agents || path === "/agents",
-      interfaces: current.interfaces || isAppsPath(path),
+      apps: current.apps || isAppsPath(path),
     }));
   }, [path]);
 
@@ -137,7 +137,7 @@ export function App() {
   }
 
   const showAgents = path === "/agents";
-  const showInterfaces = isAppsPath(path);
+  const showApps = isAppsPath(path);
   const showDashboard =
     path !== "/agents" &&
     !isAppsPath(path) &&
@@ -160,19 +160,19 @@ export function App() {
           />
         </KeptPage>
       ) : null}
-      {kept.interfaces && session.sections.includes("interfaces") ? (
-        <KeptPage visible={showInterfaces}>
-          <InterfacesPage
+      {kept.apps && session.sections.includes("apps") ? (
+        <KeptPage visible={showApps}>
+          <AppsPage
             user={session.user}
             admin={session.admin}
             sections={session.sections}
-            editing={session.editing.includes("interfaces")}
-            active={showInterfaces}
+            editing={session.editing.includes("apps")}
+            active={showApps}
           />
         </KeptPage>
       ) : null}
       {showAgents && !session.sections.includes("agents") ? closed(session) : null}
-      {showInterfaces && !session.sections.includes("interfaces") ? closed(session) : null}
+      {showApps && !session.sections.includes("apps") ? closed(session) : null}
       {path === "/activities"
         ? gated(
             session,

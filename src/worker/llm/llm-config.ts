@@ -8,7 +8,7 @@ import {
   parseModelRefKey,
   parseStoredAllowed,
   resolveAgentModel,
-  resolveInterfaceModel,
+  resolveAppModel,
   type LlmModelRef,
   type LlmProviderId,
 } from "../../llm-providers";
@@ -37,7 +37,7 @@ function modelKey(provider: LlmProviderId): string {
   return `llm_model_${provider}`;
 }
 
-const INTERFACE_MODEL_KEY = "interface_model";
+const APP_MODEL_KEY = "app_model";
 
 async function readSettingMap(env: Env, keys: string[]): Promise<Map<string, string>> {
   const placeholders = keys.map(() => "?").join(", ");
@@ -106,8 +106,8 @@ export async function readLlmRuntime(
 ): Promise<LlmRuntimeConfig> {
   const offers = await readLlmOffers(env);
   const needsDefault = !agent.provider.trim() && !agent.model.trim();
-  const interfaceModel = needsDefault ? await readInterfaceModel(env) : null;
-  const resolved = resolveAgentModel(offers, agent, env.AI_MODEL, interfaceModel);
+  const appModel = needsDefault ? await readAppModel(env) : null;
+  const resolved = resolveAgentModel(offers, agent, env.AI_MODEL, appModel);
   if (!resolved?.model) {
     throw new Error(
       agent.provider.trim() || agent.model.trim()
@@ -149,23 +149,23 @@ export async function writeLlmSettings(
   return null;
 }
 
-export async function readInterfaceModel(env: Env): Promise<LlmModelRef | null> {
+export async function readAppModel(env: Env): Promise<LlmModelRef | null> {
   const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?")
-    .bind(INTERFACE_MODEL_KEY)
+    .bind(APP_MODEL_KEY)
     .first<{ value: string }>();
   return parseModelRefKey(row?.value ?? "");
 }
 
-export async function writeInterfaceModel(env: Env, ref: LlmModelRef): Promise<string | null> {
+export async function writeAppModel(env: Env, ref: LlmModelRef): Promise<string | null> {
   const offers = await readLlmOffers(env);
   if (!findOffer(offers, ref.provider, ref.model)) {
     return "Choose a model from the ones this deployment offers.";
   }
-  await writeSetting(env, INTERFACE_MODEL_KEY, modelRefKey(ref));
+  await writeSetting(env, APP_MODEL_KEY, modelRefKey(ref));
   return null;
 }
 
-export async function resolveStoredInterfaceModel(env: Env): Promise<LlmModelRef> {
+export async function resolveStoredAppModel(env: Env): Promise<LlmModelRef> {
   const offers = await readLlmOffers(env);
-  return resolveInterfaceModel(offers, await readInterfaceModel(env), env.AI_MODEL);
+  return resolveAppModel(offers, await readAppModel(env), env.AI_MODEL);
 }

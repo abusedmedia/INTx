@@ -1,8 +1,7 @@
-import { getToolPlugin } from "../../tools/index.ts";
-import { isTemplatePlugin } from "../../tools/instance-settings.ts";
 import { completeText } from "../llm/llm-complete.ts";
-import { resolveStoredInterfaceModel } from "../llm/llm-config.ts";
+import { resolveStoredAppModel } from "../llm/llm-config.ts";
 import { listCraftedMessages, readCraftedTool } from "./crafted-db.ts";
+import { editedHistory } from "../chat/edit-message.ts";
 import { replyCraftedTool } from "./crafted-turn.ts";
 import { readFollowupCode, saveFollowupCode } from "./followup-db.ts";
 import { DEFAULT_FOLLOWUP_CODE, followupChatReply, followupTurnPrompt } from "./followup-source.ts";
@@ -16,19 +15,29 @@ export async function replyToolBuilder(
   env: Env,
   key: string,
   content: string,
+  messageId?: string,
+  signal?: AbortSignal,
 ): Promise<{ ok: true } | { error: string }> {
   const crafted = await readCraftedTool(env, key);
-  if (crafted) return replyCraftedTool(env, key, content);
-  return replyFollowup(env, key, content);
+  if (crafted) return replyCraftedTool(env, key, content, messageId, signal);
+  return replyFollowup(env, key, content, messageId, signal);
 }
 
-async function replyFollowup(env: Env, key: string, content: string): Promise<{ ok: true } | { error: string }> {
+async function replyFollowup(
+  env: Env,
+  key: string,
+  content: string,
+  messageId?: string,
+  signal?: AbortSignal,
+): Promise<{ ok: true } | { error: string }> {
   const owned = await followupToolExists(env, key);
   if (!owned) return { error: "That tool is not on this deployment." };
 
-  const history = await listCraftedMessages(env, key);
+  const listed = await listCraftedMessages(env, key);
+  const history = editedHistory(listed, messageId);
+  if ("error" in history) return history;
   const current = (await readFollowupCode(env, key)) ?? DEFAULT_FOLLOWUP_CODE;
-  const model = await resolveStoredInterfaceModel(env);
+  const model = await resolveStoredAppModel(env);
   if (!model.model.trim()) return { error: "Add a model in Settings." };
 
   let text = "";
@@ -37,33 +46,39 @@ async function replyFollowup(env: Env, key: string, content: string): Promise<{ 
       env,
       [
         { role: "system", content: followupTurnPrompt(current) },
-        ...history.slice(-MAX_HISTORY).map((message) => ({
+        ...history.history.slice(-MAX_HISTORY).map((message) => ({
           role: message.role,
           content: message.content.slice(0, MAX_CONTENT),
         })),
         { role: "user", content: content.slice(0, MAX_CONTENT) },
       ],
       model,
-      { maxTokens: 4096 },
+      { maxTokens: 4096, signal },
     );
   } catch (error) {
     return { error: error instanceof Error ? error.message : "The follow-up could not be written." };
   }
 
   const turned = followupChatReply(text);
+  if (signal?.aborted) return { error: "Stopped." };
   const next = turned.code;
   const assistant = next
     ? turned.reply.slice(0, MAX_REPLY)
     : [turned.reply, turned.error, "The previous follow-up was kept."].filter(Boolean).join(" ");
-  const saved = await saveFollowupMessages(env, key, content, assistant, next && next !== current ? next : null);
+  const saved = await saveFollowupMessages(
+    env,
+    key,
+    content,
+    assistant,
+    next && next !== current ? next : null,
+    history.dropIds,
+  );
   if (saved) return { error: saved };
   return { ok: true };
 }
 
 async function followupToolExists(env: Env, key: string): Promise<boolean> {
-  if (await readToolInstance(env, key)) return true;
-  const plugin = getToolPlugin(key);
-  return Boolean(plugin && plugin.private === true && !isTemplatePlugin(plugin));
+  return Boolean(await readToolInstance(env, key));
 }
 
 async function saveFollowupMessages(
@@ -72,6 +87,7 @@ async function saveFollowupMessages(
   userContent: string,
   assistantContent: string,
   code: string | null,
+  dropIds: readonly string[],
 ): Promise<string | null> {
   if (code) {
     const saved = await saveFollowupCode(env, key, code);
@@ -80,6 +96,9 @@ async function saveFollowupMessages(
   const now = new Date().toISOString();
   const assistantAt = new Date(Date.now() + 1).toISOString();
   await env.DB.batch([
+    ...dropIds.map((id) =>
+      env.DB.prepare("DELETE FROM crafted_tool_messages WHERE tool_key = ? AND id = ?").bind(key, id),
+    ),
     env.DB.prepare(
       `INSERT INTO crafted_tool_messages (id, tool_key, role, content, created_at)
        VALUES (?, ?, 'user', ?, ?)`,

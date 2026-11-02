@@ -19,6 +19,11 @@ export type WidgetReply = {
   input?: Record<string, unknown>;
 };
 
+/** Selection and select shapes for a builder that keeps its own reply format. */
+export function choiceWidgetPrompt(): string {
+  return [...selectionWidgetPrompt, ...selectWidgetPrompt].join("\n");
+}
+
 export function widgetPrompt(options?: { named?: boolean; types?: readonly string[]; choices?: boolean }): string {
   const allowed = options?.types ? new Set(options.types) : null;
   const widgets = chatWidgets.filter((widget) => {
@@ -34,7 +39,7 @@ export function widgetPrompt(options?: { named?: boolean; types?: readonly strin
     shape,
     "Use one of these types:",
     ...widgets.map((widget) => `- ${widget.instruction}`),
-    ...(choices ? [...selectionWidgetPrompt, ...selectWidgetPrompt] : []),
+    ...(choices ? [choiceWidgetPrompt()] : []),
     'The default is {"type":"text","content":"your reply"}.',
   ].join("\n");
 }
@@ -76,10 +81,10 @@ function widgetForType(type: string): ChatWidgetSpec | undefined {
   return chatWidgets.find((item) => item.type === canonical);
 }
 
-/** Canonical widget JSON, or null when the text is not a known widget. An app id must be one of allowedInterfaceIds. */
+/** Canonical widget JSON, or null when the text is not a known widget. An app id must be one of allowedAppIds. */
 export function acceptWidgetReply(
   text: string,
-  allowedInterfaceIds?: ReadonlySet<string>,
+  allowedAppIds?: ReadonlySet<string>,
   inputFields?: ReadonlyMap<string, ResponseField[]>,
   allowedTypes?: ReadonlySet<string>,
 ): string | null {
@@ -92,7 +97,7 @@ export function acceptWidgetReply(
   }
   if (reply.type !== TEXT_WIDGET && allowedTypes && !allowedTypes.has(reply.type)) return null;
   if (reply.type === interfaceWidget.type) {
-    if (typeof reply.content !== "string" || !allowedInterfaceIds?.has(reply.content)) return null;
+    if (typeof reply.content !== "string" || !allowedAppIds?.has(reply.content)) return null;
     const fields = inputFields?.get(reply.content) ?? [];
     if (reply.input && fields.length > 0) {
       const matched = matchResponseObject(reply.input, fields);

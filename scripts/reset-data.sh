@@ -19,10 +19,10 @@ Usage: scripts/reset-data.sh [--remote] [--yes] [--dry-run] <kind>...
 Delete every row of the named kinds from the intx D1 database.
 
   agents      Agents, their chats, runs, triggers, tool choices, and stored JSON
-  interfaces  Interfaces, their chats, versions, choices, and stored JSON
-  tools       Tools written in Tools, their chats and versions, and choices that name them
+  apps        Apps, their chats, versions, choices, and stored JSON
+  tools       Tools written in Tools, their chats and triggers, and choices that name them
   skills      Skills, their files, and group shares
-  tables      Stored JSON for interfaces and agents
+  tables      Stored JSON for apps and agents
   all         All five kinds
 
 People, groups, settings, sessions, connectors, and plugin tools stay.
@@ -32,7 +32,7 @@ The local database is used unless --remote is set.
 --remote asks for confirmation unless --yes is also set.
 --dry-run prints the counts and the SQL, and does not delete.
 
-  npm run db:reset -- agents interfaces
+  npm run db:reset -- agents apps
   npm run db:reset -- --dry-run tools skills tables
   npm run db:reset -- --remote --yes agents
 EOF
@@ -49,19 +49,19 @@ add_kind() {
   case "$1" in
     all)
       add_kind agents
-      add_kind interfaces
+      add_kind apps
       add_kind tools
       add_kind skills
       add_kind tables
       ;;
-    agents | interfaces | tools | skills | tables)
+    agents | apps | tools | skills | tables)
       if ! has "$1"; then
         selected+="$1 "
       fi
       ;;
     *)
       echo "Unknown kind: $1" >&2
-      echo "Use agents, interfaces, tools, skills, tables, or all." >&2
+      echo "Use agents, apps, tools, skills, tables, or all." >&2
       exit 1
       ;;
   esac
@@ -90,7 +90,7 @@ while [[ $# -gt 0 ]]; do
       exit 1
       ;;
     *)
-      # Accept agents,interfaces as well as separate arguments.
+      # Accept agents,apps as well as separate arguments.
       IFS=',' read -r -a parts <<<"$1"
       for part in "${parts[@]}"; do
         if [[ -n "$part" ]]; then
@@ -126,13 +126,13 @@ add_sql() {
   sql+="$1"$'\n'
 }
 
-# Tool choices are removed while crafted_tools still lists the written tools.
+# Tool choices and triggers are removed while crafted_tools still lists the written tools.
 if has tools; then
   add_sql "DELETE FROM agent_tools WHERE tool_key IN (SELECT key FROM crafted_tools);"
-  add_sql "DELETE FROM interface_tools WHERE tool_key IN (SELECT key FROM crafted_tools);"
+  add_sql "DELETE FROM app_tools WHERE tool_key IN (SELECT key FROM crafted_tools);"
   add_sql "DELETE FROM group_tools WHERE tool_key IN (SELECT key FROM crafted_tools);"
+  add_sql "DELETE FROM tool_triggers WHERE tool_key IN (SELECT key FROM crafted_tools);"
   add_sql "DELETE FROM crafted_tool_messages;"
-  add_sql "DELETE FROM crafted_tool_versions;"
   add_sql "DELETE FROM crafted_tools;"
 fi
 
@@ -145,18 +145,18 @@ if has agents; then
   add_sql "DELETE FROM agent_triggers;"
   add_sql "DELETE FROM agent_tools;"
   add_sql "DELETE FROM group_agents;"
-  add_sql "DELETE FROM interface_agents;"
+  add_sql "DELETE FROM app_agents;"
   add_sql "DELETE FROM agent_records;"
   add_sql "DELETE FROM agents;"
 fi
 
-if has interfaces; then
-  add_sql "DELETE FROM interface_records;"
-  add_sql "DELETE FROM interface_tools;"
-  add_sql "DELETE FROM interface_agents;"
-  add_sql "DELETE FROM interface_versions;"
-  add_sql "DELETE FROM interface_messages;"
-  add_sql "DELETE FROM interfaces;"
+if has apps; then
+  add_sql "DELETE FROM app_records;"
+  add_sql "DELETE FROM app_tools;"
+  add_sql "DELETE FROM app_agents;"
+  add_sql "DELETE FROM app_versions;"
+  add_sql "DELETE FROM app_messages;"
+  add_sql "DELETE FROM apps;"
 fi
 
 if has skills; then
@@ -165,10 +165,10 @@ if has skills; then
   add_sql "DELETE FROM skills;"
 fi
 
-# Tables is the stored JSON only. Agents and interfaces above already remove
+# Tables is the stored JSON only. Agents and apps above already remove
 # the records that belong to the rows they delete.
 if has tables; then
-  add_sql "DELETE FROM interface_records;"
+  add_sql "DELETE FROM app_records;"
   add_sql "DELETE FROM agent_records;"
 fi
 
@@ -178,8 +178,8 @@ if has agents; then
   count_sql+="$sep (SELECT COUNT(*) FROM agents) AS agents"
   sep=","
 fi
-if has interfaces; then
-  count_sql+="$sep (SELECT COUNT(*) FROM interfaces) AS interfaces"
+if has apps; then
+  count_sql+="$sep (SELECT COUNT(*) FROM apps) AS apps"
   sep=","
 fi
 if has tools; then
@@ -190,8 +190,8 @@ if has skills; then
   count_sql+="$sep (SELECT COUNT(*) FROM skills) AS skills"
   sep=","
 fi
-if has tables || has interfaces; then
-  count_sql+="$sep (SELECT COUNT(*) FROM interface_records) AS interface_records"
+if has tables || has apps; then
+  count_sql+="$sep (SELECT COUNT(*) FROM app_records) AS app_records"
   sep=","
 fi
 if has tables || has agents; then
@@ -245,8 +245,8 @@ echo "$where intx"
 if has agents; then
   echo "agents: $(field agents)"
 fi
-if has interfaces; then
-  echo "interfaces: $(field interfaces)"
+if has apps; then
+  echo "apps: $(field apps)"
 fi
 if has tools; then
   echo "tools: $(field tools)"
@@ -255,10 +255,10 @@ if has skills; then
   echo "skills: $(field skills)"
 fi
 if has tables; then
-  echo "tables: $(records "$(field interface_records)" interface), $(records "$(field agent_records)" agent)"
-elif has interfaces || has agents; then
-  if has interfaces; then
-    echo "interface records: $(field interface_records)"
+  echo "tables: $(records "$(field app_records)" app), $(records "$(field agent_records)" agent)"
+elif has apps || has agents; then
+  if has apps; then
+    echo "app records: $(field app_records)"
   fi
   if has agents; then
     echo "agent records: $(field agent_records)"

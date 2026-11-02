@@ -5,10 +5,10 @@ import { allowedWidgetTypes } from "../../widgets/access.ts";
 import { readAgentStoreSchema, runAgentStore, startAgentTurn } from "./agent-stub";
 import { AGENT_STORE_LABELS, AGENT_STORE_TOOLS } from "./agent-store";
 import { buildAgentSystemPrompt } from "../chat/chat-prompt";
-import { interfacePromptForMessages } from "../interfaces/interfaces-db";
+import { interfacePromptForMessages } from "../apps/apps-db";
 import { skillPromptForMessages } from "../skills/skills-db";
 import { AGENTS_KEY, runAgentsTool } from "./agents-tool";
-import { INTERFACE_STORE_KEY, runStore } from "../interfaces/interface-store";
+import { INTERFACE_STORE_KEY, runStore } from "../apps/app-store";
 import type { ChatStep } from "../chat/chat-steps";
 import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "../llm/llm-complete";
 import type { RunProgress } from "../activities/run-progress";
@@ -66,6 +66,7 @@ export async function runTurn(
     visited: string[];
     skillUserId?: string;
     onProgress?: (progress: RunProgress) => void;
+    signal?: AbortSignal;
   },
 ): Promise<TurnResult> {
   const plugins = await listToolsForAgent(env, options.agentId);
@@ -97,7 +98,7 @@ export async function runTurn(
   const interfaceContext = widgetTypes.includes(INTERFACE_WIDGET)
     ? namedInterfaces
     : { prompt: "", ids: [] as string[], inputs: new Map<string, ResponseField[]>() };
-  const interfaceIds = new Set(interfaceContext.ids);
+  const appIds = new Set(interfaceContext.ids);
   const allowedTypes = new Set(widgetTypes);
   const storeSchema = await readAgentStoreSchema(env, options.ownerId, options.agentId);
   let messages: LlmTurnMessage[] = [
@@ -133,6 +134,7 @@ export async function runTurn(
   const callModel = (history: LlmTurnMessage[], modelTools: LlmTool[], schema?: ResponseSchema) =>
     completeLlm(env, history, modelTools, agent, {
       ...(schema ? { responseSchema: schema } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
       onUpdate: (update) => note(update.thought),
     });
   const ask = async (history: LlmTurnMessage[], modelTools: LlmTool[]) => {
@@ -147,6 +149,7 @@ export async function runTurn(
   note();
 
   for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
+    if (options.signal?.aborted) throw new DOMException("Stopped.", "AbortError");
     const result = await ask(messages, tools);
     if (result.toolCalls.length === 0) {
       answer =
@@ -157,7 +160,7 @@ export async function runTurn(
               messages,
               result.text,
               thoughts,
-              interfaceIds,
+              appIds,
               interfaceContext.inputs,
               allowedTypes,
               note,
@@ -208,6 +211,7 @@ export async function runTurn(
     }
   }
 
+  if (options.signal?.aborted) throw new DOMException("Stopped.", "AbortError");
   if (!answer && responseModel.length > 0) {
     answer = await jsonAnswer(callModel, messages, responseModel, "", thoughts, note);
   } else if (!answer) {
@@ -217,7 +221,7 @@ export async function runTurn(
       messages,
       final.text,
       thoughts,
-      interfaceIds,
+      appIds,
       interfaceContext.inputs,
       allowedTypes,
       note,
@@ -270,12 +274,12 @@ async function widgetAnswer(
   messages: LlmTurnMessage[],
   draft: string,
   thoughts: string[],
-  interfaceIds: ReadonlySet<string>,
+  appIds: ReadonlySet<string>,
   inputFields: ReadonlyMap<string, ResponseField[]>,
   allowedTypes: ReadonlySet<string>,
   note: (partial?: string) => void,
 ): Promise<string> {
-  const accepted = boundWidget(draft, interfaceIds, inputFields, allowedTypes);
+  const accepted = boundWidget(draft, appIds, inputFields, allowedTypes);
   if (accepted) return accepted;
   const correction =
     inputFields.size > 0
@@ -292,7 +296,7 @@ async function widgetAnswer(
   const forced = await callModel(continued, []);
   if (forced.thought.trim()) thoughts.push(forced.thought.trim());
   note();
-  const json = boundWidget(forced.text, interfaceIds, inputFields, allowedTypes);
+  const json = boundWidget(forced.text, appIds, inputFields, allowedTypes);
   if (json) return json;
   const prose = forced.text.trim() || draft.trim() || "I could not produce a reply.";
   return textWidgetReply(prose, MAX_OUTPUT);
@@ -300,11 +304,11 @@ async function widgetAnswer(
 
 function boundWidget(
   text: string,
-  interfaceIds: ReadonlySet<string>,
+  appIds: ReadonlySet<string>,
   inputFields: ReadonlyMap<string, ResponseField[]>,
   allowedTypes: ReadonlySet<string>,
 ): string | null {
-  const json = acceptWidgetReply(text, interfaceIds, inputFields, allowedTypes);
+  const json = acceptWidgetReply(text, appIds, inputFields, allowedTypes);
   if (!json) return null;
   if (json.length <= MAX_OUTPUT) return json;
   const reply = readWidgetReply(json);

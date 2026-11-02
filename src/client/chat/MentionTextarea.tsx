@@ -16,13 +16,14 @@ type MentionTextareaProps = {
   onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  autoFocus?: boolean;
   skills?: MentionItem[];
-  interfaces?: MentionItem[];
+  apps?: MentionItem[];
 };
 
-function listsFor(skills?: MentionItem[], interfaces?: MentionItem[]) {
-  if (!skills && !interfaces) return MENTION_LISTS;
-  return mentionLists(skills ?? [], interfaces);
+function listsFor(skills?: MentionItem[], apps?: MentionItem[]) {
+  if (!skills && !apps) return MENTION_LISTS;
+  return mentionLists(skills ?? [], apps);
 }
 
 function sameMention(left: ActiveMention | null, right: ActiveMention | null): boolean {
@@ -41,10 +42,11 @@ export function MentionTextarea({
   onChange,
   disabled = false,
   placeholder,
+  autoFocus = false,
   skills,
-  interfaces,
+  apps,
 }: MentionTextareaProps) {
-  const lists = useMemo(() => listsFor(skills, interfaces), [skills, interfaces]);
+  const lists = useMemo(() => listsFor(skills, apps), [skills, apps]);
   const listsRef = useRef(lists);
   listsRef.current = lists;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -161,6 +163,7 @@ export function MentionTextarea({
             combobox.closeDropdown();
           }}
           placeholder={placeholder}
+          autoFocus={autoFocus}
           disabled={disabled}
           styles={{
             input: {
@@ -201,13 +204,13 @@ export function MentionTextarea({
 export function ChatMessageText({
   content,
   skills,
-  interfaces,
+  apps,
 }: {
   content: string;
   skills?: MentionItem[];
-  interfaces?: MentionItem[];
+  apps?: MentionItem[];
 }) {
-  const parts = mentionParts(content, listsFor(skills, interfaces));
+  const parts = mentionParts(content, listsFor(skills, apps));
   return (
     <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
       {parts.map((part, index) =>

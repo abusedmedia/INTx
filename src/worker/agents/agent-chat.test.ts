@@ -5,6 +5,7 @@ import {
   chatHasId,
   chatImportDone,
   clearChatRows,
+  dropChatFrom,
   ensureChatSchema,
   importChatRows,
   insertChatRows,
@@ -110,6 +111,33 @@ describe("agent chat", () => {
       assert.deepEqual(listChatRows(sql), []);
       importChatRows(sql, [row("old", "user", "Earlier", "2026-10-27T09:00:00.000Z")]);
       assert.deepEqual(listChatRows(sql), []);
+    } finally {
+      sql.close();
+    }
+  });
+
+  it("drops the edited message and everything after it", () => {
+    const sql = memorySql();
+    try {
+      insertChatRows(sql, [
+        row("u1", "user", "First", "2026-10-27T09:00:00.000Z"),
+        row("a1", "assistant", "Reply", "2026-10-27T09:00:01.000Z"),
+        row("u2", "user", "Second", "2026-10-27T09:00:02.000Z"),
+        row("a2", "assistant", "Later", "2026-10-27T09:00:03.000Z"),
+      ]);
+      assert.deepEqual(dropChatFrom(sql, "a1"), { error: "Choose a message to edit." });
+      assert.deepEqual(dropChatFrom(sql, "missing"), { error: "Choose a message to edit." });
+      assert.deepEqual(dropChatFrom(sql, "u2"), { ok: true });
+      assert.deepEqual(
+        listChatRows(sql).map((message) => message.id),
+        ["u1", "a1"],
+      );
+      assert.equal(chatImportDone(sql), true);
+      importChatRows(sql, [row("u2", "user", "Second", "2026-10-27T09:00:02.000Z")]);
+      assert.deepEqual(
+        listChatRows(sql).map((message) => message.id),
+        ["u1", "a1"],
+      );
     } finally {
       sql.close();
     }

@@ -1,4 +1,5 @@
 import { commitCraftedTurn, listCraftedMessages, readCraftedTool } from "./crafted-db.ts";
+import { editedHistory } from "../chat/edit-message.ts";
 import {
   craftedChatReply,
   craftedTurnPrompt,
@@ -6,7 +7,7 @@ import {
   type CraftedDraft,
 } from "./crafted-source.ts";
 import { completeText } from "../llm/llm-complete.ts";
-import { resolveStoredInterfaceModel } from "../llm/llm-config.ts";
+import { resolveStoredAppModel } from "../llm/llm-config.ts";
 
 const MAX_HISTORY = 24;
 const MAX_CONTENT = 8000;
@@ -16,13 +17,17 @@ export async function replyCraftedTool(
   env: Env,
   key: string,
   content: string,
+  messageId?: string,
+  signal?: AbortSignal,
 ): Promise<{ ok: true } | { error: string }> {
   const tool = await readCraftedTool(env, key);
   if (!tool) return { error: "That tool is not on this deployment." };
 
-  const history = await listCraftedMessages(env, key);
+  const listed = await listCraftedMessages(env, key);
+  const history = editedHistory(listed, messageId);
+  if ("error" in history) return history;
   const current = draftFromTool(tool);
-  const model = await resolveStoredInterfaceModel(env);
+  const model = await resolveStoredAppModel(env);
   if (!model.model.trim()) return { error: "Add a model in Settings." };
 
   let text = "";
@@ -31,30 +36,31 @@ export async function replyCraftedTool(
       env,
       [
         { role: "system", content: craftedTurnPrompt(current, tool.secrets) },
-        ...history.slice(-MAX_HISTORY).map((message) => ({
+        ...history.history.slice(-MAX_HISTORY).map((message) => ({
           role: message.role,
           content: message.content.slice(0, MAX_CONTENT),
         })),
         { role: "user", content: content.slice(0, MAX_CONTENT) },
       ],
       model,
-      { maxTokens: 4096 },
+      { maxTokens: 4096, signal },
     );
   } catch (error) {
     return { error: error instanceof Error ? error.message : "The tool could not be written." };
   }
 
   const turned = craftedChatReply(text);
+  if (signal?.aborted) return { error: "Stopped." };
   if (!turned.draft) {
     if (!current) return { error: turned.error ?? "The model did not return a tool." };
     const assistant = [turned.reply, turned.error, "The previous tool was kept."].filter(Boolean).join(" ");
-    const saved = await saveTurn(env, key, content, assistant, null, false);
+    const saved = await saveTurn(env, key, content, assistant, null, false, history.dropIds);
     if (!saved) return { error: "That tool is not on this deployment." };
     return { ok: true };
   }
 
   const changed = !current || serializeCraftedDraft(current) !== serializeCraftedDraft(turned.draft);
-  const saved = await saveTurn(env, key, content, turned.reply.slice(0, MAX_REPLY), turned.draft, changed);
+  const saved = await saveTurn(env, key, content, turned.reply.slice(0, MAX_REPLY), turned.draft, changed, history.dropIds);
   if (!saved) return { error: "That tool is not on this deployment." };
   return { ok: true };
 }
@@ -76,12 +82,14 @@ async function saveTurn(
   assistantContent: string,
   draft: CraftedDraft | null,
   changed: boolean,
+  dropIds: readonly string[],
 ): Promise<boolean> {
   const saved = await commitCraftedTurn(env, key, {
     userContent,
     assistantContent: assistantContent.slice(0, MAX_REPLY),
     changed,
     draft,
+    dropIds,
   });
   return saved !== null;
 }

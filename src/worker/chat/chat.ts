@@ -3,7 +3,7 @@ import { agentStub, clearAgentChat, startAgentTurn } from "../agents/agent-stub"
 import { getAgentAccess, getAgentById } from "../agents/agents-db";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "./chat-steps";
 import { clipChatRow } from "./chat-store";
-import { agentIsRunning } from "../activities/runs-db";
+import { agentIsRunning, finishRun, readRunningRunId } from "../activities/runs-db";
 
 export type { ChatStep };
 
@@ -82,6 +82,7 @@ export async function acceptChatTurn(
   userId: string,
   agentId: string,
   userText: string,
+  editMessageId?: string,
 ): Promise<{ messages: ChatMessage[]; running: true } | { error: string; status: 400 | 404 | 409 }> {
   const trimmed = userText.trim();
   if (trimmed.length < 1 || trimmed.length > 4000) {
@@ -96,6 +97,7 @@ export async function acceptChatTurn(
     input: trimmed,
     visited: [],
     skillUserId: userId,
+    ...(editMessageId ? { replaceMessageId: editMessageId } : {}),
   });
   if (!started.started) {
     const status = started.reason === "This agent is already running." ? 409 : 400;
@@ -116,6 +118,33 @@ export async function clearChatMessages(
   }
   const cleared = await clearAgentChat(env, access.ownerId, agentId);
   if (!cleared) return { error: "This agent is already running.", status: 409 };
+  return { messages: await listChatMessages(env, agentId) };
+}
+
+/** Ends the run that is blocking this chat. The message stays, and the reply is not saved. */
+export async function stopChatTurn(
+  env: Env,
+  userId: string,
+  agentId: string,
+): Promise<{ messages: ChatMessage[] } | { error: string; status: 404 }> {
+  const access = await getAgentAccess(env, userId, agentId);
+  if (!access) return { error: "Agent not found.", status: 404 };
+  const runId = await readRunningRunId(env, agentId);
+  if (runId) {
+    await finishRun(env, runId, "error", "Stopped.", "");
+    try {
+      const instance = await env.AGENT_TURN.get(runId);
+      await instance.terminate();
+    } catch {
+      // The workflow already finished, or it has not started.
+    }
+    try {
+      const stub = await agentStub(env, access.ownerId, agentId);
+      await stub.markRunFinished(runId);
+    } catch {
+      // The next turn clears a finished run id.
+    }
+  }
   return { messages: await listChatMessages(env, agentId) };
 }
 

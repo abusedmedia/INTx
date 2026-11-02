@@ -2,7 +2,7 @@ import { ActionIcon, Alert, Box, Center, Loader, Stack, Tabs, Text } from "@mant
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
-import { api, messageOf } from "../api";
+import { api, messageOf, wasAborted } from "../api";
 import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
@@ -44,6 +44,7 @@ function toolKind(tool: AdminTool): ToolListKind | null {
   if (tool.pluginKey === "postgres") return "pg";
   if (tool.pluginKey === MCP_PLUGIN_KEY) return "mcp";
   if (tool.pluginKey === "dropbox") return "dropbox";
+  if (tool.pluginKey === "drive") return "drive";
   if (tool.pluginKey === "trello") return "trello";
   if (tool.crafted) return "code";
   return null;
@@ -79,6 +80,7 @@ export function ToolsPage({
   const selectedKeyRef = useRef(selectedKey);
   const runningRef = useRef(runningByKey);
   const messagesRef = useRef(messagesByKey);
+  const submitAbort = useRef<AbortController | null>(null);
   const skipLoad = useRef<string | null>(null);
   selectedKeyRef.current = selectedKey;
   messagesRef.current = messagesByKey;
@@ -243,6 +245,65 @@ export function ToolsPage({
     if (selectedKeyRef.current === tool.key) setSelectedKey(null);
   }
 
+  async function onEdit(messageId: string, content: string) {
+    const key = selectedKeyRef.current;
+    const trimmed = content.trim();
+    if (!key || !trimmed) {
+      const message = "The message could not be sent.";
+      setError(message);
+      throw new Error(message);
+    }
+    if (runningRef.current[key]) {
+      const message = "This tool is already running.";
+      setError(message);
+      throw new Error(message);
+    }
+    setRunning(key, true);
+    setError(null);
+    const previous = messagesRef.current[key] ?? [];
+    const index = previous.findIndex((message) => message.id === messageId);
+    const optimistic: ChatMessage = {
+      id: `pending-${Date.now()}`,
+      role: "user",
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+    setMessagesByKey((current) => ({
+      ...current,
+      [key]: [...(index < 0 ? previous : previous.slice(0, index)), optimistic],
+    }));
+    try {
+      const controller = new AbortController();
+      submitAbort.current = controller;
+      const body = await api<ToolTurnBody>(`/api/admin/tools/${key}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ content: trimmed, messageId }),
+        signal: controller.signal,
+      });
+      applyTurn(key, body);
+    } catch (err) {
+      if (wasAborted(err)) {
+        try {
+          const body = await api<ToolTurnBody>(`/api/admin/tools/${key}`);
+          applyTurn(key, body);
+        } catch {
+          setMessagesByKey((current) => ({ ...current, [key]: previous }));
+        }
+        return;
+      }
+      try {
+        const body = await api<ToolTurnBody>(`/api/admin/tools/${key}`);
+        applyTurn(key, body);
+      } catch {
+        setMessagesByKey((current) => ({ ...current, [key]: previous }));
+      }
+      if (selectedKeyRef.current === key) setError(messageOf(err));
+      throw err;
+    } finally {
+      setRunning(key, false);
+    }
+  }
+
   async function onSend(content: string) {
     const key = selectedKeyRef.current;
     if (!key || runningRef.current[key]) return;
@@ -259,12 +320,27 @@ export function ToolsPage({
       [key]: [...(current[key] ?? []), optimistic],
     }));
     try {
+      const controller = new AbortController();
+      submitAbort.current = controller;
       const body = await api<ToolTurnBody>(`/api/admin/tools/${key}/messages`, {
         method: "POST",
         body: JSON.stringify({ content }),
+        signal: controller.signal,
       });
       applyTurn(key, body);
     } catch (err) {
+      if (wasAborted(err)) {
+        try {
+          const body = await api<ToolTurnBody>(`/api/admin/tools/${key}`);
+          applyTurn(key, body);
+        } catch {
+          setMessagesByKey((current) => ({
+            ...current,
+            [key]: (current[key] ?? []).filter((message) => message.id !== optimistic.id),
+          }));
+        }
+        return;
+      }
       setMessagesByKey((current) => ({
         ...current,
         [key]: (current[key] ?? []).filter((message) => message.id !== optimistic.id),
@@ -364,19 +440,17 @@ export function ToolsPage({
                       </Stack>
                     )}
                   </Box>
-                  <ToolSource
-                    sourceKey={selected.key}
-                    code={selected.code}
-                    editing={editing}
-                    locked={runningByKey[selected.key] === true}
-                    title="Transform result"
-                    note={
-                      selected.private
-                        ? "This runs after the service returns."
-                        : "Test runs the service, then the saved transform."
-                    }
-                    onSave={(code) => onSaveCode(selected.key, code)}
-                  />
+                  {selected.private ? null : (
+                    <ToolSource
+                      sourceKey={selected.key}
+                      code={selected.code}
+                      editing={editing}
+                      locked={runningByKey[selected.key] === true}
+                      title="Transform result"
+                      note="Test runs the service, then the saved transform."
+                      onSave={(code) => onSaveCode(selected.key, code)}
+                    />
+                  )}
                 </Box>
               )}
             </Box>
@@ -384,7 +458,7 @@ export function ToolsPage({
               <Tabs
                 key={`${selected.key}:${editing ? "edit" : "open"}:${selected.private ? "private" : "instance"}`}
                 defaultValue={
-                  selected.private ? (editing ? "build" : "settings") : editing && selected.crafted ? "build" : "test"
+                  selected.private ? "settings" : editing && selected.crafted ? "build" : "test"
                 }
                 keepMounted
                 keepMountedMode="display-none"
@@ -392,7 +466,7 @@ export function ToolsPage({
               >
                 <div className="intx-interface-aside-bar">
                   <Tabs.List>
-                    {editing ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
+                    {editing && !selected.private ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
                     {selected.private ? null : <Tabs.Tab value="test">Test</Tabs.Tab>}
                     {!selected.private && editing ? <Tabs.Tab value="triggers">Triggers</Tabs.Tab> : null}
                     {selected.private || editing ? <Tabs.Tab value="settings">Settings</Tabs.Tab> : null}
@@ -417,7 +491,7 @@ export function ToolsPage({
                   )}
                 </Tabs.Panel>
                 )}
-                {editing ? (
+                {editing && !selected.private ? (
                   <Tabs.Panel value="build" className="intx-interface-tab">
                     <ChatPanel
                       key={selected.key}
@@ -425,6 +499,10 @@ export function ToolsPage({
                       loading={loadingChat}
                       busy={runningByKey[selected.key] === true}
                       onSend={onSend}
+                      onEdit={onEdit}
+                      onStop={async () => {
+                        submitAbort.current?.abort();
+                      }}
                       onError={setError}
                       placeholder={
                         selected.crafted

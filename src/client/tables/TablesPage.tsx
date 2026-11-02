@@ -9,7 +9,7 @@ type User = { email: string; name: string };
 
 type TableRecord = {
   id: string;
-  kind: "interface" | "agent";
+  kind: "app" | "agent";
   name: string;
   ownerEmail: string;
   createdAt: string;
@@ -61,7 +61,7 @@ export function TablesPage({
     });
   }, [loaded, records]);
 
-  async function onDeleteRecord(kind: "interface" | "agent", id: string) {
+  async function onDeleteRecord(kind: "app" | "agent", id: string) {
     setError(null);
     try {
       await api(`/api/tables/${kind}/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -83,7 +83,7 @@ export function TablesPage({
       section="tables"
       records={records}
       loadingRecords={!loaded}
-      selectedInterfaceId={selectedId}
+      selectedAppId={selectedId}
       onSelectRecord={setSelectedId}
       onDeleteRecord={onDeleteRecord}
       editing={editing}

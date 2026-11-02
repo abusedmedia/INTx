@@ -9,8 +9,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "node scripts/build-interface-runtime.mjs && vite",
-    "build": "node scripts/build-interface-runtime.mjs && tsc --noEmit && vite build",
+    "dev": "node scripts/build-app-runtime.mjs && vite",
+    "build": "node scripts/build-app-runtime.mjs && tsc --noEmit && vite build",
     "deploy": "npm run build && wrangler deploy",
     "cf-typegen": "wrangler types -c wrangler.jsonc",
     "postinstall": "node scripts/ensure-wrangler.mjs && wrangler types -c wrangler.jsonc",

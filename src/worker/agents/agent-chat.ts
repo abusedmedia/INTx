@@ -1,3 +1,4 @@
+import { cutAtUserMessage } from "../chat/edit-message.ts";
 import type { StoreSql } from "./agent-store";
 
 /** Reserved for the platform. The model cannot see, change, or drop it. */
@@ -91,6 +92,17 @@ export function clearChatRows(sql: StoreSql): void {
   ensureChatSchema(sql);
   markChatImported(sql);
   sql.exec(`DELETE FROM ${CHAT_TABLE}`).toArray();
+}
+
+/** Removes the chosen user message and every message after it. */
+export function dropChatFrom(sql: StoreSql, messageId: string): { ok: true } | { error: string } {
+  const cut = cutAtUserMessage(listChatRows(sql), messageId);
+  if ("error" in cut) return cut;
+  markChatImported(sql);
+  for (const row of cut.from) {
+    sql.exec(`DELETE FROM ${CHAT_TABLE} WHERE id = ?`, row.id).toArray();
+  }
+  return { ok: true };
 }
 
 export function chatHasId(sql: StoreSql, id: string): boolean {

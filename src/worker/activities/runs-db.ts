@@ -91,6 +91,17 @@ export async function agentIsRunning(env: Env, agentId: string): Promise<boolean
   return row !== null;
 }
 
+export async function readRunningRunId(env: Env, agentId: string): Promise<string | null> {
+  const row = await env.DB.prepare(
+    `SELECT id FROM runs
+     WHERE agent_id = ? AND status = 'running'
+     ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(agentId)
+    .first<{ id: string }>();
+  return row?.id ?? null;
+}
+
 export async function finishRun(
   env: Env,
   runId: string,

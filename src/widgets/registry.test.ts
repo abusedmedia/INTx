@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   acceptWidgetReply,
+  choiceWidgetPrompt,
   isJsonObjectText,
   readWidgetReply,
   replyPlainText,
@@ -27,6 +28,8 @@ test("a selection widget is stored and named in the shared widget prompt", () =>
   assert.match(widgetPrompt(), /"select"/);
   assert.match(widgetPrompt(), /at most 5 options/);
   assert.match(widgetPrompt(), /more than 5 options/);
+  assert.ok(widgetPrompt().includes(choiceWidgetPrompt()));
+  assert.doesNotMatch(choiceWidgetPrompt(), /one JSON object and nothing else/);
   assert.doesNotMatch(widgetPrompt({ choices: false }), /"selection"/);
   assert.doesNotMatch(widgetPrompt({ choices: false }), /"select"/);
 });

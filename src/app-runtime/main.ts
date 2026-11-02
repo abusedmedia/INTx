@@ -1,0 +1,156 @@
+import "@mantine/core/styles.css";
+import "@mantine/dates/styles.css";
+import * as MantineCore from "@mantine/core";
+import * as MantineDates from "@mantine/dates";
+import dayjs from "dayjs";
+import customParseFormat from "dayjs/plugin/customParseFormat";
+import * as React from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { DEFAULT_ACCENT, isAccentColor, type AccentColor } from "../accent.ts";
+import { createIntxTheme } from "../client/theme/theme.ts";
+import { SelectWidget } from "../widgets/select/SelectWidget.tsx";
+import { SelectionWidget } from "../widgets/selection/SelectionWidget.tsx";
+import {
+  INTX_CALL,
+  INTX_CALL_AGENT,
+  INTX_CALL_TOOL,
+  isAppReplyMessage,
+  isInterfaceThemeMessage,
+  type InterfaceCallMessage,
+} from "./messages.ts";
+
+dayjs.extend(customParseFormat);
+
+const Mantine = { ...MantineDates, ...MantineCore };
+
+type RuntimeGlobals = typeof globalThis & {
+  React: typeof React;
+  Mantine: typeof Mantine;
+  intx: {
+    readonly input: Record<string, unknown> | null;
+    callTool: (name: string, args?: Record<string, unknown>) => Promise<string>;
+    callAgent: (agentId: string, input: string) => Promise<string>;
+    Selection: typeof SelectionWidget;
+    Select: typeof SelectWidget;
+  };
+  __INTX_INTERFACE__?: () => React.ReactNode;
+  __INTX_MOUNT__?: () => void;
+  __INTX_THEME__?: { accent?: string };
+  __INTX_INPUT__?: unknown;
+};
+
+const runtime = globalThis as RuntimeGlobals;
+const CALL_TIMEOUT_MS = 120_000;
+
+type PendingCall = {
+  resolve: (value: string) => void;
+  reject: (error: Error) => void;
+  timer: number;
+};
+
+const pending = new Map<string, PendingCall>();
+
+type BoundaryProps = { children?: React.ReactNode };
+type BoundaryState = { error: string };
+
+class InterfaceBoundary extends React.Component<BoundaryProps, BoundaryState> {
+  state: BoundaryState = { error: "" };
+
+  static getDerivedStateFromError(error: unknown): BoundaryState {
+    return { error: error instanceof Error ? error.message : "The app could not render." };
+  }
+
+  render() {
+    if (this.state.error) return React.createElement("p", null, this.state.error);
+    return this.props.children ?? null;
+  }
+}
+
+function readAccent(): AccentColor {
+  const value = runtime.__INTX_THEME__?.accent;
+  return value && isAccentColor(value) ? value : DEFAULT_ACCENT;
+}
+
+let root: Root | null = null;
+let rendered: { accent: AccentColor; component: unknown } | null = null;
+
+function mount() {
+  const Component = runtime.__INTX_INTERFACE__;
+  if (typeof Component !== "function") return;
+  const accent = readAccent();
+  if (rendered && rendered.accent === accent && rendered.component === Component) return;
+  const host = document.getElementById("root");
+  if (!host) return;
+  rendered = { accent, component: Component };
+  root ??= createRoot(host);
+  root.render(
+    React.createElement(
+      Mantine.MantineProvider,
+      { theme: createIntxTheme(accent), defaultColorScheme: "light" },
+      React.createElement(
+        Mantine.DatesProvider,
+        { settings: {} },
+        React.createElement(InterfaceBoundary, null, React.createElement(Component)),
+      ),
+    ),
+  );
+}
+
+function callParent(message: Omit<InterfaceCallMessage, "type" | "id">): Promise<string> {
+  const id = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      pending.delete(id);
+      reject(new Error("The call did not answer."));
+    }, CALL_TIMEOUT_MS);
+    pending.set(id, { resolve, reject, timer });
+    try {
+      window.parent.postMessage({ type: INTX_CALL, id, ...message }, "*");
+    } catch (error) {
+      pending.delete(id);
+      window.clearTimeout(timer);
+      reject(error instanceof Error ? error : new Error("The call could not be sent."));
+    }
+  });
+}
+
+runtime.React = React;
+runtime.Mantine = Mantine;
+function readInput(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+runtime.intx = {
+  get input() {
+    return readInput(runtime.__INTX_INPUT__);
+  },
+  callTool(name, args) {
+    return callParent({ kind: INTX_CALL_TOOL, name, args: args ?? {} });
+  },
+  callAgent(agentId, input) {
+    return callParent({ kind: INTX_CALL_AGENT, agentId, input });
+  },
+  Selection: SelectionWidget,
+  Select: SelectWidget,
+};
+runtime.__INTX_MOUNT__ = mount;
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent) return;
+  if (isInterfaceThemeMessage(event.data)) {
+    const accent = event.data.accent;
+    if (!isAccentColor(accent)) return;
+    runtime.__INTX_THEME__ = { accent };
+    mount();
+    return;
+  }
+  if (!isAppReplyMessage(event.data)) return;
+  const wait = pending.get(event.data.id);
+  if (!wait) return;
+  pending.delete(event.data.id);
+  window.clearTimeout(wait.timer);
+  if (typeof event.data.error === "string" && event.data.error) wait.reject(new Error(event.data.error));
+  else if (typeof event.data.result === "string") wait.resolve(event.data.result);
+  else wait.reject(new Error("The call did not answer."));
+});

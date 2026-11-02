@@ -1,7 +1,7 @@
 import { transform } from "sucrase";
 import { isToolKey } from "../../tools/select.ts";
 import type { ToolParameters, ToolProperty } from "../../tools/types.ts";
-import { widgetPrompt } from "../../widgets/registry.ts";
+import { choiceWidgetPrompt } from "../../widgets/registry.ts";
 
 export const MAX_CRAFTED_PROMPT = 2000;
 export const MAX_CRAFTED_MESSAGE = 4000;
@@ -148,7 +148,7 @@ export function craftedToolPrompt(): string {
     "Do not put a credential, token, or secret in the source.",
     "Example: {\"name\":\"Add\",\"description\":\"Adds two numbers. Use when the person asks for a sum. Returns the sum.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\",\"description\":\"First number.\"},\"b\":{\"type\":\"number\",\"description\":\"Second number.\"}},\"required\":[\"a\",\"b\"]},\"code\":\"export async function run(args) { return { sum: Number(args.a) + Number(args.b) }; }\"}",
     "When the person must choose before you can continue, the reply is a widget and nothing else.",
-    widgetPrompt(),
+    choiceWidgetPrompt(),
     "Use that widget reply only for the choice. Any other reply stays the tool JSON described above.",
   ].join("\n");
 }

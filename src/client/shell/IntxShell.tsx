@@ -20,6 +20,7 @@ import {
   IconActivity,
   IconApi,
   IconBook,
+  IconBrandGoogleDrive,
   IconBrandTrello,
   IconCloud,
   IconCode,
@@ -84,13 +85,13 @@ type InterfaceItem = {
 };
 
 type InterfaceShellProps = {
-  section: "interfaces";
+  section: "apps";
   user: ShellUser;
   admin: boolean;
   sections: AppSection[];
-  interfaces: InterfaceItem[];
+  apps: InterfaceItem[];
   loadingInterfaces: boolean;
-  selectedInterfaceId: string | null;
+  selectedAppId: string | null;
   onSelectInterface: (id: string | null) => void;
   onNewInterface: () => void;
   editing: boolean;
@@ -118,7 +119,7 @@ type SettingsShellProps = {
   children: ReactNode;
 };
 
-export type ToolListKind = "code" | "api" | "pg" | "mcp" | "dropbox" | "trello";
+export type ToolListKind = "code" | "api" | "pg" | "mcp" | "dropbox" | "drive" | "trello";
 
 const TOOL_KIND_ICON = {
   code: IconCode,
@@ -126,6 +127,7 @@ const TOOL_KIND_ICON = {
   pg: IconDatabase,
   mcp: IconPlugConnected,
   dropbox: IconCloud,
+  drive: IconBrandGoogleDrive,
   trello: IconBrandTrello,
 } as const;
 
@@ -155,7 +157,7 @@ type ToolsShellProps = {
 
 type TableItem = {
   id: string;
-  kind: "interface" | "agent";
+  kind: "app" | "agent";
   name: string;
   createdAt: string;
   ownerEmail: string;
@@ -207,9 +209,9 @@ type TablesShellProps = {
   sections: AppSection[];
   records: TableItem[];
   loadingRecords: boolean;
-  selectedInterfaceId: string | null;
+  selectedAppId: string | null;
   onSelectRecord: (recordKey: string) => void;
-  onDeleteRecord: (kind: "interface" | "agent", id: string) => void | Promise<void>;
+  onDeleteRecord: (kind: "app" | "agent", id: string) => void | Promise<void>;
   editing: boolean;
   children: ReactNode;
 };
@@ -251,7 +253,7 @@ type SectionShellProps = {
 };
 
 const HEADER_SECTIONS: { id: AppSection; label: string; href: string }[] = [
-  { id: "interfaces", label: "Apps", href: "/apps" },
+  { id: "apps", label: "Apps", href: "/apps" },
   { id: "agents", label: "Agents", href: "/agents" },
   { id: "skills", label: "Skills", href: "/skills" },
   { id: "tools", label: "Tools", href: "/tools" },
@@ -295,7 +297,7 @@ export function IntxShell(
   const { user, sections, section, children } = props;
   const extension = useExtension();
   const agentsProps = props.section === "agents" ? props : null;
-  const interfacesProps = props.section === "interfaces" ? props : null;
+  const appsProps = props.section === "apps" ? props : null;
   const toolsProps = props.section === "tools" ? props : null;
   const skillsProps = props.section === "skills" ? props : null;
   const tablesProps = props.section === "tables" ? props : null;
@@ -303,7 +305,7 @@ export function IntxShell(
   const activitiesProps = props.section === "activities" ? props : null;
   const showNav =
     agentsProps !== null ||
-    interfacesProps !== null ||
+    appsProps !== null ||
     toolsProps !== null ||
     skillsProps !== null ||
     tablesProps !== null ||
@@ -326,12 +328,12 @@ export function IntxShell(
   const [pendingDelete, setPendingDelete] = useState<{
     id: string;
     name: string;
-    recordKind: "interface" | "agent";
+    recordKind: "app" | "agent";
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [nameQuery, setNameQuery] = useState("");
   const agentItems = agentsProps ? sidebarItems(agentsProps.agents, nameQuery) : [];
-  const interfaceItems = interfacesProps ? sidebarItems(interfacesProps.interfaces, nameQuery) : [];
+  const interfaceItems = appsProps ? sidebarItems(appsProps.apps, nameQuery) : [];
   const toolItems = toolsProps ? sidebarItems(toolsProps.tools, nameQuery) : [];
   const skillItems = skillsProps ? sidebarItems(skillsProps.skills, nameQuery) : [];
   const tableItems = tablesProps ? sidebarItems(tablesProps.records, nameQuery) : [];
@@ -343,12 +345,12 @@ export function IntxShell(
         agentsProps.editing ? "No agents yet. Create one to start chatting." : "No agents yet.",
       )
     : null;
-  const interfaceNote = interfacesProps
+  const interfaceNote = appsProps
     ? sidebarStatus(
-        interfacesProps.loadingInterfaces,
-        interfacesProps.interfaces.length,
+        appsProps.loadingInterfaces,
+        appsProps.apps.length,
         interfaceItems.length,
-        interfacesProps.editing ? "No apps yet. Create one to start." : "No apps yet.",
+        appsProps.editing ? "No apps yet. Create one to start." : "No apps yet.",
       )
     : null;
   const toolNote = toolsProps
@@ -507,23 +509,23 @@ export function IntxShell(
       </AppShell.Navbar>
       ) : null}
 
-      {interfacesProps ? (
+      {appsProps ? (
         <AppShell.Navbar className="intx-navbar" p={8}>
           <Stack gap={4} h="100%">
-            {interfacesProps.editing ? (
+            {appsProps.editing ? (
               <NavLink
                 className="intx-navlink"
                 label="New app"
                 leftSection={<IconPlus size={18} stroke={1.5} />}
                 onClick={() => {
                   closeNavIfMobile();
-                  interfacesProps.onNewInterface();
+                  appsProps.onNewInterface();
                 }}
               />
             ) : null}
             <NameFilter value={nameQuery} onChange={setNameQuery} />
             <ScrollArea flex={1} type="auto" offsetScrollbars>
-              {interfacesProps.loadingInterfaces ? (
+              {appsProps.loadingInterfaces ? (
                 <Center py="md">
                   <Loader size="sm" />
                 </Center>
@@ -547,10 +549,10 @@ export function IntxShell(
                       <IconLayout size={18} stroke={1.5} />
                     )
                   }
-                  active={item.id === interfacesProps.selectedInterfaceId}
+                  active={item.id === appsProps.selectedAppId}
                   onClick={() => {
                     closeNavIfMobile();
-                    interfacesProps.onSelectInterface(item.id);
+                    appsProps.onSelectInterface(item.id);
                   }}
                 />
               ))}
@@ -563,7 +565,7 @@ export function IntxShell(
         <AppShell.Navbar className="intx-navbar" p={8}>
           <Stack gap={4} h="100%">
             {toolsProps.editing ? (
-              <Menu position="bottom-start" width={220}>
+              <Menu position="bottom-start" width={260}>
                 <Menu.Target>
                   <NavLink className="intx-navlink" label="New tool" leftSection={<IconPlus size={18} stroke={1.5} />} />
                 </Menu.Target>
@@ -575,7 +577,7 @@ export function IntxShell(
                       toolsProps.onNewTool();
                     }}
                   >
-                    New Code Tool
+                    Code
                   </Menu.Item>
                   <Menu.Item
                     leftSection={<IconApi size={16} stroke={1.5} />}
@@ -584,7 +586,7 @@ export function IntxShell(
                       toolsProps.onNewInstance("http_request");
                     }}
                   >
-                    New API Tool
+                    API Request
                   </Menu.Item>
                   <Menu.Item
                     leftSection={<IconDatabase size={16} stroke={1.5} />}
@@ -593,7 +595,7 @@ export function IntxShell(
                       toolsProps.onNewInstance("postgres");
                     }}
                   >
-                    New PG Tool
+                    PostGres Connection
                   </Menu.Item>
                   <Menu.Item
                     leftSection={<IconPlugConnected size={16} stroke={1.5} />}
@@ -602,7 +604,7 @@ export function IntxShell(
                       toolsProps.onNewInstance(MCP_PLUGIN_KEY);
                     }}
                   >
-                    New MCP Tool
+                    MCP Connection
                   </Menu.Item>
                   <Menu.Item
                     leftSection={<IconCloud size={16} stroke={1.5} />}
@@ -611,7 +613,7 @@ export function IntxShell(
                       toolsProps.onNewInstance("dropbox");
                     }}
                   >
-                    New Dropbox Tool
+                    DropBox Connection
                   </Menu.Item>
                   <Menu.Item
                     leftSection={<IconBrandTrello size={16} stroke={1.5} />}
@@ -620,7 +622,16 @@ export function IntxShell(
                       toolsProps.onNewInstance("trello");
                     }}
                   >
-                    New Trello Tool
+                    Trello Connection
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconBrandGoogleDrive size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance("drive");
+                    }}
+                  >
+                    Google Drive Connection
                   </Menu.Item>
                 </Menu.Dropdown>
               </Menu>
@@ -749,7 +760,7 @@ export function IntxShell(
                   label={record.name}
                   description={tableRecordNote(record)}
                   leftSection={<IconTable size={18} stroke={1.5} />}
-                  active={`${record.kind}:${record.id}` === tablesProps.selectedInterfaceId}
+                  active={`${record.kind}:${record.id}` === tablesProps.selectedAppId}
                   onClick={() => {
                     closeNavIfMobile();
                     tablesProps.onSelectRecord(`${record.kind}:${record.id}`);

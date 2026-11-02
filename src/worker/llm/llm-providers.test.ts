@@ -12,7 +12,7 @@ import {
   parseModelRefKey,
   parseStoredAllowed,
   resolveAgentModel,
-  resolveInterfaceModel,
+  resolveAppModel,
 } from "../../llm-providers.ts";
 
 test("accepts the built-in providers", () => {
@@ -104,13 +104,13 @@ test("offers every ready provider and keeps the agent model", () => {
     model: "gpt-4o",
   });
   assert.equal(resolveAgentModel(offers, { provider: "openai", model: "gone" }, "@cf/default"), null);
-  assert.deepEqual(resolveInterfaceModel(offers, null, "@cf/default"), initial);
+  assert.deepEqual(resolveAppModel(offers, null, "@cf/default"), initial);
   assert.deepEqual(
-    resolveInterfaceModel(offers, { provider: "openai", model: "gpt-4o" }, "@cf/default"),
+    resolveAppModel(offers, { provider: "openai", model: "gpt-4o" }, "@cf/default"),
     { provider: "openai", model: "gpt-4o" },
   );
   assert.deepEqual(
-    resolveInterfaceModel(offers, { provider: "openai", model: "gone" }, "@cf/default"),
+    resolveAppModel(offers, { provider: "openai", model: "gone" }, "@cf/default"),
     initial,
   );
 });

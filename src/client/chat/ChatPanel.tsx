@@ -14,7 +14,7 @@ import {
   Text,
   UnstyledButton,
 } from "@mantine/core";
-import { IconCheck, IconChevronRight, IconCopy, IconGitFork, IconMicrophone, IconTool, IconX } from "@tabler/icons-react";
+import { IconCheck, IconChevronRight, IconCopy, IconGitFork, IconMicrophone, IconPencil, IconTool, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { slashSkills } from "../../worker/skills/skills";
 import { api } from "../api";
@@ -28,7 +28,7 @@ import { readSelectionModel, selectionValuesForText, type SelectionModel } from 
 import { SelectionWidget } from "../../widgets/selection/SelectionWidget";
 import { SELECTION_WIDGET } from "../../widgets/selection/widget";
 import { TextWidget } from "../../widgets/text/TextWidget";
-import { InterfaceReply } from "./InterfaceReply";
+import { AppReply } from "./AppReply";
 import { ChatMessageText, MentionTextarea } from "./MentionTextarea";
 import type { MentionItem } from "./mentions";
 import { clipboardImages, pasteImageError } from "./paste-image";
@@ -65,6 +65,8 @@ type ChatPanelProps = {
   busy: boolean;
   activity?: ChatActivity | null;
   onSend: (content: string) => Promise<void>;
+  onEdit?: (messageId: string, content: string) => Promise<void>;
+  onStop?: () => Promise<void>;
   onFork?: (messageId: string) => Promise<void>;
   onClear?: () => Promise<void>;
   onError: (message: string | null) => void;
@@ -72,7 +74,7 @@ type ChatPanelProps = {
   emptyLabel?: string;
   emptyPicture?: "agent" | "interface";
   useSkills?: boolean;
-  useInterfaces?: boolean;
+  useApps?: boolean;
 };
 
 export function ChatPanel({
@@ -81,6 +83,8 @@ export function ChatPanel({
   busy,
   activity = null,
   onSend,
+  onEdit,
+  onStop,
   onFork,
   onClear,
   onError,
@@ -88,11 +92,15 @@ export function ChatPanel({
   emptyLabel = "Send a message to start the conversation.",
   emptyPicture,
   useSkills = false,
-  useInterfaces = false,
+  useApps = false,
 }: ChatPanelProps) {
   const [skillMentions, setSkillMentions] = useState<MentionItem[]>([]);
-  const [interfaceMentions, setInterfaceMentions] = useState<MentionItem[]>([]);
+  const [appMentions, setAppMentions] = useState<MentionItem[]>([]);
   const [draft, setDraft] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [pasted, setPasted] = useState<PastedImage[]>([]);
   const [now, setNow] = useState(() => Date.now());
   const [recording, setRecording] = useState(false);
@@ -142,13 +150,13 @@ export function ChatPanel({
   }, [useSkills]);
 
   useEffect(() => {
-    if (!useInterfaces) return;
+    if (!useApps) return;
     let cancel = false;
-    api<{ interfaces: { id: string; name: string; kind?: string; role?: string }[] }>("/api/interfaces")
+    api<{ apps: { id: string; name: string; kind?: string; role?: string }[] }>("/api/apps")
       .then((body) => {
         if (!cancel) {
-          setInterfaceMentions(
-            body.interfaces.map((item) => ({
+          setAppMentions(
+            body.apps.map((item) => ({
               id: item.id,
               label: item.name,
               note: item.kind === "code" ? "Built in" : item.role === "member" ? "Shared" : undefined,
@@ -157,12 +165,12 @@ export function ChatPanel({
         }
       })
       .catch(() => {
-        if (!cancel) setInterfaceMentions([]);
+        if (!cancel) setAppMentions([]);
       });
     return () => {
       cancel = true;
     };
-  }, [useInterfaces]);
+  }, [useApps]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -173,6 +181,14 @@ export function ChatPanel({
     if (clearingRef.current) return;
     if (busy || messages.length === 0) setConfirmingClear(false);
   }, [busy, messages.length]);
+
+  useEffect(() => {
+    if (!editingId || savingEdit) return;
+    if (!messages.some((message) => message.id === editingId)) {
+      setEditingId(null);
+      setEditDraft("");
+    }
+  }, [messages, editingId, savingEdit]);
 
   useEffect(
     () => () => {
@@ -298,6 +314,48 @@ export function ChatPanel({
     await sendContent(draft);
   }
 
+  function startEdit(message: ChatMessage) {
+    if (!onEdit || busy || savingEdit || recording || dictating) return;
+    setEditingId(message.id);
+    setEditDraft(message.content);
+  }
+
+  function cancelEdit() {
+    if (savingEdit) return;
+    setEditingId(null);
+    setEditDraft("");
+  }
+
+  async function submitEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!onEdit || !editingId || busyRef.current || savingEdit) return;
+    const content = editDraft.trim();
+    if (!content) return;
+    setSavingEdit(true);
+    try {
+      await onEdit(editingId, content);
+      setEditingId(null);
+      setEditDraft("");
+    } catch {
+      // The page reports the error and leaves this draft in place.
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function stopSubmit() {
+    if (!onStop || stopping) return;
+    setStopping(true);
+    onError(null);
+    try {
+      await onStop();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "The message could not be stopped.");
+    } finally {
+      setStopping(false);
+    }
+  }
+
   async function clearMessages() {
     if (!onClear || clearingRef.current) return;
     clearingRef.current = true;
@@ -332,11 +390,13 @@ export function ChatPanel({
           </Text>
         ) : null}
         <Stack gap="sm">
-          {messages.map((message, index) => (
+          {messages.map((message, index) => {
+            const editing = editingId === message.id;
+            return (
             <Group key={message.id} justify={message.role === "user" ? "flex-end" : "flex-start"}>
               <Stack
                 gap={6}
-                className={isInterfaceReply(message) ? "intx-bubble intx-bubble--interface" : "intx-bubble"}
+                className={`${isAppReply(message) ? "intx-bubble intx-bubble--interface" : "intx-bubble"}${editing ? " intx-bubble--editing" : ""}`}
               >
                 {message.role === "assistant" ? <ChatThought thought={message.thought ?? ""} /> : null}
                 {message.role === "assistant" ? <ChatSteps steps={message.steps ?? []} /> : null}
@@ -347,14 +407,53 @@ export function ChatPanel({
                   bg={message.role === "user" ? "var(--mantine-primary-color-0)" : "white"}
                   style={message.role === "user" ? { borderColor: "var(--mantine-primary-color-2)" } : undefined}
                 >
+                  {editing ? (
+                    <form
+                      aria-label="Edit message"
+                      onSubmit={(event) => void submitEdit(event)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape" || savingEdit) return;
+                        event.preventDefault();
+                        cancelEdit();
+                      }}
+                    >
+                      <Stack gap="xs">
+                        <MentionTextarea
+                          value={editDraft}
+                          onChange={setEditDraft}
+                          placeholder="Edit message"
+                          disabled={busy || savingEdit}
+                          autoFocus
+                          skills={useSkills ? skillMentions : undefined}
+                          apps={useApps ? appMentions : undefined}
+                        />
+                        <Group justify="flex-end" gap="xs">
+                          <Button
+                            type="button"
+                            variant="subtle"
+                            color="gray"
+                            size="xs"
+                            disabled={savingEdit}
+                            onClick={cancelEdit}
+                          >
+                            Cancel
+                          </Button>
+                          <Button type="submit" size="xs" loading={savingEdit} disabled={busy || !editDraft.trim()}>
+                            Send
+                          </Button>
+                        </Group>
+                      </Stack>
+                    </form>
+                  ) : (
                   <MessageBody
                     message={message}
                     skills={useSkills ? skillMentions : undefined}
-                    interfaces={useInterfaces ? interfaceMentions : undefined}
+                    apps={useApps ? appMentions : undefined}
                     disabled={busy}
                     answered={messages[index + 1]?.role === "user" ? messages[index + 1]?.content : undefined}
                     onSelect={(choice) => void sendContent(choice)}
                   />
+                  )}
                 </Paper>
                 {message.role === "assistant" ? (
                   <MessageActions
@@ -364,9 +463,34 @@ export function ChatPanel({
                     onError={onError}
                   />
                 ) : null}
+                {message.role === "user" && onEdit && !editing ? (
+                  <Box className="intx-message-actions intx-message-actions--end">
+                    <Group
+                      className="intx-message-actions-inner"
+                      gap={6}
+                      wrap="nowrap"
+                      align="center"
+                      role="group"
+                      aria-label="Message actions"
+                    >
+                      <ActionIcon
+                        type="button"
+                        variant="subtle"
+                        color="gray"
+                        size="sm"
+                        aria-label="Edit message"
+                        disabled={busy || recording || dictating}
+                        onClick={() => startEdit(message)}
+                      >
+                        <IconPencil size={15} stroke={1.5} />
+                      </ActionIcon>
+                    </Group>
+                  </Box>
+                ) : null}
               </Stack>
             </Group>
-          ))}
+            );
+          })}
           {live ? (
             <LiveTurn activity={live} />
           ) : waiting ? (
@@ -420,7 +544,7 @@ export function ChatPanel({
             placeholder={placeholder}
             disabled={busy || dictating}
             skills={useSkills ? skillMentions : undefined}
-            interfaces={useInterfaces ? interfaceMentions : undefined}
+            apps={useApps ? appMentions : undefined}
           />
           <Group justify="space-between" align="center" wrap="wrap" gap="sm">
             <Group gap="sm" align="center">
@@ -469,20 +593,27 @@ export function ChatPanel({
               ) : null}
             </Group>
             <Group gap="sm">
-              <Button
+              <ActionIcon
                 type="button"
                 variant={recording ? "filled" : "default"}
                 color={recording ? "red" : "gray"}
+                size="input-sm"
                 loading={dictating}
                 disabled={busy}
-                leftSection={<IconMicrophone size={16} stroke={1.5} />}
+                aria-label={recording ? "Stop dictation" : "Dictate"}
                 onClick={() => void toggleDictate()}
               >
-                {recording ? "Stop" : "Dictate"}
-              </Button>
-              <Button type="submit" disabled={busy || dictating || recording || !draft.trim()}>
-                Send
-              </Button>
+                <IconMicrophone size={16} stroke={1.5} />
+              </ActionIcon>
+              {busy && onStop ? (
+                <Button type="button" variant="default" loading={stopping} onClick={() => void stopSubmit()}>
+                  Stop
+                </Button>
+              ) : (
+                <Button type="submit" disabled={busy || dictating || recording || !draft.trim()}>
+                  Send
+                </Button>
+              )}
             </Group>
           </Group>
         </Stack>
@@ -589,21 +720,21 @@ function MessageActions({
   );
 }
 
-function isInterfaceReply(message: ChatMessage): boolean {
+function isAppReply(message: ChatMessage): boolean {
   return message.role === "assistant" && readWidgetReply(message.content)?.type === "app";
 }
 
 function MessageBody({
   message,
   skills,
-  interfaces,
+  apps,
   disabled,
   answered,
   onSelect,
 }: {
   message: ChatMessage;
   skills?: MentionItem[];
-  interfaces?: MentionItem[];
+  apps?: MentionItem[];
   disabled?: boolean;
   answered?: string;
   onSelect?: (labels: string) => void;
@@ -619,7 +750,7 @@ function MessageBody({
   if (message.role === "assistant") {
     const reply = readWidgetReply(message.content);
     if (reply?.type === "app" && typeof reply.content === "string") {
-      return <InterfaceReply interfaceId={reply.content} input={reply.input ?? null} />;
+      return <AppReply appId={reply.content} input={reply.input ?? null} />;
     }
     const selection = reply?.type === SELECTION_WIDGET ? readSelectionModel(reply.content) : null;
     if (selection) return renderChoice(SelectionWidget, selection);
@@ -629,7 +760,7 @@ function MessageBody({
     if (widget) return widget;
     if (!isJsonObjectText(message.content)) return <TextWidget content={message.content} />;
   }
-  return <ChatMessageText content={message.content} skills={skills} interfaces={interfaces} />;
+  return <ChatMessageText content={message.content} skills={skills} apps={apps} />;
 }
 
 function LiveTurn({ activity }: { activity: ChatActivity }) {

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { mountAccessRoutes } from "./access/access-http";
-import { mountInterfaceRoutes } from "./interfaces/interface-http";
+import { mountAppRoutes } from "./apps/apps-http";
 import { mountActivityRoutes } from "./activities/activities-http";
 import { mountSkillRoutes } from "./skills/skills-http";
 import { parseAdminEmails } from "./auth/admins";
@@ -25,7 +25,8 @@ import {
   userIsAdmin,
   type AppEnv,
 } from "./auth/auth";
-import { acceptChatTurn, clearChatMessages, listChatMessages } from "./chat/chat";
+import { acceptChatTurn, clearChatMessages, listChatMessages, stopChatTurn } from "./chat/chat";
+import { editMessageId } from "./chat/edit-message";
 import { forkAgentChat } from "./agents/fork-agent";
 import { transcribeAudio } from "./chat/dictate";
 import { MAX_CRAFTED_MESSAGE } from "./tools/crafted-source";
@@ -65,18 +66,18 @@ import { readResponseModel, schemaText } from "../response-model.ts";
 import { readAccent, writeAccent } from "./settings/accent-store";
 import { readGuestAccess, writeGuestAccess } from "./access/invitations-db";
 import {
-  readInterfaceModel,
+  readAppModel,
   readLlmOffers,
   readLlmPublic,
-  resolveStoredInterfaceModel,
-  writeInterfaceModel,
+  resolveStoredAppModel,
+  writeAppModel,
   writeLlmSettings,
 } from "./llm/llm-config";
 import { saveAndSyncTriggers } from "./triggers/trigger-settings";
 import { readTriggerRow, readTriggers, rotateApiToken } from "./triggers/triggers-db";
 import { editingForUser, sectionsForUser } from "./access/groups-db";
 import { listCodeApps } from "../apps/index.ts";
-import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./interfaces/interface-store";
+import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./apps/app-store";
 import { editSection, sectionForPath } from "./access/sections";
 import { isToolKey } from "../tools/select.ts";
 import { mountMcpRoutes } from "./mcp/mcp";
@@ -113,7 +114,7 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 mountAccessRoutes(app);
-mountInterfaceRoutes(app);
+mountAppRoutes(app);
 mountActivityRoutes(app);
 mountSkillRoutes(app);
 
@@ -161,7 +162,7 @@ app.post("/api/agents", async (c) => {
   if (name.length > 80) {
     return c.json({ error: "Name the agent in 80 characters or fewer." }, 400);
   }
-  const initial = await resolveStoredInterfaceModel(c.env);
+  const initial = await resolveStoredAppModel(c.env);
   const agent = await createAgent(
     c.env,
     user.id,
@@ -461,10 +462,24 @@ app.post("/api/agents/:agentId/messages", async (c) => {
   const access = await getAgentAccess(c.env, user.id, agentId);
   if (!access) return c.json({ error: "Agent not found." }, 404);
 
-  const body = await c.req.json<{ content?: string }>();
-  const accepted = await acceptChatTurn(c.env, user.id, agentId, body.content ?? "");
+  const body = await c.req.json<{ content?: string; messageId?: unknown }>();
+  const edit = editMessageId(body.messageId);
+  if (edit && typeof edit !== "string") return c.json({ error: edit.error }, 400);
+  const accepted = await acceptChatTurn(c.env, user.id, agentId, body.content ?? "", edit ?? undefined);
   if ("error" in accepted) return c.json({ error: accepted.error }, accepted.status);
+  if (c.req.raw.signal.aborted) {
+    await stopChatTurn(c.env, user.id, agentId);
+    return c.json({ error: "Stopped." }, 400);
+  }
   return c.json({ messages: accepted.messages, running: true }, 202);
+});
+
+app.post("/api/agents/:agentId/stop", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const stopped = await stopChatTurn(c.env, user.id, agentId);
+  if ("error" in stopped) return c.json({ error: stopped.error }, stopped.status);
+  return c.json({ messages: stopped.messages, running: false });
 });
 
 app.get("/api/admin/tools", async (c) => {
@@ -643,17 +658,19 @@ app.get("/api/admin/tools/:key/mcp", async (c) => {
 app.post("/api/admin/tools/:key/messages", async (c) => {
   const key = c.req.param("key");
   if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
-  const body = await c.req.json<{ content?: unknown }>().catch(() => null);
+  const body = await c.req.json<{ content?: unknown; messageId?: unknown }>().catch(() => null);
   const content = body && typeof body.content === "string" ? body.content.trim() : "";
   if (content.length < 1 || content.length > MAX_CRAFTED_MESSAGE) {
     return c.json({ error: `Write a message of ${MAX_CRAFTED_MESSAGE} characters or fewer.` }, 400);
   }
-  const turned = await replyToolBuilder(c.env, key, content);
+  const edit = editMessageId(body?.messageId);
+  if (edit && typeof edit !== "string") return c.json({ error: edit.error }, 400);
+  const turned = await replyToolBuilder(c.env, key, content, edit ?? undefined, c.req.raw.signal);
   if ("error" in turned) {
     const status = turned.error === "That tool is not on this deployment." ? 404 : 400;
     return c.json({ error: turned.error }, status);
   }
-  const saved = await readCraftedTurn(c.env, key);
+  const saved = (await readCraftedTurn(c.env, key)) ?? (await readFollowupTurn(c.env, key));
   if (!saved) return c.json({ error: "That tool is not on this deployment." }, 404);
   return c.json(saved);
 });
@@ -683,7 +700,7 @@ app.get("/api/admin/settings", async (c) => {
     accent: await readAccent(c.env),
     guestAccess: await readGuestAccess(c.env),
     llm: await readLlmPublic(c.env),
-    interfaceModel: await readInterfaceModel(c.env),
+    appModel: await readAppModel(c.env),
   });
 });
 
@@ -692,7 +709,7 @@ app.put("/api/admin/settings", async (c) => {
     accent?: string;
     guestAccess?: boolean;
     llm?: { provider?: string; model?: string; models?: string[] };
-    interfaceModel?: { provider?: string; model?: string };
+    appModel?: { provider?: string; model?: string };
   }>();
   if (body.accent !== undefined) {
     if (!isAccentColor(body.accent)) {
@@ -716,20 +733,20 @@ app.put("/api/admin/settings", async (c) => {
     });
     if (error) return c.json({ error }, 400);
   }
-  if (body.interfaceModel !== undefined) {
-    const provider = body.interfaceModel.provider ?? "";
-    const model = (body.interfaceModel.model ?? "").trim();
+  if (body.appModel !== undefined) {
+    const provider = body.appModel.provider ?? "";
+    const model = (body.appModel.model ?? "").trim();
     if (!isLlmProviderId(provider) || !model) {
       return c.json({ error: "Choose a model from the ones this deployment offers." }, 400);
     }
-    const error = await writeInterfaceModel(c.env, { provider, model });
+    const error = await writeAppModel(c.env, { provider, model });
     if (error) return c.json({ error }, 400);
   }
   return c.json({
     accent: await readAccent(c.env),
     guestAccess: await readGuestAccess(c.env),
     llm: await readLlmPublic(c.env),
-    interfaceModel: await readInterfaceModel(c.env),
+    appModel: await readAppModel(c.env),
   });
 });
 

@@ -35,7 +35,7 @@ import {
   toolGrantError,
   widgetGrantError,
 } from "./groups";
-import { interfaceIdsExist, listDeploymentInterfaces } from "../interfaces/interfaces-db";
+import { appIdsExist, listDeploymentInterfaces } from "../apps/apps-db";
 import { parseSectionList } from "./sections";
 import { normalizeEmail, parseInvitationKind } from "./invitations";
 import { acceptInvitation, createInvitation, listInvitations, revokeInvitation } from "./invitations-db";
@@ -247,7 +247,7 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       if (!selected) return c.json({ error: "Choose apps from this deployment." }, 400);
       const codeIds = new Set(listCodeApps().map((app) => app.id));
       const recordIds = selected.filter((id) => !codeIds.has(id));
-      if (!(await interfaceIdsExist(c.env, recordIds))) {
+      if (!(await appIdsExist(c.env, recordIds))) {
         return c.json({ error: "Choose apps from this deployment." }, 400);
       }
       await replaceGroupAppIds(c.env, groupId, selected);

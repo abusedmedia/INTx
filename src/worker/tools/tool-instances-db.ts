@@ -74,7 +74,7 @@ export async function writeToolInstance(
   try {
     await env.DB.batch([
       env.DB.prepare("UPDATE agent_tools SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
-      env.DB.prepare("UPDATE interface_tools SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
+      env.DB.prepare("UPDATE app_tools SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
       env.DB.prepare("UPDATE group_tools SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
       env.DB.prepare("UPDATE tool_followups SET key = ? WHERE key = ?").bind(next.key, key),
       env.DB.prepare("UPDATE crafted_tool_messages SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
@@ -110,7 +110,7 @@ export async function deleteToolInstanceRow(env: Env, key: string): Promise<bool
   if (!existing) return false;
   await env.DB.batch([
     env.DB.prepare("DELETE FROM agent_tools WHERE tool_key = ?").bind(key),
-    env.DB.prepare("DELETE FROM interface_tools WHERE tool_key = ?").bind(key),
+    env.DB.prepare("DELETE FROM app_tools WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM group_tools WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM tool_followups WHERE key = ?").bind(key),
     env.DB.prepare("DELETE FROM crafted_tool_messages WHERE tool_key = ?").bind(key),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compileInterfaceSource } from "../worker/interfaces/interface-compile.ts";
+import { compileInterfaceSource } from "../worker/apps/app-compile.ts";
 import { readCodeApp } from "./read.ts";
 import welcome from "./welcome/app.ts";
 

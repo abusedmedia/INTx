@@ -6,13 +6,13 @@ export default defineConfig({
     "process.env.NODE_ENV": JSON.stringify("development"),
   },
   build: {
-    outDir: "public/interface-runtime",
+    outDir: "public/app-runtime",
     emptyOutDir: true,
     sourcemap: false,
     cssCodeSplit: false,
     chunkSizeWarningLimit: 1400,
     rollupOptions: {
-      input: "src/interface-runtime/main.ts",
+      input: "src/app-runtime/main.ts",
       treeshake: false,
       onwarn(warning, warn) {
         if (warning.code === "MODULE_LEVEL_DIRECTIVE") return;
@@ -20,10 +20,10 @@ export default defineConfig({
       },
       output: {
         format: "iife",
-        name: "IntxInterfaceRuntime",
-        entryFileNames: "interface-runtime.js",
+        name: "IntxAppRuntime",
+        entryFileNames: "app-runtime.js",
         inlineDynamicImports: true,
-        assetFileNames: "interface-runtime[extname]",
+        assetFileNames: "app-runtime[extname]",
       },
     },
   },

@@ -14,3 +14,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
+
+export function wasAborted(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}

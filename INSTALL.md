@@ -50,6 +50,6 @@ npx wrangler secret put OPENAI_API_KEY
 npx wrangler secret put ANTHROPIC_API_KEY
 ```
 
-Leave a provider unset to keep it off. A PG tool names a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`. An API tool names secrets that start with `HTTP_`. A code tool names secrets that start with `TOOL_`. An MCP server names a secret that starts with `MCP_` when the server asks for a bearer token. A Dropbox tool names an app key, an app secret, and a refresh token. Each name starts with `DROPBOX_`. A Trello tool names an API key and a token. Each name starts with `TRELLO_`. Add each of those names to `secrets.required` in `wrangler.jsonc` before you set it.
+Leave a provider unset to keep it off. A PG tool names a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`. An API tool names secrets that start with `HTTP_`. A code tool names secrets that start with `TOOL_`. An MCP server names a secret that starts with `MCP_` when the server asks for a bearer token. A Dropbox tool names an app key, an app secret, and a refresh token. Each name starts with `DROPBOX_`. A Google Drive tool names a client id, a client secret, and a refresh token. Each name starts with `DRIVE_`. A Trello tool names an API key and a token. Each name starts with `TRELLO_`. Add each of those names to `secrets.required` in `wrangler.jsonc` before you set it.
 
 Open the printed `*.workers.dev` URL and sign in with a Google account listed as a test user.

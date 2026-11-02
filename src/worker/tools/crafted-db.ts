@@ -155,6 +155,7 @@ export type CommitCraftedTurnInput = {
   assistantContent: string;
   changed: boolean;
   draft: CraftedDraft | null;
+  dropIds?: readonly string[];
 };
 
 export async function commitCraftedTurn(
@@ -170,6 +171,7 @@ export async function commitCraftedTurn(
   const userId = crypto.randomUUID();
   const assistantId = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [
+    ...messageDeletes(env, key, input.dropIds ?? []),
     env.DB.prepare(
       `INSERT INTO crafted_tool_messages (id, tool_key, role, content, created_at)
        VALUES (?, ?, 'user', ?, ?)`,
@@ -203,12 +205,18 @@ export async function commitCraftedTurn(
   return readCraftedTool(env, key);
 }
 
+function messageDeletes(env: Env, key: string, ids: readonly string[]): D1PreparedStatement[] {
+  return ids.map((id) =>
+    env.DB.prepare("DELETE FROM crafted_tool_messages WHERE tool_key = ? AND id = ?").bind(key, id),
+  );
+}
+
 export async function deleteCraftedToolRow(env: Env, key: string): Promise<boolean> {
   const existing = await env.DB.prepare("SELECT key FROM crafted_tools WHERE key = ?").bind(key).first<{ key: string }>();
   if (!existing) return false;
   await env.DB.batch([
     env.DB.prepare("DELETE FROM agent_tools WHERE tool_key = ?").bind(key),
-    env.DB.prepare("DELETE FROM interface_tools WHERE tool_key = ?").bind(key),
+    env.DB.prepare("DELETE FROM app_tools WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM group_tools WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM crafted_tool_messages WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM tool_triggers WHERE tool_key = ?").bind(key),

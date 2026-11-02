@@ -33,7 +33,7 @@ export async function completeText(
   env: Env,
   messages: LlmTurnMessage[],
   agent?: { provider: string; model: string } | null,
-  options?: { maxTokens?: number },
+  options?: { maxTokens?: number; signal?: AbortSignal },
 ): Promise<string> {
   const result = await completeLlm(env, messages, [], agent, options);
   return result.text;
@@ -44,11 +44,12 @@ export async function completeLlm(
   messages: LlmTurnMessage[],
   tools: LlmTool[],
   agent?: { provider: string; model: string } | null,
-  options?: { maxTokens?: number; responseSchema?: ResponseSchema; onUpdate?: (update: LlmUpdate) => void },
+  options?: { maxTokens?: number; responseSchema?: ResponseSchema; onUpdate?: (update: LlmUpdate) => void; signal?: AbortSignal },
 ): Promise<LlmCompletion> {
   const maxTokens = options?.maxTokens ?? MAX_TOKENS;
   const schema = options?.responseSchema;
   const onUpdate = options?.onUpdate;
+  const signal = options?.signal;
   const config = await readLlmRuntime(env, agent ?? { provider: "", model: "" });
   if (config.provider !== "cloudflare" && !config.apiKey) {
     const secret = llmProviderSecret(config.provider);
@@ -56,12 +57,12 @@ export async function completeLlm(
   }
   const run = (responseSchema?: ResponseSchema) => {
     if (config.provider === "openai") {
-      return completeOpenAi(config, messages, tools, maxTokens, responseSchema, onUpdate);
+      return completeOpenAi(config, messages, tools, maxTokens, responseSchema, onUpdate, signal);
     }
     if (config.provider === "anthropic") {
-      return completeAnthropic(config, messages, tools, true, maxTokens, responseSchema, onUpdate);
+      return completeAnthropic(config, messages, tools, true, maxTokens, responseSchema, onUpdate, signal);
     }
-    return completeCloudflare(env, config.model, messages, tools, maxTokens, responseSchema, onUpdate);
+    return completeCloudflare(env, config.model, messages, tools, maxTokens, responseSchema, onUpdate, signal);
   };
   try {
     return await run(schema);
@@ -84,6 +85,7 @@ async function completeCloudflare(
   maxTokens = MAX_TOKENS,
   schema?: ResponseSchema,
   onUpdate?: (update: LlmUpdate) => void,
+  signal?: AbortSignal,
 ): Promise<LlmCompletion> {
   const input = {
     messages: messages.flatMap(toCloudflareMessage),
@@ -92,7 +94,7 @@ async function completeCloudflare(
     ...(onUpdate ? { stream: true } : {}),
     max_tokens: maxTokens,
   };
-  const result = await env.AI.run(model as keyof AiModels, input);
+  const result = await untilStopped(env.AI.run(model as keyof AiModels, input), signal);
   const source = onUpdate ? streamSource(result) : null;
   if (source) {
     const streamed = await readCloudflareStream(source, (thought) => onUpdate?.({ thought }));
@@ -117,6 +119,31 @@ function textOf(value: unknown): string {
   return "";
 }
 
+function untilStopped<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) {
+    void work.catch(() => undefined);
+    return Promise.reject(new DOMException("Stopped.", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const fail = () => {
+      void work.catch(() => undefined);
+      reject(new DOMException("Stopped.", "AbortError"));
+    };
+    signal.addEventListener("abort", fail, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", fail);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", fail);
+        reject(error);
+      },
+    );
+  });
+}
+
 function toCloudflareMessage(message: LlmTurnMessage): RoleScopedChatInput[] {
   if (message.role === "tool") {
     return [{ role: "tool", name: message.name, content: message.content }];
@@ -137,15 +164,16 @@ async function completeOpenAi(
   maxTokens = MAX_TOKENS,
   schema?: ResponseSchema,
   onUpdate?: (update: LlmUpdate) => void,
+  signal?: AbortSignal,
 ): Promise<LlmCompletion> {
   const continued = messages.some((message) => messageReplay(message)?.api === "openai");
-  if (continued) return completeOpenAiResponses(config, messages, tools, maxTokens, schema, onUpdate);
+  if (continued) return completeOpenAiResponses(config, messages, tools, maxTokens, schema, onUpdate, signal);
   try {
-    return await completeOpenAiResponses(config, messages, tools, maxTokens, schema, onUpdate);
+    return await completeOpenAiResponses(config, messages, tools, maxTokens, schema, onUpdate, signal);
   } catch (error) {
     if (!(error instanceof ResponsesUnsupported)) throw error;
   }
-  return completeOpenAiChat(config, messages, tools, maxTokens, schema);
+  return completeOpenAiChat(config, messages, tools, maxTokens, schema, signal);
 }
 
 class ResponsesUnsupported extends Error {}
@@ -157,13 +185,14 @@ async function completeOpenAiResponses(
   maxTokens = MAX_TOKENS,
   schema?: ResponseSchema,
   onUpdate?: (update: LlmUpdate) => void,
+  signal?: AbortSignal,
 ): Promise<LlmCompletion> {
   try {
-    return await requestOpenAiResponses(config, messages, tools, maxTokens, schema, Boolean(onUpdate), onUpdate);
+    return await requestOpenAiResponses(config, messages, tools, maxTokens, schema, Boolean(onUpdate), onUpdate, signal);
   } catch (error) {
     if (!(error instanceof ResponsesUnsupported) || !onUpdate) throw error;
   }
-  return requestOpenAiResponses(config, messages, tools, maxTokens, schema, false);
+  return requestOpenAiResponses(config, messages, tools, maxTokens, schema, false, undefined, signal);
 }
 
 async function requestOpenAiResponses(
@@ -174,9 +203,11 @@ async function requestOpenAiResponses(
   schema: ResponseSchema | undefined,
   stream: boolean,
   onUpdate?: (update: LlmUpdate) => void,
+  signal?: AbortSignal,
 ): Promise<LlmCompletion> {
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
+    signal,
     headers: {
       Authorization: `Bearer ${config.apiKey}`,
       "Content-Type": "application/json",
@@ -246,9 +277,11 @@ async function completeOpenAiChat(
   tools: LlmTool[],
   maxTokens = MAX_TOKENS,
   schema?: ResponseSchema,
+  signal?: AbortSignal,
 ): Promise<LlmCompletion> {
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
+    signal,
     headers: {
       Authorization: `Bearer ${config.apiKey}`,
       "Content-Type": "application/json",
@@ -372,6 +405,7 @@ async function completeAnthropic(
   maxTokens = MAX_TOKENS,
   schema?: ResponseSchema,
   onUpdate?: (update: LlmUpdate) => void,
+  signal?: AbortSignal,
 ): Promise<LlmCompletion> {
   const system = messages
     .filter((message) => message.role === "system")
@@ -379,6 +413,7 @@ async function completeAnthropic(
     .join("\n\n");
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
+    signal,
     headers: {
       "x-api-key": config.apiKey ?? "",
       "anthropic-version": "2023-06-01",
@@ -405,7 +440,7 @@ async function completeAnthropic(
   });
   if (response.status === 400 && onUpdate) {
     await response.arrayBuffer();
-    return completeAnthropic(config, messages, tools, thinking, maxTokens, schema);
+    return completeAnthropic(config, messages, tools, thinking, maxTokens, schema, undefined, signal);
   }
   if (
     response.status === 400 &&

@@ -1,4 +1,4 @@
-export const APP_SECTIONS = ["interfaces", "agents", "skills", "tools", "tables", "activities", "settings"] as const;
+export const APP_SECTIONS = ["apps", "agents", "skills", "tools", "tables", "activities", "settings"] as const;
 
 export type AppSection = (typeof APP_SECTIONS)[number];
 
@@ -7,7 +7,7 @@ export function isAppSection(value: string): value is AppSection {
 }
 
 export function readAppSections(admin: boolean, value: unknown): AppSection[] {
-  if (!Array.isArray(value)) return admin ? [...APP_SECTIONS] : ["interfaces", "agents", "skills"];
+  if (!Array.isArray(value)) return admin ? [...APP_SECTIONS] : [];
   const sections: AppSection[] = [];
   for (const item of value) {
     if (typeof item === "string" && isAppSection(item) && !sections.includes(item)) sections.push(item);
