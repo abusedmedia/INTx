@@ -17,13 +17,12 @@ type MentionTextareaProps = {
   disabled?: boolean;
   placeholder?: string;
   autoFocus?: boolean;
-  skills?: MentionItem[];
   apps?: MentionItem[];
 };
 
-function listsFor(skills?: MentionItem[], apps?: MentionItem[]) {
-  if (!skills && !apps) return MENTION_LISTS;
-  return mentionLists(skills ?? [], apps);
+function listsFor(apps?: MentionItem[]) {
+  if (!apps) return MENTION_LISTS;
+  return mentionLists(apps);
 }
 
 function sameMention(left: ActiveMention | null, right: ActiveMention | null): boolean {
@@ -43,10 +42,9 @@ export function MentionTextarea({
   disabled = false,
   placeholder,
   autoFocus = false,
-  skills,
   apps,
 }: MentionTextareaProps) {
-  const lists = useMemo(() => listsFor(skills, apps), [skills, apps]);
+  const lists = useMemo(() => listsFor(apps), [apps]);
   const listsRef = useRef(lists);
   listsRef.current = lists;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -203,14 +201,12 @@ export function MentionTextarea({
 
 export function ChatMessageText({
   content,
-  skills,
   apps,
 }: {
   content: string;
-  skills?: MentionItem[];
   apps?: MentionItem[];
 }) {
-  const parts = mentionParts(content, listsFor(skills, apps));
+  const parts = mentionParts(content, listsFor(apps));
   return (
     <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
       {parts.map((part, index) =>

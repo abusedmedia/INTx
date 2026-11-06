@@ -2,20 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createProgressWriter, parseRunProgress, serializeRunProgress, type RunProgress } from "./run-progress.ts";
 
-const thinking: RunProgress = { thought: "Look it up.", steps: [], status: "Thinking…", turns: null };
+const thinking: RunProgress = {
+  thought: "Look it up.",
+  steps: [],
+  status: "Thinking…",
+  turns: null,
+  turnLog: [],
+};
 
 test("round-trips run progress and drops a broken payload", () => {
   const progress: RunProgress = {
     thought: "Check the clock.",
     status: "Calling Clock…",
-    steps: [{ name: "Clock", arguments: "{}", result: "noon", note: "The time." }],
+    steps: [{ name: "Clock", arguments: "{}", result: "noon", note: "The time.", turn: 1 }],
     turns: 2,
+    turnLog: [{ turn: 1, thought: "Plan.", text: "Checking.", reply: "" }],
   };
   assert.deepEqual(parseRunProgress(serializeRunProgress(progress)), progress);
   assert.equal(parseRunProgress(""), null);
   assert.equal(parseRunProgress("nope"), null);
   assert.equal(parseRunProgress(serializeRunProgress({ ...thinking, thought: "x".repeat(9000) }))?.thought.length, 8000);
   assert.equal(parseRunProgress('{"thought":"","steps":[],"status":"Thinking…"}')?.turns, null);
+  assert.deepEqual(parseRunProgress('{"thought":"","steps":[],"status":"Thinking…"}')?.turnLog, []);
   assert.equal(parseRunProgress(serializeRunProgress({ ...thinking, turns: 1.5 }))?.turns, null);
   assert.equal(parseRunProgress(serializeRunProgress({ ...thinking, turns: 99 }))?.turns, 32);
 });
@@ -37,7 +45,7 @@ test("keeps the latest progress and writes a status change immediately", async (
   await Promise.resolve();
   assert.deepEqual(writes, ["Thinking…:Look it up. Then add."]);
 
-  writer.update({ thought: "Still going.", steps: [], status: "Calling Clock…", turns: null });
+  writer.update({ thought: "Still going.", steps: [], status: "Calling Clock…", turns: null, turnLog: [] });
   await writer.finish();
   assert.deepEqual(writes, ["Thinking…:Look it up. Then add.", "Calling Clock…:Still going."]);
 });

@@ -2,6 +2,7 @@ import { getCodeApp, listCodeApps } from "../../apps/index.ts";
 import { fieldsFromSchema, type ResponseField } from "../../response-model.ts";
 import { isAdminEmail } from "../auth/admins.ts";
 import { codeAppRecord } from "./code-apps.ts";
+import { nextPublicId, normalizePublicId } from "./public-app.ts";
 import { readUser } from "../access/users-db.ts";
 import {
   formatAppContext,
@@ -49,6 +50,7 @@ export type AppRecord = AppSummary &
     provider: string;
     model: string;
     headVersionId: string | null;
+    publicId: string | null;
   };
 
 export type AppVersionRow = {
@@ -84,6 +86,7 @@ type InterfaceRow = {
   provider: string;
   model: string;
   head_version_id: string | null;
+  public_id: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -121,6 +124,7 @@ function toRecord(row: InterfaceRow): AppRecord {
     provider: row.provider,
     model: row.model,
     headVersionId: row.head_version_id,
+    publicId: row.public_id ? row.public_id : null,
   };
 }
 
@@ -245,7 +249,7 @@ export async function openInterface(
     return { record, kind: "code", role: "member" };
   }
   const row = await env.DB.prepare(
-    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, created_at, updated_at, owner_id
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, created_at, updated_at, owner_id
      FROM apps
      WHERE id = ?
        AND (
@@ -330,7 +334,7 @@ async function listNameableInterfaces(env: Env, userId: string): Promise<NamedAp
 
 export async function readApp(env: Env, ownerId: string, appId: string): Promise<AppRecord | null> {
   const row = await env.DB.prepare(
-    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, created_at, updated_at
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, created_at, updated_at
      FROM apps
      WHERE id = ? AND owner_id = ?`,
   )
@@ -388,9 +392,57 @@ export async function insertInterface(
     provider: input.provider,
     model: input.model,
     headVersionId: null,
+    publicId: null,
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export type PublicPage = {
+  name: string;
+  html: string;
+  css: string;
+  js: string;
+  compiled: string;
+};
+
+export async function readPublicApp(
+  env: Env,
+  publicId: string,
+): Promise<{ appId: string; ownerId: string; page: PublicPage } | null> {
+  const id = normalizePublicId(publicId);
+  if (!id) return null;
+  const row = await env.DB.prepare(
+    `SELECT id, owner_id, name, html, css, js, compiled
+     FROM apps
+     WHERE public_id = ?`,
+  )
+    .bind(id)
+    .first<{ id: string; owner_id: string; name: string; html: string; css: string; js: string; compiled: string }>();
+  if (!row) return null;
+  return {
+    appId: row.id,
+    ownerId: row.owner_id,
+    page: { name: row.name, html: row.html, css: row.css, js: row.js, compiled: row.compiled },
+  };
+}
+
+export async function setAppPublic(
+  env: Env,
+  ownerId: string,
+  appId: string,
+  enabled: boolean,
+): Promise<AppRecord | null> {
+  const current = await readApp(env, ownerId, appId);
+  if (!current) return null;
+  const publicId = nextPublicId(current.publicId, enabled, () => crypto.randomUUID());
+  if (publicId === current.publicId) return current;
+  if (enabled && !publicId) return null;
+  const updatedAt = new Date().toISOString();
+  await env.DB.prepare("UPDATE apps SET public_id = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+    .bind(publicId, updatedAt, appId, ownerId)
+    .run();
+  return { ...current, publicId, updatedAt };
 }
 
 export async function listAppVersions(env: Env, appId: string): Promise<AppVersionRow[]> {

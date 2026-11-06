@@ -18,9 +18,8 @@ import { api, messageOf } from "../api";
 import type { AppSection } from "../sections";
 
 const GROUP_SECTIONS: { id: AppSection; label: string }[] = [
-  { id: "apps", label: "Apps" },
   { id: "agents", label: "Agents" },
-  { id: "skills", label: "Skills" },
+  { id: "apps", label: "Apps" },
   { id: "tools", label: "Tools" },
   { id: "tables", label: "Tables" },
   { id: "activities", label: "Activities" },
@@ -67,8 +66,8 @@ export function GroupEditor({
 }) {
   const [detail, setDetail] = useState<GroupDetail | null>(null);
   const [name, setName] = useState("");
-  const [sections, setSections] = useState<AppSection[]>(["apps", "agents", "skills"]);
-  const [editing, setEditing] = useState<AppSection[]>(["apps", "agents", "skills"]);
+  const [sections, setSections] = useState<AppSection[]>(["agents", "apps"]);
+  const [editing, setEditing] = useState<AppSection[]>(["agents", "apps"]);
   const [toolKeys, setToolKeys] = useState<string[]>([]);
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
@@ -82,8 +81,8 @@ export function GroupEditor({
       .then((body) => {
         setDetail(body);
         setName(body.group.name);
-        setSections(body.sections ?? ["apps", "agents", "skills"]);
-        setEditing(body.editing ?? body.sections ?? ["apps", "agents", "skills"]);
+        setSections(body.sections ?? ["agents", "apps"]);
+        setEditing(body.editing ?? body.sections ?? ["agents", "apps"]);
         setToolKeys(body.tools.filter((tool) => tool.granted).map((tool) => tool.key));
         setAgentIds(body.agents.filter((agent) => agent.granted).map((agent) => agent.id));
         setAppIds((body.apps ?? []).filter((app) => app.granted).map((app) => app.id));

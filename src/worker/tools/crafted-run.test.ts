@@ -30,6 +30,11 @@ test("a crafted tool call returns the worker JSON", async () => {
   assert.equal(sawEnv, false);
 });
 
+test("a call with no loader does not run", async () => {
+  const text = await executeCraftedTool(undefined, "export async function run() { return {}; }", {}, null);
+  assert.match(text, /Worker Loader/);
+});
+
 test("a call with no saved source does not run", async () => {
   let loaded = false;
   const loader = {

@@ -41,11 +41,11 @@ test("a chat reply keeps the sentences and the tool", () => {
   assert.equal(again.draft?.code, turned.draft.code);
 });
 
-test("a chat reply without a tool keeps the error", () => {
+test("a chat reply without a tool is a plain answer", () => {
   const turned = craftedChatReply("I need more detail before I can write that.");
   assert.equal(turned.draft, null);
   assert.equal(turned.reply, "I need more detail before I can write that.");
-  assert.equal(typeof turned.error, "string");
+  assert.equal(turned.error, null);
 });
 
 test("a tool id is generated and is not the name", () => {

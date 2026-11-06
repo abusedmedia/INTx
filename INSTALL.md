@@ -2,7 +2,7 @@
 
 Deploy INTx to your own Cloudflare account, then attach a Google OAuth client so people can sign in.
 
-1. Use a [Cloudflare](https://dash.cloudflare.com/) account. The Workers Free plan is enough to start. Workers AI is included with a daily neuron allowance.
+1. Use a [Cloudflare](https://dash.cloudflare.com/) account. The Workers Free plan is enough to start. Workers AI is included with a daily neuron allowance. Code tools and response transforms need [Worker Loaders](https://developers.cloudflare.com/workers/runtime-apis/bindings/worker-loader/) (`worker_loaders` in `wrangler.jsonc`), which require Workers Paid. Without that binding, Tools hides Code and the transform panel.
 2. Install Node.js 22 or newer. From this directory:
 
 ```bash

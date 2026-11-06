@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "./agents-defaults.ts";
+import { MAX_AGENT_INSTRUCTIONS } from "./agents-defaults.ts";
 
 const MAX_NAME = 80;
 const MAX_INPUT = 4000;
@@ -6,7 +6,7 @@ const ID = /^[A-Za-z0-9-]{1,80}$/;
 
 export type AgentsToolCall =
   | { action: "list" }
-  | { action: "create"; name: string; instructions: string }
+  | { action: "create"; name: string; instructions: string | null }
   | { action: "get"; agentId: string }
   | { action: "run"; agentId: string; input: string }
   | { action: "read"; runId: string };
@@ -34,7 +34,7 @@ function readCreate(args: Record<string, unknown>): AgentsToolCall | { error: st
   if (name.length < 1 || name.length > MAX_NAME) {
     return { error: "Name the agent in 80 characters or fewer." };
   }
-  let instructions = DEFAULT_AGENT_INSTRUCTIONS;
+  let instructions: string | null = null;
   if (args.instructions !== undefined) {
     if (typeof args.instructions !== "string") return { error: "Write instructions for the agent." };
     instructions = args.instructions.trim();

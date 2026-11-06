@@ -5,8 +5,9 @@ import { allowedWidgetTypes } from "../../widgets/access.ts";
 import { readAgentStoreSchema, runAgentStore, startAgentTurn } from "./agent-stub";
 import { AGENT_STORE_LABELS, AGENT_STORE_TOOLS } from "./agent-store";
 import { buildAgentSystemPrompt } from "../chat/chat-prompt";
+import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config";
+import { loadAgentEntityConfig } from "../chat/entity-config-load";
 import { interfacePromptForMessages } from "../apps/apps-db";
-import { skillPromptForMessages } from "../skills/skills-db";
 import { AGENTS_KEY, runAgentsTool } from "./agents-tool";
 import { INTERFACE_STORE_KEY, runStore } from "../apps/app-store";
 import type { ChatStep } from "../chat/chat-steps";
@@ -58,13 +59,14 @@ export async function runTurn(
   options: {
     ownerId: string;
     agentId: string;
+    name: string;
     instructions: string;
     provider: string;
     model: string;
     responseModel?: ResponseField[];
     messages: ConversationMessage[];
     visited: string[];
-    skillUserId?: string;
+    chatUserId?: string;
     onProgress?: (progress: RunProgress) => void;
     signal?: AbortSignal;
   },
@@ -88,12 +90,11 @@ export async function runTurn(
 
   const responseModel = options.responseModel ?? [];
   const agent = { provider: options.provider, model: options.model };
-  const [skillContext, namedInterfaces, widgetTypes] = await Promise.all([
-    options.skillUserId ? skillPromptForMessages(env, options.skillUserId, options.messages) : Promise.resolve(""),
-    options.skillUserId && responseModel.length === 0
-      ? interfacePromptForMessages(env, options.skillUserId, options.messages)
+  const [namedInterfaces, widgetTypes] = await Promise.all([
+    options.chatUserId && responseModel.length === 0
+      ? interfacePromptForMessages(env, options.chatUserId, options.messages)
       : Promise.resolve({ prompt: "", ids: [] as string[], inputs: new Map<string, ResponseField[]>() }),
-    options.skillUserId ? widgetTypesForUser(env, options.skillUserId) : Promise.resolve(allowedWidgetTypes([])),
+    options.chatUserId ? widgetTypesForUser(env, options.chatUserId) : Promise.resolve(allowedWidgetTypes([])),
   ]);
   const interfaceContext = widgetTypes.includes(INTERFACE_WIDGET)
     ? namedInterfaces
@@ -101,18 +102,29 @@ export async function runTurn(
   const appIds = new Set(interfaceContext.ids);
   const allowedTypes = new Set(widgetTypes);
   const storeSchema = await readAgentStoreSchema(env, options.ownerId, options.agentId);
+  const latestUser = [...options.messages].reverse().find((message) => message.role === "user")?.content ?? "";
+  const entityConfig = asksForEntityConfig(latestUser)
+    ? await loadAgentEntityConfig(env, options.agentId, {
+        name: options.name,
+        provider: options.provider,
+        model: options.model,
+        responseModel,
+      })
+    : null;
   let messages: LlmTurnMessage[] = [
     {
       role: "system",
-      content: buildAgentSystemPrompt(
-        options.instructions,
-        tools,
-        responseModel,
-        skillContext,
-        interfaceContext.prompt,
-        widgetTypes,
-        storeSchema,
-        Boolean(options.skillUserId),
+      content: withEntityConfig(
+        buildAgentSystemPrompt(
+          options.instructions,
+          tools,
+          responseModel,
+          interfaceContext.prompt,
+          widgetTypes,
+          storeSchema,
+          Boolean(options.chatUserId),
+        ),
+        entityConfig,
       ),
     },
     ...options.messages,
@@ -120,6 +132,7 @@ export async function runTurn(
   let answer = "";
   const steps: ChatStep[] = [];
   const thoughts: string[] = [];
+  const turnLog: RunProgress["turnLog"] = [];
   let turns = 0;
   const show = (status: string, partial = "") => {
     if (!options.onProgress) return;
@@ -128,6 +141,7 @@ export async function runTurn(
       steps,
       status,
       turns,
+      turnLog,
     });
   };
   const note = (partial = "") => show("Thinking…", partial);
@@ -141,9 +155,17 @@ export async function runTurn(
     turns += 1;
     note();
     const result = await callModel(history, modelTools);
-    if (result.thought.trim()) thoughts.push(result.thought.trim());
+    const thought = result.thought.trim();
+    if (thought) thoughts.push(thought);
+    turnLog.push({ turn: turns, thought, text: result.text.trim(), reply: "" });
     note();
     return result;
+  };
+  const finishTurn = (reply: string) => {
+    answer = reply;
+    const last = turnLog[turnLog.length - 1];
+    if (last) last.reply = reply;
+    show("Done");
   };
 
   note();
@@ -152,7 +174,7 @@ export async function runTurn(
     if (options.signal?.aborted) throw new DOMException("Stopped.", "AbortError");
     const result = await ask(messages, tools);
     if (result.toolCalls.length === 0) {
-      answer =
+      finishTurn(
         responseModel.length > 0
           ? await jsonAnswer(callModel, messages, responseModel, result.text, thoughts, note)
           : await widgetAnswer(
@@ -164,7 +186,8 @@ export async function runTurn(
               interfaceContext.inputs,
               allowedTypes,
               note,
-            );
+            ),
+      );
       break;
     }
 
@@ -200,6 +223,7 @@ export async function runTurn(
         arguments: JSON.stringify(call.arguments),
         result: toolContent,
         note: preface,
+        turn: turns,
       });
       preface = "";
       messages.push({
@@ -213,25 +237,28 @@ export async function runTurn(
 
   if (options.signal?.aborted) throw new DOMException("Stopped.", "AbortError");
   if (!answer && responseModel.length > 0) {
-    answer = await jsonAnswer(callModel, messages, responseModel, "", thoughts, note);
+    finishTurn(await jsonAnswer(callModel, messages, responseModel, "", thoughts, note));
   } else if (!answer) {
     const final = await ask(messages, tools);
-    answer = await widgetAnswer(
-      callModel,
-      messages,
-      final.text,
-      thoughts,
-      appIds,
-      interfaceContext.inputs,
-      allowedTypes,
-      note,
+    finishTurn(
+      await widgetAnswer(
+        callModel,
+        messages,
+        final.text,
+        thoughts,
+        appIds,
+        interfaceContext.inputs,
+        allowedTypes,
+        note,
+      ),
     );
   }
   if (!answer) {
-    answer =
+    finishTurn(
       responseModel.length > 0
         ? "I could not produce a reply."
-        : textWidgetReply("I could not produce a reply.", MAX_OUTPUT);
+        : textWidgetReply("I could not produce a reply.", MAX_OUTPUT),
+    );
   }
 
   return {

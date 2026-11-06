@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { mountAccessRoutes } from "./access/access-http";
 import { mountAppRoutes } from "./apps/apps-http";
+import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
-import { mountSkillRoutes } from "./skills/skills-http";
 import { parseAdminEmails } from "./auth/admins";
 import { deleteOwnedAgent, ensureAgentChat, startAgentTurn } from "./agents/agent-stub";
 import { agentIsRunning, readChatActivity, readRun } from "./activities/runs-db";
@@ -27,10 +27,24 @@ import {
 } from "./auth/auth";
 import { acceptChatTurn, clearChatMessages, listChatMessages, stopChatTurn } from "./chat/chat";
 import { editMessageId } from "./chat/edit-message";
+import {
+  readAgentModel,
+  readAgentPrompt,
+  readStoredAgentPrompt,
+  resolveStoredAgentModel,
+  writeAgentModel,
+  writeAgentPrompt,
+} from "./agents/agent-settings";
 import { forkAgentChat } from "./agents/fork-agent";
 import { transcribeAudio } from "./chat/dictate";
+import {
+  openNovaDictationSocket,
+  readLiveDictation,
+  writeLiveDictation,
+} from "./chat/live-dictation";
 import { MAX_CRAFTED_MESSAGE } from "./tools/crafted-source";
 import { replyToolBuilder } from "./tools/followup-turn";
+import { workerLoadersEnabled } from "./tools/worker-loader";
 import {
   createCraftedTool,
   createInstanceTool,
@@ -69,7 +83,6 @@ import {
   readAppModel,
   readLlmOffers,
   readLlmPublic,
-  resolveStoredAppModel,
   writeAppModel,
   writeLlmSettings,
 } from "./llm/llm-config";
@@ -94,6 +107,8 @@ app.get("/api/theme", async (c) => {
   return c.json({ accent: await readAccent(c.env) });
 });
 
+mountPublicAppRoutes(app);
+
 app.use("/api/*", requireAuth);
 app.use("/api/*", async (c, next) => {
   const method = c.req.method;
@@ -116,7 +131,6 @@ app.use("/api/*", async (c, next) => {
 mountAccessRoutes(app);
 mountAppRoutes(app);
 mountActivityRoutes(app);
-mountSkillRoutes(app);
 
 app.get("/api/session", async (c) => {
   const user = c.get("user");
@@ -126,6 +140,8 @@ app.get("/api/session", async (c) => {
     admin,
     sections: await sectionsForUser(c.env, user.id, admin),
     editing: await editingForUser(c.env, user.id, admin),
+    workerLoaders: workerLoadersEnabled(c.env),
+    liveDictation: await readLiveDictation(c.env),
   });
 });
 
@@ -162,12 +178,15 @@ app.post("/api/agents", async (c) => {
   if (name.length > 80) {
     return c.json({ error: "Name the agent in 80 characters or fewer." }, 400);
   }
-  const initial = await resolveStoredAppModel(c.env);
+  const [initial, instructions] = await Promise.all([
+    resolveStoredAgentModel(c.env),
+    readAgentPrompt(c.env),
+  ]);
   const agent = await createAgent(
     c.env,
     user.id,
     name,
-    undefined,
+    instructions,
     initial.model ? initial.provider : "",
     initial.model,
   );
@@ -412,6 +431,21 @@ app.post("/api/dictate", async (c) => {
     return c.json({ text });
   } catch (error) {
     const message = error instanceof Error ? error.message : "The recording could not be transcribed.";
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.get("/api/dictate/stream", async (c) => {
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
+    return c.json({ error: "Expected a WebSocket upgrade." }, 426);
+  }
+  if (!(await readLiveDictation(c.env))) {
+    return c.json({ error: "Live dictation is off." }, 403);
+  }
+  try {
+    return await openNovaDictationSocket(c.env);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Live dictation could not start.";
     return c.json({ error: message }, 400);
   }
 });
@@ -699,8 +733,11 @@ app.get("/api/admin/settings", async (c) => {
     admins: parseAdminEmails(c.env.ADMIN_EMAILS),
     accent: await readAccent(c.env),
     guestAccess: await readGuestAccess(c.env),
+    liveDictation: await readLiveDictation(c.env),
     llm: await readLlmPublic(c.env),
     appModel: await readAppModel(c.env),
+    agentPrompt: await readStoredAgentPrompt(c.env),
+    agentModel: await readAgentModel(c.env),
   });
 });
 
@@ -708,8 +745,11 @@ app.put("/api/admin/settings", async (c) => {
   const body = await c.req.json<{
     accent?: string;
     guestAccess?: boolean;
+    liveDictation?: boolean;
     llm?: { provider?: string; model?: string; models?: string[] };
     appModel?: { provider?: string; model?: string };
+    agentPrompt?: string;
+    agentModel?: { provider?: string; model?: string };
   }>();
   if (body.accent !== undefined) {
     if (!isAccentColor(body.accent)) {
@@ -722,6 +762,12 @@ app.put("/api/admin/settings", async (c) => {
       return c.json({ error: "Choose whether guest access is on." }, 400);
     }
     await writeGuestAccess(c.env, body.guestAccess);
+  }
+  if (body.liveDictation !== undefined) {
+    if (typeof body.liveDictation !== "boolean") {
+      return c.json({ error: "Choose whether live dictation is on." }, 400);
+    }
+    await writeLiveDictation(c.env, body.liveDictation);
   }
   if (body.llm !== undefined) {
     const models = Array.isArray(body.llm.models)
@@ -742,11 +788,30 @@ app.put("/api/admin/settings", async (c) => {
     const error = await writeAppModel(c.env, { provider, model });
     if (error) return c.json({ error }, 400);
   }
+  if (body.agentPrompt !== undefined) {
+    if (typeof body.agentPrompt !== "string") {
+      return c.json({ error: "Write a prompt for new agents." }, 400);
+    }
+    const error = await writeAgentPrompt(c.env, body.agentPrompt);
+    if (error) return c.json({ error }, 400);
+  }
+  if (body.agentModel !== undefined) {
+    const provider = body.agentModel.provider ?? "";
+    const model = (body.agentModel.model ?? "").trim();
+    if (!isLlmProviderId(provider) || !model) {
+      return c.json({ error: "Choose a model from the ones this deployment offers." }, 400);
+    }
+    const error = await writeAgentModel(c.env, { provider, model });
+    if (error) return c.json({ error }, 400);
+  }
   return c.json({
     accent: await readAccent(c.env),
     guestAccess: await readGuestAccess(c.env),
+    liveDictation: await readLiveDictation(c.env),
     llm: await readLlmPublic(c.env),
     appModel: await readAppModel(c.env),
+    agentPrompt: await readStoredAgentPrompt(c.env),
+    agentModel: await readAgentModel(c.env),
   });
 });
 
@@ -761,7 +826,6 @@ function isUpload(value: unknown): value is Blob {
 
 export { PlatformAgent } from "./agents/agent";
 export { ToolOutbound } from "./tools/tool-outbound";
-export { RunWorkflow } from "./connectors/workflow";
 export { TurnWorkflow } from "./agents/turn-workflow";
 
 export default {

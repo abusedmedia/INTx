@@ -19,15 +19,6 @@ export type AgentState = {
   runningRunId: string | null;
 };
 
-export type RunInput = {
-  runId: string;
-  agentId: string;
-  ownerId: string;
-  connectorId: string;
-  prompt: string;
-  trigger: "ui" | "schedule";
-};
-
 export { agentObjectName, parseAgentObjectName } from "./agent-name";
 export type { TurnRequest, TurnStart } from "./agent-turn";
 
@@ -66,7 +57,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
       trigger: request.trigger,
       input: request.input,
       visited: request.visited,
-      skillUserId: request.skillUserId,
+      chatUserId: request.chatUserId,
       launcherUserId: request.launcherUserId,
     });
     if (!opened.ok) {
@@ -103,22 +94,6 @@ export class PlatformAgent extends Agent<Env, AgentState> {
       await saveTurnResult(this.env, opened.runId, { ok: false, error: message }, this.ctx.storage.sql);
       this.setState({ runningRunId: null });
       return { started: false, runId: opened.runId, reason: message };
-    }
-  }
-
-  async startRun(input: RunInput): Promise<{ started: boolean; reason?: string }> {
-    await this.releaseIfFinished();
-    if (this.state.runningRunId) {
-      return { started: false, reason: "This agent is already running." };
-    }
-    this.setState({ runningRunId: input.runId });
-    try {
-      await this.runWorkflow("RUN_WORKFLOW", input);
-      return { started: true };
-    } catch (error) {
-      this.setState({ runningRunId: null });
-      const message = error instanceof Error ? error.message : "The run could not start.";
-      return { started: false, reason: message };
     }
   }
 

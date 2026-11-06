@@ -179,7 +179,7 @@ export function initialAgentModel(offers: readonly LlmModelRef[], cloudflareMode
   return { provider: "cloudflare", model: cloudflareModel.trim() };
 }
 
-/** Model that writes apps and tools, and the model a new agent starts on. A saved choice is used only while it is still offered. */
+/** Model that writes apps and tools. A saved choice is used only while it is still offered. */
 export function resolveAppModel(
   offers: readonly LlmModelRef[],
   saved: { provider: string; model: string } | null,
@@ -190,6 +190,20 @@ export function resolveAppModel(
     if (found) return found;
   }
   return initialAgentModel(offers, cloudflareModel);
+}
+
+/** Model a new agent starts on. A saved choice is used only while it is still offered, then the app/tools model. */
+export function resolveAgentDefaultModel(
+  offers: readonly LlmModelRef[],
+  saved: { provider: string; model: string } | null,
+  appModel: { provider: string; model: string } | null,
+  cloudflareModel: string,
+): LlmModelRef {
+  if (saved) {
+    const found = findOffer(offers, saved.provider, saved.model);
+    if (found) return found;
+  }
+  return resolveAppModel(offers, appModel, cloudflareModel);
 }
 
 export function resolveAgentModel(

@@ -1,15 +1,28 @@
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "../chat/chat-steps.ts";
 
+export type RunTurnLog = {
+  turn: number;
+  thought: string;
+  /** Model text for this turn (preface before tools, or draft reply). */
+  text: string;
+  /** Final reply when this turn ended the run. Empty for tool turns. */
+  reply: string;
+};
+
 export type RunProgress = {
   thought: string;
   steps: ChatStep[];
   status: string;
   /** Model replies while tools were still available. Null when this run did not record them. */
   turns: number | null;
+  /** One entry per model turn, including turns that called no tools. */
+  turnLog: RunTurnLog[];
 };
 
 const MAX_THOUGHT = 8000;
 const MAX_STATUS = 200;
+/** Match agent run output so a turn reply is not shorter than Details. */
+const MAX_TURN_FIELD = 8000;
 const MAX_TURNS = 32;
 const DEFAULT_STATUS = "Thinking…";
 const WRITE_INTERVAL_MS = 400;
@@ -26,6 +39,7 @@ export function serializeRunProgress(progress: RunProgress): string {
     steps: parseChatSteps(serializeChatSteps(progress.steps)),
     status: progress.status.trim().slice(0, MAX_STATUS) || DEFAULT_STATUS,
     ...(turns === null ? {} : { turns }),
+    turnLog: clipTurnLog(progress.turnLog),
   });
 }
 
@@ -43,10 +57,33 @@ export function parseRunProgress(raw: string | null | undefined): RunProgress | 
           ? record.status.trim().slice(0, MAX_STATUS)
           : DEFAULT_STATUS,
       turns: turnCount(record.turns),
+      turnLog: parseTurnLog(record.turnLog),
     };
   } catch {
     return null;
   }
+}
+
+export function parseTurnLog(raw: unknown): RunTurnLog[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, MAX_TURNS).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const record = item as Record<string, unknown>;
+    const turn = turnCount(record.turn);
+    if (turn === null || turn < 1) return [];
+    return [
+      {
+        turn,
+        thought: typeof record.thought === "string" ? record.thought.slice(0, MAX_TURN_FIELD) : "",
+        text: typeof record.text === "string" ? record.text.slice(0, MAX_TURN_FIELD) : "",
+        reply: typeof record.reply === "string" ? record.reply.slice(0, MAX_TURN_FIELD) : "",
+      },
+    ];
+  });
+}
+
+function clipTurnLog(log: RunTurnLog[]): RunTurnLog[] {
+  return parseTurnLog(log);
 }
 
 export function createProgressWriter(
@@ -67,6 +104,7 @@ export function createProgressWriter(
       status: progress.status,
       steps: progress.steps.map((step) => ({ ...step })),
       turns: progress.turns,
+      turnLog: progress.turnLog.map((entry) => ({ ...entry })),
     };
   }
 
@@ -100,7 +138,8 @@ export function createProgressWriter(
         !latest ||
         progress.status !== latest.status ||
         progress.steps.length !== latest.steps.length ||
-        progress.turns !== latest.turns;
+        progress.turns !== latest.turns ||
+        progress.turnLog.length !== latest.turnLog.length;
       latest = snapshot(progress);
       if (!immediate && now() - lastWrite < intervalMs) {
         if (!timer) {

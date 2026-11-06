@@ -23,7 +23,7 @@ import {
   parseModelRefKey,
   type LlmModelRef,
 } from "../../llm-providers";
-import { MAX_RESPONSE_FIELDS, type ResponseField, type ResponseFieldType } from "../../response-model";
+import { readResponseSchemaText, schemaOf, type ResponseField } from "../../response-model";
 
 type Triggers = {
   scheduleEnabled: boolean;
@@ -57,34 +57,26 @@ export type AgentSettingsPatch = {
   responseModel: ResponseField[];
 };
 
-type DraftField = ResponseField & { id: string };
-
 type AgentSettingsProps = {
   agent: AgentRecord;
   onSave: (patch: AgentSettingsPatch) => Promise<void>;
   onDelete: () => Promise<void>;
 };
 
-const FIELD_TYPES: { value: ResponseFieldType; label: string }[] = [
-  { value: "string", label: "Text" },
-  { value: "number", label: "Number" },
-  { value: "boolean", label: "Yes or no" },
-];
+const SCHEMA_PLACEHOLDER = `{
+  "type": "object",
+  "properties": {
+    "city_one": { "type": "string", "description": "First city" },
+    "temperature_one": { "type": "number", "description": "Temperature of the first city" },
+    "comment": { "type": "string", "description": "One comment" }
+  },
+  "required": ["city_one", "temperature_one", "comment"],
+  "additionalProperties": false
+}`;
 
-function blankField(): DraftField {
-  return { id: crypto.randomUUID(), name: "", type: "string", description: "" };
-}
-
-function draftsFrom(fields: ResponseField[]): DraftField[] {
-  return fields.map((field) => ({ ...field, id: crypto.randomUUID() }));
-}
-
-function draftModel(fields: DraftField[]): ResponseField[] {
-  return fields.map((field) => ({
-    name: field.name.trim(),
-    type: field.type,
-    description: field.description.trim(),
-  }));
+function schemaDraftFrom(fields: ResponseField[]): string {
+  if (fields.length === 0) return "";
+  return JSON.stringify(schemaOf(fields), null, 2);
 }
 
 const EMPTY_TRIGGERS: Triggers = {
@@ -121,7 +113,7 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
   const [instructions, setInstructions] = useState(agent.instructions);
   const [selection, setSelection] = useState(() => savedModelKey(agent));
   const [jsonReply, setJsonReply] = useState(() => agent.responseModel.length > 0);
-  const [fields, setFields] = useState<DraftField[]>(() => draftsFrom(agent.responseModel));
+  const [schemaDraft, setSchemaDraft] = useState(() => schemaDraftFrom(agent.responseModel));
   const [catalog, setCatalog] = useState<LlmModelRef[] | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -132,21 +124,21 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
   const trimmedName = name.trim();
   const trimmedInstructions = instructions.trim();
   const currentKey = savedModelKey(agent);
-  const savedReply = JSON.stringify(agent.responseModel);
-  const nextReply = jsonReply ? draftModel(fields) : [];
+  const savedSchema = schemaDraftFrom(agent.responseModel);
   const dirty =
     trimmedName !== agent.name ||
     trimmedInstructions !== agent.instructions ||
     selection !== currentKey ||
-    JSON.stringify(nextReply) !== savedReply;
+    jsonReply !== (agent.responseModel.length > 0) ||
+    (jsonReply ? schemaDraft.trim() : "") !== savedSchema;
 
   useEffect(() => {
     setName(agent.name);
     setInstructions(agent.instructions);
     setSelection(savedModelKey(agent));
     setJsonReply(agent.responseModel.length > 0);
-    setFields(draftsFrom(agent.responseModel));
-  }, [agent.name, agent.instructions, agent.provider, agent.model, savedReply]);
+    setSchemaDraft(schemaDraftFrom(agent.responseModel));
+  }, [agent.name, agent.instructions, agent.provider, agent.model, savedSchema]);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,10 +164,6 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
     if (first) setSelection(modelRefKey(first));
   }, [catalog, selection, currentKey]);
 
-  function updateField(id: string, patch: Partial<ResponseField>) {
-    setFields((current) => current.map((field) => (field.id === id ? { ...field, ...patch } : field)));
-  }
-
   async function save() {
     if (busy) return;
     if (trimmedName.length < 1) {
@@ -186,9 +174,18 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
       setError("Write instructions for the agent.");
       return;
     }
-    if (jsonReply && fields.length < 1) {
-      setError("Add a field for the JSON reply.");
-      return;
+    let responseModel: ResponseField[] = [];
+    if (jsonReply) {
+      const read = readResponseSchemaText(schemaDraft);
+      if ("error" in read) {
+        setError(read.error);
+        return;
+      }
+      if (read.fields.length < 1) {
+        setError("Paste a JSON schema for the reply.");
+        return;
+      }
+      responseModel = read.fields;
     }
     setSaving(true);
     setError(null);
@@ -199,8 +196,9 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
         name: trimmedName,
         instructions: trimmedInstructions,
         ...(offered ? { provider: offered.provider, model: offered.model } : {}),
-        responseModel: nextReply,
+        responseModel,
       });
+      setSchemaDraft(schemaDraftFrom(responseModel));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save agent settings.");
     } finally {
@@ -289,70 +287,22 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
             onChange={(event) => {
               const on = event.currentTarget.checked;
               setJsonReply(on);
-              if (on && fields.length === 0) setFields([blankField()]);
+              if (on && !schemaDraft.trim()) setSchemaDraft(SCHEMA_PLACEHOLDER);
             }}
           />
           {jsonReply ? (
-            <Stack gap="sm">
-              <Text size="xs" c="dimmed">
-                Name each field with letters, numbers, and underscores. A weather comparison might use city_one,
-                temperature_one, city_two, temperature_two, and comment.
-              </Text>
-              {fields.map((field) => (
-                <Stack key={field.id} gap="xs">
-                  <Group grow align="flex-end">
-                    <TextInput
-                      label="Name"
-                      placeholder="city_one"
-                      value={field.name}
-                      disabled={busy}
-                      maxLength={64}
-                      onChange={(event) => updateField(field.id, { name: event.currentTarget.value })}
-                      styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-                    />
-                    <Select
-                      label="Type"
-                      data={FIELD_TYPES}
-                      value={field.type}
-                      allowDeselect={false}
-                      disabled={busy}
-                      onChange={(value) => {
-                        if (value === "string" || value === "number" || value === "boolean") {
-                          updateField(field.id, { type: value });
-                        }
-                      }}
-                    />
-                  </Group>
-                  <TextInput
-                    label="Description"
-                    description="Tells the model what to put in this field."
-                    placeholder="Temperature of the first city"
-                    value={field.description}
-                    disabled={busy}
-                    maxLength={200}
-                    onChange={(event) => updateField(field.id, { description: event.currentTarget.value })}
-                  />
-                  <Group justify="flex-end">
-                    <Button
-                      variant="subtle"
-                      color="gray"
-                      size="compact-sm"
-                      disabled={busy}
-                      onClick={() => setFields((current) => current.filter((item) => item.id !== field.id))}
-                    >
-                      Remove
-                    </Button>
-                  </Group>
-                </Stack>
-              ))}
-              <Button
-                variant="default"
-                disabled={busy || fields.length >= MAX_RESPONSE_FIELDS}
-                onClick={() => setFields((current) => [...current, blankField()])}
-              >
-                Add field
-              </Button>
-            </Stack>
+            <Textarea
+              label="Schema"
+              description="One object schema. Each property is string, number, or boolean. required lists the fields, up to 16."
+              placeholder={SCHEMA_PLACEHOLDER}
+              autosize
+              minRows={8}
+              maxRows={20}
+              value={schemaDraft}
+              disabled={busy}
+              onChange={(event) => setSchemaDraft(event.currentTarget.value)}
+              styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+            />
           ) : null}
 
           {error ? (

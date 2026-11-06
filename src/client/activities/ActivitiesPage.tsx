@@ -5,21 +5,36 @@ import {
   Box,
   Center,
   Code,
+  Collapse,
   Group,
   Loader,
+  Paper,
   ScrollArea,
+  Select,
   Stack,
+  Switch,
   Tabs,
   Text,
   UnstyledButton,
 } from "@mantine/core";
-import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
+import { IconChevronLeft, IconChevronRight, IconTool } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, messageOf } from "../api";
+import { AppReply } from "../chat/AppReply";
 import { absoluteTime, formatDuration, relativeTime } from "../chat/relative-time";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
+import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
+import { isJsonObjectText, readWidgetReply } from "../../widgets/registry";
+import { renderChatWidget } from "../../widgets/render";
+import { readSelectModel } from "../../widgets/select/model";
+import { SelectWidget } from "../../widgets/select/SelectWidget";
+import { SELECT_WIDGET } from "../../widgets/select/widget";
+import { readSelectionModel } from "../../widgets/selection/model";
+import { SelectionWidget } from "../../widgets/selection/SelectionWidget";
+import { SELECTION_WIDGET } from "../../widgets/selection/widget";
+import { TextWidget } from "../../widgets/text/TextWidget";
 
 type User = { email: string; name: string };
 
@@ -35,10 +50,24 @@ type ActivityAgent = {
   lastStatus: string;
   lastRunAt: string;
 };
+type ActivityToolCall = {
+  name: string;
+  input: string;
+  output: string;
+};
+type ActivityTurn = {
+  turn: number;
+  thought: string;
+  text: string;
+  reply: string;
+  tools: ActivityToolCall[];
+};
 type ActivityRun = {
   id: string;
   status: string;
+  trigger: string;
   launcher: string;
+  startedBy: string;
   input: string;
   output: string;
   error: string | null;
@@ -46,6 +75,7 @@ type ActivityRun = {
   finishedAt: string | null;
   tools: string[] | null;
   turns: number | null;
+  turnTools: ActivityTurn[] | null;
 };
 type Catalog = { owners: ActivityOwner[]; launchers: ActivityLauncher[]; agents: ActivityAgent[] };
 type Detail = { agent: { id: string; name: string; ownerEmail: string; ownerName: string }; runs: ActivityRun[] };
@@ -103,6 +133,21 @@ function turnsLabel(run: ActivityRun): string {
   return run.status === "running" ? "0" : "Not recorded";
 }
 
+function turnOptionLabel(turn: ActivityTurn): string {
+  if (turn.turn < 1) return "Tool calls";
+  return `Turn ${turn.turn}`;
+}
+
+function turnToolsLabel(count: number): string {
+  if (count === 0) return "No tool calls";
+  if (count === 1) return "1 tool call";
+  return `${count} tool calls`;
+}
+
+function turnHasContent(turn: ActivityTurn): boolean {
+  return Boolean(turn.thought || turn.text || turn.reply || turn.tools.length > 0);
+}
+
 function preview(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
   if (!line) return "No input";
@@ -128,6 +173,7 @@ export function ActivitiesPage({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState(true);
+  const [asideTab, setAsideTab] = useState<string | null>("details");
   const [now, setNow] = useState(() => Date.now());
   const runningRef = useRef(false);
   const query = activityQuery(ownerId, launcherId);
@@ -233,6 +279,7 @@ export function ActivitiesPage({
   const agents = catalog?.agents ?? [];
   const agentDetail = detail?.agent.id === selectedAgentId ? detail : null;
   const selectedRun = agentDetail?.runs.find((run) => run.id === selectedRunId) ?? null;
+  const activeAsideTab = selectedRun ? asideTab : "details";
   const emptyLabel =
     catalog && catalog.owners.length === 0 ? "No runs yet." : "No agents match these filters.";
 
@@ -293,63 +340,14 @@ export function ActivitiesPage({
             }
           />
         ) : (
-          <Box className="intx-interface-workspace">
-            <Box className="intx-interface-stage intx-activity-stage">
-              <div className="intx-activity-head">
-                <Text fw={600}>{agentDetail?.agent.name ?? agents.find((agent) => agent.id === selectedAgentId)?.name}</Text>
-                <Text size="xs" c="dimmed">
-                  {agentDetail ? ownerLine(agentDetail.agent) : "Loading runs"}
-                </Text>
-              </div>
-              {!agentDetail ? (
-                <Center flex={1}>
-                  <Loader size="sm" />
-                </Center>
-              ) : (
-                <ScrollArea flex={1} type="auto" offsetScrollbars>
-                  <Stack gap={2} className="intx-activity-runs">
-                    {agentDetail.runs.map((run) => (
-                      <UnstyledButton
-                        key={run.id}
-                        className={`intx-activity-run${run.id === selectedRunId ? " intx-activity-run--active" : ""}`}
-                        aria-pressed={run.id === selectedRunId}
-                        onClick={() => {
-                          setSelectedRunId((current) => (current === run.id ? null : run.id));
-                          setAsideOpen(true);
-                        }}
-                      >
-                        <Group justify="space-between" wrap="nowrap" gap="xs">
-                          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-                            <Badge size="xs" variant="light" color={statusColor(run.status)}>
-                              {statusLabel(run.status)}
-                            </Badge>
-                            <Text size="sm" truncate>
-                              {run.launcher}
-                            </Text>
-                          </Group>
-                          <Text size="xs" c="dimmed" style={{ flex: "none" }}>
-                            {relativeTime(run.createdAt, now)}
-                          </Text>
-                        </Group>
-                        <Text size="xs" c="dimmed" truncate mt={4}>
-                          {preview(run.input)}
-                        </Text>
-                      </UnstyledButton>
-                    ))}
-                    {agentDetail.runs.length === 50 ? (
-                      <Text size="xs" c="dimmed" px="xs" py={6}>
-                        The latest 50 runs.
-                      </Text>
-                    ) : null}
-                  </Stack>
-                </ScrollArea>
-              )}
-            </Box>
-            <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>
-              <Tabs defaultValue="details" className="intx-interface-tabs">
+          <InterfaceWorkspace
+            asideOpen={asideOpen}
+            aside={
+              <Tabs value={activeAsideTab} onChange={setAsideTab} className="intx-interface-tabs">
                 <div className="intx-interface-aside-bar">
                   <Tabs.List>
                     <Tabs.Tab value="details">Details</Tabs.Tab>
+                    {selectedRun ? <Tabs.Tab value="turns">Turns</Tabs.Tab> : null}
                   </Tabs.List>
                   <ActionIcon
                     variant="subtle"
@@ -382,9 +380,73 @@ export function ActivitiesPage({
                     </Center>
                   )}
                 </Tabs.Panel>
+                {selectedRun ? (
+                  <Tabs.Panel value="turns" className="intx-interface-tab">
+                    <ScrollArea type="auto" offsetScrollbars p="sm">
+                      <RunTurns key={selectedRun.id} run={selectedRun} />
+                    </ScrollArea>
+                  </Tabs.Panel>
+                ) : null}
               </Tabs>
+            }
+          >
+            <Box className="intx-interface-stage intx-activity-stage">
+              <div className="intx-activity-head">
+                <Text fw={600}>{agentDetail?.agent.name ?? agents.find((agent) => agent.id === selectedAgentId)?.name}</Text>
+                <Text size="xs" c="dimmed">
+                  {agentDetail ? ownerLine(agentDetail.agent) : "Loading runs"}
+                </Text>
+              </div>
+              {!agentDetail ? (
+                <Center flex={1}>
+                  <Loader size="sm" />
+                </Center>
+              ) : (
+                <ScrollArea flex={1} type="auto" offsetScrollbars>
+                  <Stack gap={2} className="intx-activity-runs">
+                    {agentDetail.runs.map((run) => (
+                      <UnstyledButton
+                        key={run.id}
+                        className={`intx-activity-run${run.id === selectedRunId ? " intx-activity-run--active" : ""}`}
+                        aria-pressed={run.id === selectedRunId}
+                        onClick={() => {
+                          setSelectedRunId((current) => (current === run.id ? null : run.id));
+                          setAsideOpen(true);
+                        }}
+                      >
+                        <Group justify="space-between" wrap="nowrap" gap="xs">
+                          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+                            <Badge size="xs" variant="light" color={statusColor(run.status)}>
+                              {statusLabel(run.status)}
+                            </Badge>
+                            <Badge size="xs" variant="outline" color="gray">
+                              {run.trigger}
+                            </Badge>
+                            {run.startedBy ? (
+                              <Text size="sm" truncate>
+                                {run.startedBy}
+                              </Text>
+                            ) : null}
+                          </Group>
+                          <Text size="xs" c="dimmed" style={{ flex: "none" }}>
+                            {relativeTime(run.createdAt, now)}
+                          </Text>
+                        </Group>
+                        <Text size="xs" c="dimmed" truncate mt={4}>
+                          {preview(run.input)}
+                        </Text>
+                      </UnstyledButton>
+                    ))}
+                    {agentDetail.runs.length === 50 ? (
+                      <Text size="xs" c="dimmed" px="xs" py={6}>
+                        The latest 50 runs.
+                      </Text>
+                    ) : null}
+                  </Stack>
+                </ScrollArea>
+              )}
             </Box>
-          </Box>
+          </InterfaceWorkspace>
         )}
       </Box>
     </IntxShell>
@@ -441,8 +503,8 @@ function RunDetails({
         <Badge size="sm" variant="light" color={statusColor(run.status)}>
           {statusLabel(run.status)}
         </Badge>
-        <Text size="sm">{run.launcher}</Text>
       </Group>
+      <Field label="How it started">{run.launcher}</Field>
       <Field label="Started">{absoluteTime(run.createdAt)}</Field>
       <Field label="Finished">{run.finishedAt ? absoluteTime(run.finishedAt) : "Still going"}</Field>
       <Field label="Duration">{durationLabel(run, now)}</Field>
@@ -478,18 +540,173 @@ function RunDetails({
           </Text>
         </Field>
       ) : (
-        <Field label="Output">
-          {run.output ? (
-            <Code block className="intx-activity-block">
-              {run.output}
-            </Code>
-          ) : (
+        <ReplyField
+          label="Output"
+          text={run.output}
+          empty={
             <Text size="sm" c="dimmed">
               {run.status === "running" ? "This run is still going." : "The agent returned an empty reply."}
             </Text>
-          )}
-        </Field>
+          }
+        />
       )}
+    </Stack>
+  );
+}
+
+function RunTurns({ run }: { run: ActivityRun }) {
+  const turnTools =
+    run.turnTools === null && run.status === "running" ? [] : (run.turnTools ?? null);
+  const defaultTurn = turnTools?.[0]?.turn ?? null;
+  const [selectedTurn, setSelectedTurn] = useState<string | null>(
+    defaultTurn === null ? null : String(defaultTurn),
+  );
+  const options =
+    turnTools?.map((turn) => ({
+      value: String(turn.turn),
+      label: turnOptionLabel(turn),
+    })) ?? [];
+  const active =
+    turnTools?.find((turn) => String(turn.turn) === selectedTurn) ?? turnTools?.[0] ?? null;
+  const activeIndex = active && turnTools ? turnTools.findIndex((turn) => turn.turn === active.turn) : -1;
+
+  if (turnTools === null) {
+    return (
+      <Text size="sm" c="dimmed">
+        Not recorded
+      </Text>
+    );
+  }
+  if (turnTools.length === 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        {run.status === "running" ? "This run has not finished a turn yet." : "No turns recorded."}
+      </Text>
+    );
+  }
+
+  function selectTurnAt(index: number) {
+    const turn = turnTools?.[index];
+    if (!turn) return;
+    setSelectedTurn(String(turn.turn));
+  }
+
+  return (
+    <Stack gap="sm">
+      <Group gap={6} align="flex-end" wrap="nowrap">
+        <ActionIcon
+          variant="default"
+          size="lg"
+          aria-label="Previous turn"
+          disabled={activeIndex <= 0}
+          onClick={() => selectTurnAt(activeIndex - 1)}
+        >
+          <IconChevronLeft size={16} stroke={1.5} />
+        </ActionIcon>
+        <Select
+          label="Turn"
+          description="Each turn is one model reply: reasoning, optional text, then tool calls or the final reply."
+          data={options}
+          value={active ? String(active.turn) : null}
+          onChange={setSelectedTurn}
+          allowDeselect={false}
+          style={{ flex: 1, minWidth: 0 }}
+        />
+        <ActionIcon
+          variant="default"
+          size="lg"
+          aria-label="Next turn"
+          disabled={activeIndex < 0 || activeIndex >= turnTools.length - 1}
+          onClick={() => selectTurnAt(activeIndex + 1)}
+        >
+          <IconChevronRight size={16} stroke={1.5} />
+        </ActionIcon>
+      </Group>
+      {active ? (
+        <Stack gap="sm" key={active.turn}>
+          {active.thought ? (
+            <Field label="Reasoning">
+              <Code block className="intx-activity-block">
+                {active.thought}
+              </Code>
+            </Field>
+          ) : null}
+          {active.text && active.text !== active.reply ? (
+            <Field label="Message">
+              <Code block className="intx-activity-block">
+                {active.text}
+              </Code>
+            </Field>
+          ) : null}
+          {active.reply ? <ReplyField label="Reply" text={active.reply} /> : null}
+          <Field label="Tools">
+            <Text size="xs" c="dimmed" mb={active.tools.length > 0 ? 6 : 0}>
+              {turnToolsLabel(active.tools.length)}
+            </Text>
+            {active.tools.length > 0 ? <TurnToolCalls tools={active.tools} /> : null}
+          </Field>
+          {!turnHasContent(active) ? (
+            <Text size="sm" c="dimmed">
+              Nothing was recorded for this turn.
+            </Text>
+          ) : null}
+        </Stack>
+      ) : null}
+    </Stack>
+  );
+}
+
+function TurnToolCalls({ tools }: { tools: ActivityToolCall[] }) {
+  const [opened, setOpened] = useState<Record<number, boolean>>({});
+  return (
+    <Stack gap={6}>
+      {tools.map((tool, index) => {
+        const open = opened[index] ?? false;
+        return (
+          <Paper key={`${tool.name}-${index}`} p="xs" radius="md" withBorder bg="var(--mantine-color-gray-0)">
+            <UnstyledButton
+              onClick={() => setOpened((current) => ({ ...current, [index]: !open }))}
+              aria-expanded={open}
+              w="100%"
+            >
+              <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+                <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+                  <IconTool size={12} stroke={1.5} aria-hidden style={{ flexShrink: 0 }} />
+                  <Text size="xs" fw={600} truncate>
+                    {tool.name}
+                  </Text>
+                </Group>
+                <IconChevronRight
+                  size={12}
+                  stroke={1.5}
+                  aria-hidden
+                  style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
+                />
+              </Group>
+            </UnstyledButton>
+            <Collapse expanded={open}>
+              <Stack gap={6} mt={6}>
+                <Stack gap={2}>
+                  <Text size="xs" c="dimmed" fw={600}>
+                    Input
+                  </Text>
+                  <Code block fz="xs" className="intx-activity-block">
+                    {tool.input || "No input"}
+                  </Code>
+                </Stack>
+                <Stack gap={2}>
+                  <Text size="xs" c="dimmed" fw={600}>
+                    Output
+                  </Text>
+                  <Code block fz="xs" className="intx-activity-block">
+                    {tool.output || "No output"}
+                  </Code>
+                </Stack>
+              </Stack>
+            </Collapse>
+          </Paper>
+        );
+      })}
     </Stack>
   );
 }
@@ -503,4 +720,68 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       {typeof children === "string" ? <Text size="sm">{children}</Text> : children}
     </Stack>
   );
+}
+
+function ReplyField({
+  label,
+  text,
+  empty,
+}: {
+  label: string;
+  text: string;
+  empty?: ReactNode;
+}) {
+  const [raw, setRaw] = useState(false);
+  if (!text) {
+    return <Field label={label}>{empty ?? null}</Field>;
+  }
+  return (
+    <Stack gap={4}>
+      <Group justify="space-between" align="center" gap="xs" wrap="nowrap">
+        <Text size="xs" c="dimmed" fw={600}>
+          {label}
+        </Text>
+        <Switch
+          size="xs"
+          label="Raw"
+          checked={raw}
+          onChange={(event) => setRaw(event.currentTarget.checked)}
+        />
+      </Group>
+      {raw ? (
+        <Code block className="intx-activity-block">
+          {text}
+        </Code>
+      ) : (
+        <ActivityReplyView text={text} />
+      )}
+    </Stack>
+  );
+}
+
+function ActivityReplyView({ text }: { text: string }) {
+  const reply = readWidgetReply(text);
+  if (reply?.type === "app" && typeof reply.content === "string") {
+    return <AppReply appId={reply.content} input={reply.input ?? null} />;
+  }
+  const selection = reply?.type === SELECTION_WIDGET ? readSelectionModel(reply.content) : null;
+  if (selection) return <SelectionWidget model={selection} disabled />;
+  const select = reply?.type === SELECT_WIDGET ? readSelectModel(reply.content) : null;
+  if (select) return <SelectWidget model={select} disabled />;
+  const widget = reply ? renderChatWidget(reply) : null;
+  if (widget) return widget;
+  if (!isJsonObjectText(text)) return <TextWidget content={text} />;
+  return (
+    <Code block className="intx-activity-block">
+      {prettyJson(text)}
+    </Code>
+  );
+}
+
+function prettyJson(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
 }

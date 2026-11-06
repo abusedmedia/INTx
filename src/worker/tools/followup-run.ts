@@ -7,6 +7,7 @@ import {
   isIdentityFollowup,
   serviceData,
 } from "./followup-source.ts";
+import { WORKER_LOADERS_REQUIRED, workerLoader } from "./worker-loader.ts";
 
 type FollowupLoader = {
   load(code: ReturnType<typeof followupWorkerCode>): {
@@ -37,7 +38,7 @@ export async function applyFollowup(
 ): Promise<string> {
   const code = await readFollowupCode(env, key);
   if (code === null || isIdentityFollowup(code)) return serviceResult;
-  return executeFollowup(env.LOADER, code, serviceData(serviceResult), outbound);
+  return executeFollowup(workerLoader(env), code, serviceData(serviceResult), outbound);
 }
 
 export async function executeFollowup(
@@ -47,7 +48,7 @@ export async function executeFollowup(
   outbound: Fetcher | null,
 ): Promise<string> {
   if (!loader || typeof loader.load !== "function") {
-    return JSON.stringify({ error: "This deployment cannot run that tool." });
+    return JSON.stringify({ error: WORKER_LOADERS_REQUIRED });
   }
   let body = "";
   try {

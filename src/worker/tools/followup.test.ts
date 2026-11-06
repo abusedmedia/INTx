@@ -27,7 +27,8 @@ test("a follow-up reply keeps the code from the model", () => {
   assert.equal(turned.reply, "Kept the status.");
   const kept = followupChatReply("I need a field name first.");
   assert.equal(kept.code, null);
-  assert.equal(kept.error, "The model did not return a follow-up.");
+  assert.equal(kept.reply, "I need a field name first.");
+  assert.equal(kept.error, null);
 });
 
 test("a service response is passed through when the follow-up is unchanged", async () => {

@@ -1,4 +1,4 @@
-export const MENTION_TRIGGERS = ["@", "#", "/"] as const;
+export const MENTION_TRIGGERS = ["@", "#"] as const;
 
 export type MentionTrigger = (typeof MENTION_TRIGGERS)[number];
 
@@ -6,7 +6,7 @@ export type MentionItem = { id: string; label: string; note?: string };
 
 export type MentionList = { title: string; items: MentionItem[] };
 
-/** Placeholder catalogs. A chat passes real skills for `/` and, in an agent chat, real apps for `@`. */
+/** Placeholder catalogs. An agent chat passes real apps for `@`. */
 export const MENTION_LISTS: Record<MentionTrigger, MentionList> = {
   "@": {
     title: "People",
@@ -26,15 +26,6 @@ export const MENTION_LISTS: Record<MentionTrigger, MentionList> = {
       { id: "follow-up", label: "follow-up" },
     ],
   },
-  "/": {
-    title: "Commands",
-    items: [
-      { id: "summarize", label: "summarize" },
-      { id: "search", label: "search" },
-      { id: "draft", label: "draft" },
-      { id: "explain", label: "explain" },
-    ],
-  },
 };
 
 export type ActiveMention = {
@@ -44,11 +35,10 @@ export type ActiveMention = {
   end: number;
 };
 
-export function mentionLists(skills: MentionItem[], apps?: MentionItem[]): Record<MentionTrigger, MentionList> {
+export function mentionLists(apps?: MentionItem[]): Record<MentionTrigger, MentionList> {
   return {
     ...MENTION_LISTS,
     ...(apps ? { "@": { title: "Apps", items: apps } } : {}),
-    "/": { title: "Skills", items: skills },
   };
 }
 
@@ -63,7 +53,7 @@ function tokensFor(lists: Record<MentionTrigger, MentionList>) {
 
 export function findActiveMention(value: string, caret: number): ActiveMention | null {
   if (caret < 0 || caret > value.length) return null;
-  const match = value.slice(0, caret).match(/(?:^|\s)([@#/])([^\s@#/]*)$/);
+  const match = value.slice(0, caret).match(/(?:^|\s)([@#])([^\s@#]*)$/);
   if (!match) return null;
   const trigger = match[1] as MentionTrigger;
   const query = match[2] ?? "";

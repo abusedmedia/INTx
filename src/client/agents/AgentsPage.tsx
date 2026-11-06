@@ -8,6 +8,7 @@ import { AppPickList, type AppPick } from "../apps/AppPickList";
 import { applyPermalink, permalinkId } from "../permalink";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
+import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
 import type { ResponseField } from "../../response-model";
@@ -189,15 +190,14 @@ function AgentWorkspace({
       onClear={onClear}
       onError={onError}
       emptyPicture="agent"
-      useSkills
       useApps
     />
   );
   if (agent.role === "member" || !editing) return chat;
   return (
-    <Box className="intx-interface-workspace">
-      <Box className="intx-interface-stage intx-interface-stage--chat">{chat}</Box>
-      <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>
+    <InterfaceWorkspace
+      asideOpen={asideOpen}
+      aside={
         <Tabs
           key={agent.id}
           defaultValue="settings"
@@ -238,8 +238,10 @@ function AgentWorkspace({
             <AgentTriggers agentId={agent.id} />
           </Tabs.Panel>
         </Tabs>
-      </Box>
-    </Box>
+      }
+    >
+      <Box className="intx-interface-stage intx-interface-stage--chat">{chat}</Box>
+    </InterfaceWorkspace>
   );
 }
 

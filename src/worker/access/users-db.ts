@@ -79,17 +79,6 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
       "DELETE FROM app_agents WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
     ).bind(userId),
     env.DB.prepare("DELETE FROM apps WHERE owner_id = ?").bind(userId),
-    env.DB.prepare(
-      "DELETE FROM skill_shares WHERE skill_id IN (SELECT id FROM skills WHERE owner_id = ?)",
-    ).bind(userId),
-    env.DB.prepare(
-      "DELETE FROM skill_files WHERE skill_id IN (SELECT id FROM skills WHERE owner_id = ?)",
-    ).bind(userId),
-    env.DB.prepare("DELETE FROM skills WHERE owner_id = ?").bind(userId),
-    env.DB.prepare(
-      "DELETE FROM grants WHERE connector_id IN (SELECT id FROM connectors WHERE owner_id = ?)",
-    ).bind(userId),
-    env.DB.prepare("DELETE FROM connectors WHERE owner_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM mcp_codes WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM mcp_grants WHERE user_id = ?").bind(userId),

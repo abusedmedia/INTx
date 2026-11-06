@@ -4,6 +4,8 @@ import {
   launcherDetail,
   launcherKey,
   launcherLabel,
+  triggerLabel,
+  type ActivityTurn,
   type LauncherFilter,
   type LauncherNames,
 } from "./activities";
@@ -28,7 +30,12 @@ export type ActivityAgent = {
 export type ActivityRun = {
   id: string;
   status: string;
+  /** Chat, Schedule, API, Function, App, or MCP. */
+  trigger: string;
+  /** How the run started, including the person or agent when one did. */
   launcher: string;
+  /** Person or agent that started the run, empty for Schedule and API. */
+  startedBy: string;
   input: string;
   output: string;
   error: string | null;
@@ -36,6 +43,7 @@ export type ActivityRun = {
   finishedAt: string | null;
   tools: string[] | null;
   turns: number | null;
+  turnTools: ActivityTurn[] | null;
 };
 
 export type ActivityDetail = {
@@ -212,10 +220,14 @@ export async function readActivity(
     },
     runs: runs.results.map((row) => {
       const facts = activityRunFacts(row.progress_json, row.steps_json);
+      const names = launcherNames(row);
+      const hasStarter = Boolean(names.launcherUserId || names.launcherAgentId);
       return {
         id: row.id,
         status: row.status,
-        launcher: launcherDetail(launcherNames(row)),
+        trigger: triggerLabel(names.trigger),
+        launcher: launcherDetail(names),
+        startedBy: hasStarter ? launcherLabel(names) : "",
         input: row.prompt,
         output: row.output ?? "",
         error: row.error,
@@ -223,6 +235,7 @@ export async function readActivity(
         finishedAt: row.finished_at,
         tools: facts.tools,
         turns: facts.turns,
+        turnTools: facts.turnTools,
       };
     }),
   };

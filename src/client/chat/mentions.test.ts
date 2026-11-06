@@ -6,7 +6,7 @@ test("opens a mention at the start or after whitespace", () => {
   assert.deepEqual(findActiveMention("@", 1), { trigger: "@", query: "", start: 0, end: 1 });
   assert.deepEqual(findActiveMention("hi @al", 6), { trigger: "@", query: "al", start: 3, end: 6 });
   assert.deepEqual(findActiveMention("\n#rel", 5), { trigger: "#", query: "rel", start: 1, end: 5 });
-  assert.deepEqual(findActiveMention("/sum", 4), { trigger: "/", query: "sum", start: 0, end: 4 });
+  assert.equal(findActiveMention("/sum", 4), null);
 });
 
 test("ignores a trigger inside a word", () => {
@@ -41,7 +41,7 @@ test("highlights a picked mention, including labels with spaces", () => {
 });
 
 test("highlights an interface from the list it is given", () => {
-  const lists = mentionLists([], [{ id: "1", label: "Invoice" }]);
+  const lists = mentionLists([{ id: "1", label: "Invoice" }]);
   const parts = mentionParts("Open @Invoice", lists);
   assert.deepEqual(
     parts.filter((part) => part.mention).map((part) => part.text),

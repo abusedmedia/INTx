@@ -129,10 +129,11 @@ export function serializeCraftedDraft(draft: CraftedDraft): string {
 
 export function craftedToolPrompt(): string {
   return [
-    "You write one INTx tool.",
-    "Start with one or two sentences for the person.",
-    "Then return the whole tool as one JSON object in a json fence.",
-    "When the person asks for a change, return the whole tool again and keep what they did not mention.",
+    "You help the person configure and write one INTx code tool.",
+    "Answer in plain sentences. Explain Settings and Triggers when asked; those are edited in the sidebar, and you cannot change them.",
+    "Only when creating or changing the tool, also return the whole tool as one JSON object in a json fence.",
+    "When you are only answering or guiding, do not return a json fence.",
+    "When the person asks for a tool change, return the whole tool again and keep what they did not mention.",
     "The object has name, description, parameters, and code.",
     "name is a short label.",
     "description tells a model when to call the tool, then what it returns.",
@@ -149,7 +150,7 @@ export function craftedToolPrompt(): string {
     "Example: {\"name\":\"Add\",\"description\":\"Adds two numbers. Use when the person asks for a sum. Returns the sum.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\",\"description\":\"First number.\"},\"b\":{\"type\":\"number\",\"description\":\"Second number.\"}},\"required\":[\"a\",\"b\"]},\"code\":\"export async function run(args) { return { sum: Number(args.a) + Number(args.b) }; }\"}",
     "When the person must choose before you can continue, the reply is a widget and nothing else.",
     choiceWidgetPrompt(),
-    "Use that widget reply only for the choice. Any other reply stays the tool JSON described above.",
+    "Use that widget reply only for the choice.",
   ].join("\n");
 }
 
@@ -158,16 +159,26 @@ export function craftedTurnPrompt(current: CraftedDraft | null, secretNames: rea
   const named = secretNames.length
     ? `The secrets argument has these keys: ${secretNames.join(", ")}.`
     : "The secrets argument is empty until secrets are saved on the tool.";
-  if (!current) return `${base}\n${named}\nThere is no tool yet. Write the first one.`;
+  if (!current) {
+    return `${base}\n${named}\nThere is no tool yet. Answer and guide until they ask you to write it, then return the first tool JSON.`;
+  }
   return [base, named, "The current tool follows.", "```json", serializeCraftedDraft(current), "```"].join("\n");
 }
 
 export function craftedChatReply(text: string): { draft: CraftedDraft | null; reply: string; error: string | null } {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const reply = text.replace(/```(?:json)?\s*[\s\S]*?```/gi, "").trim();
-  const draft = acceptCraftedDraft(fenced ? fenced[1] : text);
-  if ("error" in draft) return { draft: null, reply, error: draft.error };
-  return { draft, reply: reply || "Updated the tool.", error: null };
+  if (fenced) {
+    const draft = acceptCraftedDraft(fenced[1]);
+    if ("error" in draft) return { draft: null, reply, error: draft.error };
+    return { draft, reply: reply || "Updated the tool.", error: null };
+  }
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{")) {
+    const draft = acceptCraftedDraft(trimmed);
+    if (!("error" in draft)) return { draft, reply: "", error: null };
+  }
+  return { draft: null, reply: trimmed, error: null };
 }
 
 export function keyFromName(name: string): string {

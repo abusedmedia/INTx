@@ -10,13 +10,14 @@ import {
   Loader,
   Paper,
   ScrollArea,
+  SegmentedControl,
   Stack,
   Text,
   UnstyledButton,
 } from "@mantine/core";
 import { IconCheck, IconChevronRight, IconCopy, IconGitFork, IconMicrophone, IconPencil, IconTool, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
-import { slashSkills } from "../../worker/skills/skills";
+import { joinDictationDraft, novaTranscriptChunk } from "../../worker/chat/nova-transcript";
 import { api } from "../api";
 import { EmptyBody } from "../shell/EmptyBody";
 import { isJsonObjectText, readWidgetReply, replyPlainText } from "../../widgets/registry";
@@ -32,9 +33,30 @@ import { AppReply } from "./AppReply";
 import { ChatMessageText, MentionTextarea } from "./MentionTextarea";
 import type { MentionItem } from "./mentions";
 import { clipboardImages, pasteImageError } from "./paste-image";
+import { dictateStreamUrl, startLivePcm, type LivePcmSession } from "./live-pcm";
 import { absoluteTime, relativeTime } from "./relative-time";
 
-export type ChatStep = { name: string; arguments: string; result: string; note: string };
+type DictateMode = "whisper" | "live";
+
+const DICTATE_MODE_KEY = "intx-dictate-mode";
+
+function readStoredDictateMode(): DictateMode {
+  try {
+    return window.localStorage.getItem(DICTATE_MODE_KEY) === "live" ? "live" : "whisper";
+  } catch {
+    return "whisper";
+  }
+}
+
+function writeStoredDictateMode(mode: DictateMode) {
+  try {
+    window.localStorage.setItem(DICTATE_MODE_KEY, mode);
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+export type ChatStep = { name: string; arguments: string; result: string; note: string; turn?: number };
 
 export type ChatActivity = {
   thought: string;
@@ -73,7 +95,6 @@ type ChatPanelProps = {
   placeholder?: string;
   emptyLabel?: string;
   emptyPicture?: "agent" | "interface";
-  useSkills?: boolean;
   useApps?: boolean;
 };
 
@@ -88,13 +109,11 @@ export function ChatPanel({
   onFork,
   onClear,
   onError,
-  placeholder = "Ask something… Type @ for an app, or / for a skill",
+  placeholder = "Ask something… Type @ for an app",
   emptyLabel = "Send a message to start the conversation.",
   emptyPicture,
-  useSkills = false,
   useApps = false,
 }: ChatPanelProps) {
-  const [skillMentions, setSkillMentions] = useState<MentionItem[]>([]);
   const [appMentions, setAppMentions] = useState<MentionItem[]>([]);
   const [draft, setDraft] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -106,48 +125,37 @@ export function ChatPanel({
   const [recording, setRecording] = useState(false);
   const [dictating, setDictating] = useState(false);
   const [sendDictation, setSendDictation] = useState(true);
+  const [liveDictationOffered, setLiveDictationOffered] = useState(false);
+  const [dictateMode, setDictateMode] = useState<DictateMode>(() => readStoredDictateMode());
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
+  const liveSocketRef = useRef<WebSocket | null>(null);
+  const livePcmRef = useRef<LivePcmSession | null>(null);
+  const liveStreamRef = useRef<MediaStream | null>(null);
+  const liveBaseRef = useRef("");
+  const liveFinalRef = useRef("");
+  const liveInterimRef = useRef("");
   const draftRef = useRef(draft);
   const sendDictationRef = useRef(sendDictation);
   const busyRef = useRef(busy);
+  const recordingRef = useRef(false);
   const clearingRef = useRef(false);
   const pastedRef = useRef<PastedImage[]>([]);
   pastedRef.current = pasted;
   draftRef.current = draft;
   sendDictationRef.current = sendDictation;
   busyRef.current = busy;
+  recordingRef.current = recording;
+  const usingLive = liveDictationOffered && dictateMode === "live";
   const waiting = busy && messages[messages.length - 1]?.role !== "assistant";
   const live = waiting ? activity : null;
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: live ? "auto" : "smooth" });
   }, [messages, busy, live]);
-
-  useEffect(() => {
-    if (!useSkills) return;
-    let cancel = false;
-    api<{ skills: { id: string; name: string; role: "owner" | "member"; updatedAt: string }[] }>("/api/skills")
-      .then((body) => {
-        if (cancel) return;
-        setSkillMentions(
-          slashSkills(body.skills).map((skill) => ({
-            id: skill.id,
-            label: skill.name,
-            note: skill.role === "member" ? "Shared" : undefined,
-          })),
-        );
-      })
-      .catch(() => {
-        if (!cancel) setSkillMentions([]);
-      });
-    return () => {
-      cancel = true;
-    };
-  }, [useSkills]);
 
   useEffect(() => {
     if (!useApps) return;
@@ -171,6 +179,32 @@ export function ChatPanel({
       cancel = true;
     };
   }, [useApps]);
+
+  useEffect(() => {
+    let cancel = false;
+    api<{ liveDictation?: boolean }>("/api/session")
+      .then((body) => {
+        if (cancel) return;
+        const offered = body.liveDictation === true;
+        setLiveDictationOffered(offered);
+        if (!offered) {
+          setDictateMode((current) => (current === "live" ? "whisper" : current));
+        }
+      })
+      .catch(() => {
+        if (!cancel) setLiveDictationOffered(false);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      stopLiveCapture();
+    },
+    [],
+  );
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -208,13 +242,127 @@ export function ChatPanel({
     }
   }
 
-  async function toggleDictate() {
-    if (dictating || busy) return;
-    if (recording) {
-      recorderRef.current?.stop();
+  function stopLiveCapture() {
+    livePcmRef.current?.stop();
+    livePcmRef.current = null;
+    liveStreamRef.current?.getTracks().forEach((track) => track.stop());
+    liveStreamRef.current = null;
+    const socket = liveSocketRef.current;
+    liveSocketRef.current = null;
+    if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+      try {
+        socket.send(JSON.stringify({ type: "CloseStream" }));
+      } catch {
+        /* closing */
+      }
+      socket.close();
+    }
+  }
+
+  function paintLiveDraft() {
+    setDraft(joinDictationDraft(liveBaseRef.current, liveFinalRef.current, liveInterimRef.current));
+  }
+
+  async function finishLiveDictation() {
+    stopLiveCapture();
+    setRecording(false);
+    const text = joinDictationDraft(liveBaseRef.current, liveFinalRef.current, liveInterimRef.current).trim();
+    liveBaseRef.current = "";
+    liveFinalRef.current = "";
+    liveInterimRef.current = "";
+    if (!text) {
+      onError("No speech was detected.");
+      setDraft(draftRef.current);
+      return;
+    }
+    if (sendDictationRef.current) {
+      setDraft("");
+      await sendContent(text);
+    } else {
+      setDraft(text);
+    }
+  }
+
+  async function startLiveDictate() {
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      onError("Allow microphone access to dictate.");
       return;
     }
 
+    liveBaseRef.current = draftRef.current.trim();
+    liveFinalRef.current = "";
+    liveInterimRef.current = "";
+    liveStreamRef.current = stream;
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(dictateStreamUrl());
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      liveStreamRef.current = null;
+      onError("This browser could not start live dictation.");
+      return;
+    }
+    socket.binaryType = "arraybuffer";
+    liveSocketRef.current = socket;
+
+    socket.onmessage = (event) => {
+      if (typeof event.data !== "string") return;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const chunk = novaTranscriptChunk(payload);
+      if (!chunk) return;
+      if (chunk.isFinal) {
+        liveFinalRef.current = joinDictationDraft("", liveFinalRef.current, chunk.text);
+        liveInterimRef.current = "";
+      } else {
+        liveInterimRef.current = chunk.text;
+      }
+      paintLiveDraft();
+    };
+
+    socket.onerror = () => {
+      onError("Live dictation lost the connection.");
+    };
+
+    socket.onclose = () => {
+      livePcmRef.current?.stop();
+      livePcmRef.current = null;
+      liveStreamRef.current?.getTracks().forEach((track) => track.stop());
+      liveStreamRef.current = null;
+      liveSocketRef.current = null;
+      if (recordingRef.current) setRecording(false);
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener("open", () => resolve(), { once: true });
+      socket.addEventListener(
+        "error",
+        () => reject(new Error("Live dictation could not connect.")),
+        { once: true },
+      );
+    }).catch((err: unknown) => {
+      stopLiveCapture();
+      throw err instanceof Error ? err : new Error("Live dictation could not connect.");
+    });
+
+    livePcmRef.current = startLivePcm(stream, (pcm) => {
+      if (liveSocketRef.current?.readyState === WebSocket.OPEN) {
+        liveSocketRef.current.send(pcm);
+      }
+    });
+    setRecording(true);
+    onError(null);
+  }
+
+  async function startWhisperDictate() {
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -252,6 +400,25 @@ export function ChatPanel({
     onError(null);
   }
 
+  async function toggleDictate() {
+    if (dictating || busy) return;
+    if (recording) {
+      if (usingLive) {
+        await finishLiveDictation();
+      } else {
+        recorderRef.current?.stop();
+      }
+      return;
+    }
+
+    try {
+      if (usingLive) await startLiveDictate();
+      else await startWhisperDictate();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Something went wrong.");
+    }
+  }
+
   async function transcribeRecording(blob: Blob) {
     if (blob.size < 1) {
       onError("The recording was empty.");
@@ -280,6 +447,13 @@ export function ChatPanel({
     } finally {
       setDictating(false);
     }
+  }
+
+  function onDictateMode(next: string) {
+    if (next !== "whisper" && next !== "live") return;
+    if (recording || dictating) return;
+    setDictateMode(next);
+    writeStoredDictateMode(next);
   }
 
   function rememberImage(file: File) {
@@ -424,7 +598,6 @@ export function ChatPanel({
                           placeholder="Edit message"
                           disabled={busy || savingEdit}
                           autoFocus
-                          skills={useSkills ? skillMentions : undefined}
                           apps={useApps ? appMentions : undefined}
                         />
                         <Group justify="flex-end" gap="xs">
@@ -447,7 +620,6 @@ export function ChatPanel({
                   ) : (
                   <MessageBody
                     message={message}
-                    skills={useSkills ? skillMentions : undefined}
                     apps={useApps ? appMentions : undefined}
                     disabled={busy}
                     answered={messages[index + 1]?.role === "user" ? messages[index + 1]?.content : undefined}
@@ -542,8 +714,7 @@ export function ChatPanel({
             value={draft}
             onChange={setDraft}
             placeholder={placeholder}
-            disabled={busy || dictating}
-            skills={useSkills ? skillMentions : undefined}
+            disabled={busy || dictating || recording}
             apps={useApps ? appMentions : undefined}
           />
           <Group justify="space-between" align="center" wrap="wrap" gap="sm">
@@ -593,6 +764,18 @@ export function ChatPanel({
               ) : null}
             </Group>
             <Group gap="sm">
+              {liveDictationOffered ? (
+                <SegmentedControl
+                  size="xs"
+                  value={dictateMode}
+                  onChange={onDictateMode}
+                  disabled={busy || recording || dictating}
+                  data={[
+                    { label: "Dictate", value: "whisper" },
+                    { label: "Live", value: "live" },
+                  ]}
+                />
+              ) : null}
               <ActionIcon
                 type="button"
                 variant={recording ? "filled" : "default"}
@@ -600,7 +783,7 @@ export function ChatPanel({
                 size="input-sm"
                 loading={dictating}
                 disabled={busy}
-                aria-label={recording ? "Stop dictation" : "Dictate"}
+                aria-label={recording ? "Stop dictation" : usingLive ? "Live dictation" : "Dictate"}
                 onClick={() => void toggleDictate()}
               >
                 <IconMicrophone size={16} stroke={1.5} />
@@ -726,14 +909,12 @@ function isAppReply(message: ChatMessage): boolean {
 
 function MessageBody({
   message,
-  skills,
   apps,
   disabled,
   answered,
   onSelect,
 }: {
   message: ChatMessage;
-  skills?: MentionItem[];
   apps?: MentionItem[];
   disabled?: boolean;
   answered?: string;
@@ -760,7 +941,7 @@ function MessageBody({
     if (widget) return widget;
     if (!isJsonObjectText(message.content)) return <TextWidget content={message.content} />;
   }
-  return <ChatMessageText content={message.content} skills={skills} apps={apps} />;
+  return <ChatMessageText content={message.content} apps={apps} />;
 }
 
 function LiveTurn({ activity }: { activity: ChatActivity }) {

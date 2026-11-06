@@ -9,8 +9,9 @@ import {
   interfaceSystemPrompt,
   type InterfacePromptCatalog,
 } from "./app-source";
+import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config";
+import { loadAppEntityConfig } from "../chat/entity-config-load";
 import { completeText } from "../llm/llm-complete";
-import { skillPromptForMessages } from "../skills/skills-db";
 import { resolveStoredAppModel } from "../llm/llm-config";
 import type { ToolPlugin } from "../../tools/types.ts";
 import type { VisibleAgent } from "../agents/agents-db";
@@ -51,10 +52,12 @@ export async function reviseApp(
   const focus = await interfaceFocus(env, ownerId, appId);
   if (!focus) return { error: "App not found." };
   const catalog = promptCatalog(focus.tools, focus.agents);
-  const skillContext = await skillPromptForMessages(env, ownerId, history);
-  const system = [interfaceSystemPrompt(catalog), pagePrompt(current), skillContext]
-    .filter((part) => part.trim())
-    .join("\n\n");
+  const latestUser = [...history].reverse().find((message) => message.role === "user")?.content ?? "";
+  const config = asksForEntityConfig(latestUser) ? await loadAppEntityConfig(env, ownerId, appId) : null;
+  const system = withEntityConfig(
+    [interfaceSystemPrompt(catalog), pagePrompt(current)].filter((part) => part.trim()).join("\n\n"),
+    config,
+  );
   let text = "";
   try {
     text = await completeText(

@@ -21,7 +21,8 @@ const tool: ToolPlugin = {
       },
       instructions: {
         type: "string",
-        description: "Instructions for the new agent. Optional when action is create.",
+        description:
+          "Instructions for the new agent. Optional when action is create. When omitted, the deployment default is used.",
       },
       agentId: {
         type: "string",

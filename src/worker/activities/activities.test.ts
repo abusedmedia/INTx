@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   activityFilterSql,
   activityRunFacts,
+  groupTurnTools,
   launcherDetail,
   launcherKey,
   launcherLabel,
@@ -90,27 +91,115 @@ test("filters accept an owner and a launcher", () => {
   assert.deepEqual(parseActivityQuery("owner-1", "all").launcher, { kind: "all" });
 });
 
+const emptyTurn = { thought: "", text: "", reply: "" };
+
 test("a run keeps the tools it called and how many model turns it took", () => {
   const progress = JSON.stringify({
     thought: "",
     status: "Thinking…",
     turns: 2,
+    turnLog: [
+      { turn: 1, thought: "Check time.", text: "Calling clock.", reply: "" },
+      { turn: 2, thought: "", text: "", reply: '{"type":"text","content":"Noon."}' },
+    ],
     steps: [
-      { name: "Clock", arguments: "{}", result: "noon", note: "" },
-      { name: "Clock", arguments: "{}", result: "later", note: "" },
+      { name: "Clock", arguments: "{}", result: "noon", note: "", turn: 1 },
+      { name: "Clock", arguments: '{"zone":"utc"}', result: "later", note: "", turn: 2 },
     ],
   });
-  assert.deepEqual(activityRunFacts(progress, null), { tools: ["Clock", "Clock"], turns: 2 });
+  assert.deepEqual(activityRunFacts(progress, null), {
+    tools: ["Clock", "Clock"],
+    turns: 2,
+    turnTools: [
+      {
+        turn: 1,
+        thought: "Check time.",
+        text: "Calling clock.",
+        reply: "",
+        tools: [{ name: "Clock", input: "{}", output: "noon" }],
+      },
+      {
+        turn: 2,
+        thought: "",
+        text: "",
+        reply: '{"type":"text","content":"Noon."}',
+        tools: [{ name: "Clock", input: '{"zone":"utc"}', output: "later" }],
+      },
+    ],
+  });
   assert.deepEqual(activityRunFacts("", '[{"name":"Weather","arguments":"{}","result":"rain","note":""}]'), {
     tools: ["Weather"],
     turns: null,
+    turnTools: [{ turn: 0, ...emptyTurn, tools: [{ name: "Weather", input: "{}", output: "rain" }] }],
   });
-  assert.deepEqual(activityRunFacts("", ""), { tools: [], turns: null });
-  assert.deepEqual(activityRunFacts("", null), { tools: null, turns: null });
-  assert.deepEqual(activityRunFacts('{"thought":"","steps":[],"status":"Thinking…"}', null), {
+  assert.deepEqual(activityRunFacts("", ""), { tools: [], turns: null, turnTools: [] });
+  assert.deepEqual(activityRunFacts("", null), { tools: null, turns: null, turnTools: null });
+  assert.deepEqual(activityRunFacts('{"thought":"","steps":[],"status":"Thinking…","turns":6}', null), {
     tools: [],
-    turns: null,
+    turns: 6,
+    turnTools: [
+      { turn: 1, ...emptyTurn, tools: [] },
+      { turn: 2, ...emptyTurn, tools: [] },
+      { turn: 3, ...emptyTurn, tools: [] },
+      { turn: 4, ...emptyTurn, tools: [] },
+      { turn: 5, ...emptyTurn, tools: [] },
+      { turn: 6, ...emptyTurn, tools: [] },
+    ],
   });
+});
+
+test("tool calls group under the model turn that made them", () => {
+  assert.deepEqual(
+    groupTurnTools(
+      [
+        { name: "Clock", arguments: "{}", result: "noon", turn: 1 },
+        { name: "Weather", arguments: "{}", result: "rain", turn: 1 },
+        { name: "Clock", arguments: "{}", result: "later", turn: 2 },
+      ],
+      3,
+    ),
+    [
+      {
+        turn: 1,
+        ...emptyTurn,
+        tools: [
+          { name: "Clock", input: "{}", output: "noon" },
+          { name: "Weather", input: "{}", output: "rain" },
+        ],
+      },
+      { turn: 2, ...emptyTurn, tools: [{ name: "Clock", input: "{}", output: "later" }] },
+      { turn: 3, ...emptyTurn, tools: [] },
+    ],
+  );
+  assert.deepEqual(
+    groupTurnTools(
+      [
+        { name: "Clock", arguments: "{}", result: "noon", turn: 0, note: "First." },
+        { name: "Weather", arguments: "{}", result: "rain", turn: 0, note: "" },
+        { name: "Clock", arguments: "{}", result: "later", turn: 0, note: "Again." },
+      ],
+      6,
+    ),
+    [
+      {
+        turn: 1,
+        ...emptyTurn,
+        tools: [
+          { name: "Clock", input: "{}", output: "noon" },
+          { name: "Weather", input: "{}", output: "rain" },
+        ],
+      },
+      { turn: 2, ...emptyTurn, tools: [{ name: "Clock", input: "{}", output: "later" }] },
+      { turn: 3, ...emptyTurn, tools: [] },
+      { turn: 4, ...emptyTurn, tools: [] },
+      { turn: 5, ...emptyTurn, tools: [] },
+      { turn: 6, ...emptyTurn, tools: [] },
+    ],
+  );
+  assert.deepEqual(
+    groupTurnTools([{ name: "Clock", arguments: "{}", result: "noon", turn: 0 }], null),
+    [{ turn: 0, ...emptyTurn, tools: [{ name: "Clock", input: "{}", output: "noon" }] }],
+  );
 });
 
 test("the run filter matches the stored launcher", () => {

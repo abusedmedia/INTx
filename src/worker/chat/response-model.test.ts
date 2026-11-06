@@ -5,6 +5,7 @@ import {
   agentCatalogLine,
   fieldsFromSchema,
   readResponseModel,
+  readResponseSchemaText,
   responseModelPrompt,
   schemaText,
   withReplyShape,
@@ -40,6 +41,8 @@ test("an empty list clears the JSON reply", () => {
   assert.deepEqual(readResponseModel(null), { fields: [] });
   assert.equal(schemaText([]), "");
   assert.deepEqual(fieldsFromSchema(""), []);
+  assert.deepEqual(readResponseSchemaText(""), { fields: [] });
+  assert.deepEqual(readResponseSchemaText("   "), { fields: [] });
 });
 
 test("rejects a field list that software could not rely on", () => {
@@ -54,6 +57,27 @@ test("rejects a field list that software could not rely on", () => {
   );
   assert.equal("error" in readResponseModel([{ name: "city", type: "array", description: "" }]), true);
   assert.equal(fieldsFromSchema("{").length, 0);
+  assert.equal("error" in readResponseSchemaText("{"), true);
+  assert.equal("error" in readResponseSchemaText('{"type":"array"}'), true);
+  assert.equal("error" in readResponseSchemaText('{"type":"object","properties":{}}'), true);
+});
+
+test("reads a JSON schema text for the reply", () => {
+  const read = readResponseSchemaText(`{
+    "type": "object",
+    "properties": {
+      "city_one": { "type": "string", "description": " First city " },
+      "ready": { "type": "boolean" }
+    },
+    "required": ["city_one", "ready"],
+    "additionalProperties": false
+  }`);
+  assert.deepEqual(read, {
+    fields: [
+      { name: "city_one", type: "string", description: "First city" },
+      { name: "ready", type: "boolean", description: "" },
+    ],
+  });
 });
 
 test("the system prompt names each field", () => {

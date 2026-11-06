@@ -12,6 +12,7 @@ import { AppVersions, type AppVersionPick } from "./AppVersions";
 import { applyPermalink, permalinkId } from "../permalink";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
+import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
 import { useAccent } from "../theme/AccentProvider";
 
@@ -47,6 +48,7 @@ type AppRecord = AppSummary & {
   compiled: string;
   inputSchema: string;
   headVersionId: string | null;
+  publicId: string | null;
 };
 
 type AppTurnBody = {
@@ -231,6 +233,18 @@ export function AppsPage({
     }
   }
 
+  async function onPublic(id: string, enabled: boolean) {
+    const body = await api<{ app: AppRecord }>(`/api/apps/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ public: enabled }),
+    });
+    setRecordsById((current) => {
+      const row = current[id];
+      if (!row) return current;
+      return { ...current, [id]: { ...row, publicId: body.app.publicId ?? null } };
+    });
+  }
+
   async function onRename(id: string, name: string) {
     const body = await api<{ app: AppRecord }>(`/api/apps/${id}`, {
       method: "PATCH",
@@ -401,7 +415,9 @@ export function AppsPage({
   const versions = selectedId ? (versionsById[selectedId] ?? []) : [];
   const currentVersion = versions.find((version) => version.current);
   const headIsLatest = !currentVersion || currentVersion.id === versions[versions.length - 1]?.id;
-  const frame = record ? interfaceFrameDoc(record, extension.origin ?? window.location.origin, accent) : null;
+  const origin = extension.origin ?? window.location.origin;
+  const frame = record ? interfaceFrameDoc(record, origin, accent) : null;
+  const publicHref = record?.publicId ? `${origin}/pub/${record.publicId}` : "";
   const showSource = canEditSource && stageView === "source";
 
   return (
@@ -424,7 +440,104 @@ export function AppsPage({
           </Alert>
         ) : null}
         {selectedId ? (
-        <Box className="intx-interface-workspace">
+        <InterfaceWorkspace
+          asideOpen={asideOpen}
+          aside={
+            showAside ? (
+            <Tabs
+              key={selectedId}
+              defaultValue={kind === "code" ? "tools" : "build"}
+              keepMounted
+              keepMountedMode="display-none"
+              className="intx-interface-tabs"
+            >
+              <div className="intx-interface-aside-bar">
+                <Tabs.List>
+                  {kind === "code" ? null : <Tabs.Tab value="build">Build</Tabs.Tab>}
+                  {kind === "code" ? null : <Tabs.Tab value="history">History</Tabs.Tab>}
+                  <Tabs.Tab value="tools">Tools</Tabs.Tab>
+                  <Tabs.Tab value="agents">Agents</Tabs.Tab>
+                  {kind === "code" ? null : <Tabs.Tab value="settings">Settings</Tabs.Tab>}
+                </Tabs.List>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="sm"
+                  aria-label={asideOpen ? "Close sidebar" : "Open sidebar"}
+                  aria-expanded={asideOpen}
+                  onClick={() => setAsideOpen((open) => !open)}
+                >
+                  {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
+                </ActionIcon>
+              </div>
+              {kind === "code" ? null : (
+              <Tabs.Panel value="build" className="intx-interface-tab">
+                {!headIsLatest ? (
+                  <Text size="xs" c="dimmed" px="sm" pt="xs" className="intx-interface-version-warn">
+                    A new message, an edit, or saving the source removes later versions.
+                  </Text>
+                ) : null}
+                <ChatPanel
+                  key={selectedId}
+                  messages={messagesById[selectedId] ?? []}
+                  loading={loadingChat}
+                  busy={runningById[selectedId] === true}
+                  onSend={onSend}
+                  onEdit={onEdit}
+                  onStop={async () => {
+                    submitAbort.current?.abort();
+                  }}
+                  onError={setError}
+                  placeholder="Describe the page, or ask for a change…"
+                  emptyLabel="Describe the page. Later messages revise it."
+                />
+              </Tabs.Panel>
+              )}
+              {kind === "code" ? null : (
+              <Tabs.Panel value="history" className="intx-interface-tab">
+                <AppVersions
+                  versions={versions}
+                  disabled={runningById[selectedId] === true}
+                  onSelect={(versionId) => void onRestoreVersion(versionId)}
+                />
+              </Tabs.Panel>
+              )}
+              <Tabs.Panel value="tools" className="intx-interface-tab">
+                <AppPickList
+                  load={() => loadTools(selectedId)}
+                  save={(ids) => saveTools(selectedId, ids)}
+                  hint="Checked tools are named in the prompt and can be called from this page."
+                  empty="No tools are enabled."
+                  onError={setError}
+                />
+              </Tabs.Panel>
+              <Tabs.Panel value="agents" className="intx-interface-tab">
+                <AppPickList
+                  load={() => loadAgents(selectedId)}
+                  save={(ids) => saveAgents(selectedId, ids)}
+                  hint="Checked agents are named in the prompt and can be called from this page."
+                  empty="No agents are open to you."
+                  onError={setError}
+                />
+              </Tabs.Panel>
+              {kind === "code" ? null : (
+              <Tabs.Panel value="settings" className="intx-interface-tab">
+                <AppSettings
+                  key={selectedId}
+                  name={record?.name ?? apps.find((item) => item.id === selectedId)?.name ?? ""}
+                  inputSchema={record?.inputSchema ?? ""}
+                  publicHref={publicHref}
+                  publicReady={record !== null}
+                  onSave={(name) => onRename(selectedId, name)}
+                  onPublic={(enabled) => onPublic(selectedId, enabled)}
+                  onDelete={() => onDelete(selectedId)}
+                />
+              </Tabs.Panel>
+              )}
+            </Tabs>
+            ) : undefined
+          }
+        >
           <Box className={`intx-interface-stage${canEditSource ? " intx-interface-stage--editable" : ""}`}>
             {canEditSource ? (
               <SegmentedControl
@@ -481,100 +594,7 @@ export function AppsPage({
               />
             )}
           </Box>
-          {showAside ? (
-          <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>
-            <Tabs
-              key={selectedId}
-              defaultValue={kind === "code" ? "tools" : "build"}
-              keepMounted
-              keepMountedMode="display-none"
-              className="intx-interface-tabs"
-            >
-              <div className="intx-interface-aside-bar">
-                <Tabs.List>
-                  {kind === "code" ? null : <Tabs.Tab value="build">Build</Tabs.Tab>}
-                  {kind === "code" ? null : <Tabs.Tab value="history">History</Tabs.Tab>}
-                  <Tabs.Tab value="tools">Tools</Tabs.Tab>
-                  <Tabs.Tab value="agents">Agents</Tabs.Tab>
-                  {kind === "code" ? null : <Tabs.Tab value="settings">Settings</Tabs.Tab>}
-                </Tabs.List>
-                <ActionIcon
-                  variant="subtle"
-                  color="gray"
-                  size="sm"
-                  aria-label={asideOpen ? "Close sidebar" : "Open sidebar"}
-                  aria-expanded={asideOpen}
-                  onClick={() => setAsideOpen((open) => !open)}
-                >
-                  {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
-                </ActionIcon>
-              </div>
-              {kind === "code" ? null : (
-              <Tabs.Panel value="build" className="intx-interface-tab">
-                {!headIsLatest ? (
-                  <Text size="xs" c="dimmed" px="sm" pt="xs" className="intx-interface-version-warn">
-                    A new message, an edit, or saving the source removes later versions.
-                  </Text>
-                ) : null}
-                <ChatPanel
-                  key={selectedId}
-                  messages={messagesById[selectedId] ?? []}
-                  loading={loadingChat}
-                  busy={runningById[selectedId] === true}
-                  onSend={onSend}
-                  onEdit={onEdit}
-                  onStop={async () => {
-                    submitAbort.current?.abort();
-                  }}
-                  onError={setError}
-                  placeholder="Describe the page, or ask for a change… Type / to use a skill"
-                  useSkills
-                  emptyLabel="Describe the page. Later messages revise it."
-                />
-              </Tabs.Panel>
-              )}
-              {kind === "code" ? null : (
-              <Tabs.Panel value="history" className="intx-interface-tab">
-                <AppVersions
-                  versions={versions}
-                  disabled={runningById[selectedId] === true}
-                  onSelect={(versionId) => void onRestoreVersion(versionId)}
-                />
-              </Tabs.Panel>
-              )}
-              <Tabs.Panel value="tools" className="intx-interface-tab">
-                <AppPickList
-                  load={() => loadTools(selectedId)}
-                  save={(ids) => saveTools(selectedId, ids)}
-                  hint="Checked tools are named in the prompt and can be called from this page."
-                  empty="No tools are enabled."
-                  onError={setError}
-                />
-              </Tabs.Panel>
-              <Tabs.Panel value="agents" className="intx-interface-tab">
-                <AppPickList
-                  load={() => loadAgents(selectedId)}
-                  save={(ids) => saveAgents(selectedId, ids)}
-                  hint="Checked agents are named in the prompt and can be called from this page."
-                  empty="No agents are open to you."
-                  onError={setError}
-                />
-              </Tabs.Panel>
-              {kind === "code" ? null : (
-              <Tabs.Panel value="settings" className="intx-interface-tab">
-                <AppSettings
-                  key={selectedId}
-                  name={record?.name ?? apps.find((item) => item.id === selectedId)?.name ?? ""}
-                  inputSchema={record?.inputSchema ?? ""}
-                  onSave={(name) => onRename(selectedId, name)}
-                  onDelete={() => onDelete(selectedId)}
-                />
-              </Tabs.Panel>
-              )}
-            </Tabs>
-          </Box>
-          ) : null}
-        </Box>
+        </InterfaceWorkspace>
         ) : loading ? (
           <Center className="intx-empty-body">
             <Loader size="sm" />

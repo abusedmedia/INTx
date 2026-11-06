@@ -1,11 +1,11 @@
 import { isToolRunRequest } from "../tools/tool-triggers.ts";
 import { isAgentRunRequest } from "../triggers/triggers.ts";
 
-export const MAIN_SECTIONS = ["apps", "agents", "skills", "tools", "tables", "activities", "settings"] as const;
+export const MAIN_SECTIONS = ["agents", "apps", "tools", "tables", "activities", "settings"] as const;
 
 export type MainSection = (typeof MAIN_SECTIONS)[number];
 
-export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["apps", "agents", "skills"];
+export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["agents", "apps"];
 
 export function isMainSection(value: string): value is MainSection {
   return (MAIN_SECTIONS as readonly string[]).includes(value);
@@ -61,11 +61,6 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "PUT" && /^\/api\/admin\/tools\/[^/]+\/triggers$/.test(path)) return "tools";
   if (method === "POST" && /^\/api\/admin\/tools\/[^/]+\/api-token$/.test(path)) return "tools";
 
-  if ((method === "PATCH" || method === "DELETE") && /^\/api\/skills\/[^/]+$/.test(path)) return "skills";
-  if (method === "PUT" && /^\/api\/skills\/[^/]+\/shares$/.test(path)) return "skills";
-  if (method === "POST" && /^\/api\/skills\/[^/]+\/files$/.test(path)) return "skills";
-  if ((method === "PATCH" || method === "DELETE") && /^\/api\/skills\/[^/]+\/files\/[^/]+$/.test(path)) return "skills";
-
   if (method === "DELETE" && /^\/api\/tables\/[^/]+\/[^/]+$/.test(path)) return "tables";
   if (
     method !== "GET" &&
@@ -84,7 +79,6 @@ export function sectionForPath(method: string, path: string): MainSection | null
   if (path === "/api/apps" || path.startsWith("/api/apps/")) return "apps";
   if (path === "/api/agents" || path.startsWith("/api/agents/")) return "agents";
   if (path === "/api/activities" || path.startsWith("/api/activities/")) return "activities";
-  if (path === "/api/skills" || path.startsWith("/api/skills/")) return "skills";
   if (path === "/api/admin/tools" || path.startsWith("/api/admin/tools/")) return "tools";
   if (path === "/api/tables" || path.startsWith("/api/tables/")) return "tables";
   if (path === "/api/admin" || path.startsWith("/api/admin/")) return "settings";

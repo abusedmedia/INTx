@@ -1,5 +1,5 @@
 import { parseChatSteps } from "../chat/chat-steps.ts";
-import { parseRunProgress } from "./run-progress.ts";
+import { parseRunProgress, type RunTurnLog } from "./run-progress.ts";
 
 const TRIGGERS = ["chat", "schedule", "api", "function", "app", "mcp"] as const;
 
@@ -85,19 +85,122 @@ export function launcherDetail(run: LauncherNames): string {
   return `${kind} · ${launcherLabel(run)}`;
 }
 
+export type ActivityToolCall = {
+  name: string;
+  /** JSON arguments the model passed to the tool. */
+  input: string;
+  /** Value the tool returned. */
+  output: string;
+};
+
+export type ActivityTurn = {
+  /** 1-based model turn. 0 groups tool calls from a run that did not record turns. */
+  turn: number;
+  /** Model reasoning for this turn. */
+  thought: string;
+  /** Model text for this turn (preface before tools, or draft before the final reply). */
+  text: string;
+  /** Final reply when this turn ended the run. */
+  reply: string;
+  tools: ActivityToolCall[];
+};
+
 /** Tools and model turns saved for one run. Tools stay null when neither source recorded them. */
 export function activityRunFacts(
   progressJson: string | null | undefined,
   savedStepsJson: string | null | undefined,
-): { tools: string[] | null; turns: number | null } {
+): { tools: string[] | null; turns: number | null; turnTools: ActivityTurn[] | null } {
   const progress = parseRunProgress(progressJson);
-  if (progress) return { tools: toolNames(progress.steps), turns: progress.turns };
-  if (savedStepsJson == null) return { tools: null, turns: null };
-  return { tools: toolNames(parseChatSteps(savedStepsJson)), turns: null };
+  if (progress) {
+    return {
+      tools: toolNames(progress.steps),
+      turns: progress.turns,
+      turnTools: groupTurnTools(progress.steps, progress.turns, progress.turnLog),
+    };
+  }
+  if (savedStepsJson == null) return { tools: null, turns: null, turnTools: null };
+  const steps = parseChatSteps(savedStepsJson);
+  return { tools: toolNames(steps), turns: null, turnTools: groupTurnTools(steps, null, []) };
 }
 
 function toolNames(steps: { name: string }[]): string[] {
   return steps.map((step) => step.name).filter((name) => name.length > 0);
+}
+
+function toolCall(step: { name: string; arguments: string; result: string }): ActivityToolCall {
+  return { name: step.name, input: step.arguments, output: step.result };
+}
+
+type TurnStep = { name: string; arguments: string; result: string; turn: number; note?: string };
+
+/** Groups tool calls and turn log entries by the model turn that made them. */
+export function groupTurnTools(
+  steps: TurnStep[],
+  turnCount: number | null,
+  turnLog: RunTurnLog[] = [],
+): ActivityTurn[] {
+  const calls = steps.filter((step) => step.name.length > 0);
+  const logByTurn = new Map(turnLog.map((entry) => [entry.turn, entry]));
+  const recorded = calls.some((step) => step.turn > 0) || turnLog.length > 0;
+  if (recorded) {
+    const maxTurn = Math.max(
+      turnCount ?? 0,
+      ...calls.map((step) => step.turn),
+      ...turnLog.map((entry) => entry.turn),
+    );
+    return fillTurns(maxTurn, (turn) => calls.filter((step) => step.turn === turn).map(toolCall), logByTurn);
+  }
+  if (turnCount !== null && turnCount >= 1) {
+    const batches = splitToolBatches(calls);
+    return fillTurns(turnCount, (turn) => (batches[turn - 1] ?? []).map(toolCall), logByTurn);
+  }
+  if (calls.length === 0) return [];
+  const batches = splitToolBatches(calls);
+  if (batches.length <= 1) {
+    return [{ turn: 0, thought: "", text: "", reply: "", tools: calls.map(toolCall) }];
+  }
+  return batches.map((batch, index) => ({
+    turn: index + 1,
+    thought: "",
+    text: "",
+    reply: "",
+    tools: batch.map(toolCall),
+  }));
+}
+
+function fillTurns(
+  count: number,
+  toolsFor: (turn: number) => ActivityToolCall[],
+  logByTurn: Map<number, RunTurnLog>,
+): ActivityTurn[] {
+  if (count < 1) return [];
+  return Array.from({ length: count }, (_, index) => {
+    const turn = index + 1;
+    const log = logByTurn.get(turn);
+    return {
+      turn,
+      thought: log?.thought ?? "",
+      text: log?.text ?? "",
+      reply: log?.reply ?? "",
+      tools: toolsFor(turn),
+    };
+  });
+}
+
+/** Splits a flat step list into batches. A non-empty note starts a new model turn's tools. */
+function splitToolBatches(calls: TurnStep[]): TurnStep[][] {
+  const batches: TurnStep[][] = [];
+  let current: TurnStep[] = [];
+  for (const call of calls) {
+    if (current.length > 0 && (call.note ?? "").length > 0) {
+      batches.push(current);
+      current = [call];
+    } else {
+      current.push(call);
+    }
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
 }
 
 export function activityFilterSql(ownerId: string, launcher: LauncherFilter): { clause: string; binds: string[] } {

@@ -1,4 +1,4 @@
-import { Button, Code, Group, Modal, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Code, Group, Modal, ScrollArea, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { fieldsFromSchema, type ResponseFieldType } from "../../response-model";
 import { MAX_INTERFACE_NAME } from "../../worker/apps/app-source";
@@ -12,12 +12,18 @@ const TYPE_LABEL: Record<ResponseFieldType, string> = {
 export function AppSettings({
   name: savedName,
   inputSchema,
+  publicHref,
+  publicReady,
   onSave,
+  onPublic,
   onDelete,
 }: {
   name: string;
   inputSchema: string;
+  publicHref: string;
+  publicReady: boolean;
   onSave: (name: string) => Promise<void>;
+  onPublic: (enabled: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
   const [name, setName] = useState(savedName);
@@ -26,9 +32,11 @@ export function AppSettings({
     setName(savedName);
   }, [savedName]);
   const [deleting, setDeleting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const busy = saving || deleting;
+  const busy = saving || deleting || publishing;
   const trimmed = name.trim();
   const fields = fieldsFromSchema(inputSchema);
 
@@ -48,6 +56,30 @@ export function AppSettings({
       setError(err instanceof Error ? err.message : "Could not save app settings.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function publish(enabled: boolean) {
+    if (busy) return;
+    setPublishing(true);
+    setError(null);
+    setCopied(false);
+    try {
+      await onPublic(enabled);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update public access.");
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function copyLink() {
+    if (!publicHref) return;
+    try {
+      await navigator.clipboard.writeText(publicHref);
+      setCopied(true);
+    } catch {
+      setError("Could not copy the link.");
     }
   }
 
@@ -107,6 +139,23 @@ export function AppSettings({
               Save
             </Button>
           </Group>
+          <Switch
+            label="Public"
+            description="Anyone with the link can open this page. The tools and agents it can call run for them. A save that needs the signed-in person does not. Turning this off stops the link."
+            checked={publicHref.length > 0}
+            disabled={busy || !publicReady}
+            onChange={(event) => void publish(event.currentTarget.checked)}
+          />
+          {publicHref ? (
+            <Stack gap={6}>
+              <TextInput label="Link" value={publicHref} readOnly />
+              <Group justify="flex-end">
+                <Button variant="default" disabled={busy} onClick={() => void copyLink()}>
+                  {copied ? "Copied" : "Copy"}
+                </Button>
+              </Group>
+            </Stack>
+          ) : null}
         </Stack>
       </ScrollArea>
       <div className="intx-aside-footer">

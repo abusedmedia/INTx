@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Delete test rows from the intx D1 database.
-# People, groups, settings, sessions, connectors, and plugin tools stay.
+# People, groups, settings, sessions, and plugin tools stay.
 
 set -euo pipefail
 
@@ -21,11 +21,10 @@ Delete every row of the named kinds from the intx D1 database.
   agents      Agents, their chats, runs, triggers, tool choices, and stored JSON
   apps        Apps, their chats, versions, choices, and stored JSON
   tools       Tools written in Tools, their chats and triggers, and choices that name them
-  skills      Skills, their files, and group shares
   tables      Stored JSON for apps and agents
-  all         All five kinds
+  all         All four kinds
 
-People, groups, settings, sessions, connectors, and plugin tools stay.
+People, groups, settings, sessions, and plugin tools stay.
 Plugin folders under src/tools are not removed.
 
 The local database is used unless --remote is set.
@@ -33,7 +32,7 @@ The local database is used unless --remote is set.
 --dry-run prints the counts and the SQL, and does not delete.
 
   npm run db:reset -- agents apps
-  npm run db:reset -- --dry-run tools skills tables
+  npm run db:reset -- --dry-run tools tables
   npm run db:reset -- --remote --yes agents
 EOF
 }
@@ -51,17 +50,16 @@ add_kind() {
       add_kind agents
       add_kind apps
       add_kind tools
-      add_kind skills
       add_kind tables
       ;;
-    agents | apps | tools | skills | tables)
+    agents | apps | tools | tables)
       if ! has "$1"; then
         selected+="$1 "
       fi
       ;;
     *)
       echo "Unknown kind: $1" >&2
-      echo "Use agents, apps, tools, skills, tables, or all." >&2
+      echo "Use agents, apps, tools, tables, or all." >&2
       exit 1
       ;;
   esac
@@ -138,9 +136,7 @@ fi
 
 if has agents; then
   add_sql "DELETE FROM chat_messages;"
-  add_sql "DELETE FROM grants;"
   add_sql "DELETE FROM agent_audience;"
-  add_sql "DELETE FROM artifacts;"
   add_sql "DELETE FROM runs;"
   add_sql "DELETE FROM agent_triggers;"
   add_sql "DELETE FROM agent_tools;"
@@ -157,12 +153,6 @@ if has apps; then
   add_sql "DELETE FROM app_versions;"
   add_sql "DELETE FROM app_messages;"
   add_sql "DELETE FROM apps;"
-fi
-
-if has skills; then
-  add_sql "DELETE FROM skill_shares;"
-  add_sql "DELETE FROM skill_files;"
-  add_sql "DELETE FROM skills;"
 fi
 
 # Tables is the stored JSON only. Agents and apps above already remove
@@ -184,10 +174,6 @@ if has apps; then
 fi
 if has tools; then
   count_sql+="$sep (SELECT COUNT(*) FROM crafted_tools) AS tools"
-  sep=","
-fi
-if has skills; then
-  count_sql+="$sep (SELECT COUNT(*) FROM skills) AS skills"
   sep=","
 fi
 if has tables || has apps; then
@@ -250,9 +236,6 @@ if has apps; then
 fi
 if has tools; then
   echo "tools: $(field tools)"
-fi
-if has skills; then
-  echo "skills: $(field skills)"
 fi
 if has tables; then
   echo "tables: $(records "$(field app_records)" app), $(records "$(field agent_records)" agent)"

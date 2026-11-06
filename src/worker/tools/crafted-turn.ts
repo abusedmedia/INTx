@@ -1,5 +1,7 @@
 import { commitCraftedTurn, listCraftedMessages, readCraftedTool } from "./crafted-db.ts";
 import { editedHistory } from "../chat/edit-message.ts";
+import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config.ts";
+import { loadToolEntityConfig } from "../chat/entity-config-load.ts";
 import {
   craftedChatReply,
   craftedTurnPrompt,
@@ -29,13 +31,15 @@ export async function replyCraftedTool(
   const current = draftFromTool(tool);
   const model = await resolveStoredAppModel(env);
   if (!model.model.trim()) return { error: "Add a model in Settings." };
+  const config = asksForEntityConfig(content) ? await loadToolEntityConfig(env, key) : null;
+  const system = withEntityConfig(craftedTurnPrompt(current, tool.secrets), config);
 
   let text = "";
   try {
     text = await completeText(
       env,
       [
-        { role: "system", content: craftedTurnPrompt(current, tool.secrets) },
+        { role: "system", content: system },
         ...history.history.slice(-MAX_HISTORY).map((message) => ({
           role: message.role,
           content: message.content.slice(0, MAX_CONTENT),
@@ -52,9 +56,9 @@ export async function replyCraftedTool(
   const turned = craftedChatReply(text);
   if (signal?.aborted) return { error: "Stopped." };
   if (!turned.draft) {
-    if (!current) return { error: turned.error ?? "The model did not return a tool." };
-    const assistant = [turned.reply, turned.error, "The previous tool was kept."].filter(Boolean).join(" ");
-    const saved = await saveTurn(env, key, content, assistant, null, false, history.dropIds);
+    const assistant = [turned.reply, turned.error].filter(Boolean).join(" ").trim();
+    if (!assistant) return { error: turned.error ?? "The model did not return a tool." };
+    const saved = await saveTurn(env, key, content, assistant.slice(0, MAX_REPLY), null, false, history.dropIds);
     if (!saved) return { error: "That tool is not on this deployment." };
     return { ok: true };
   }

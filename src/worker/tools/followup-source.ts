@@ -73,12 +73,12 @@ export function followupWorkerCode(source: string, outbound: Fetcher | null): Cr
 
 export function followupPrompt(): string {
   return [
-    "You write the follow-up for one INTx tool.",
-    "The tool already calls a service. data is that service response.",
-    "Start with one or two sentences for the person.",
-    "Then return the follow-up as one JSON object in a json fence.",
-    "When the person asks for a change, return the whole follow-up again.",
-    "The object has one field, code.",
+    "You help the person configure one INTx tool and write its follow-up when needed.",
+    "The tool already calls a service. Settings and Triggers are edited in the sidebar; you cannot change them. Guide the person there when they ask.",
+    "Answer in plain sentences.",
+    "Only when creating or changing the follow-up transform, also return one JSON object in a json fence with a single field, code.",
+    "When you are only answering or guiding, do not return a json fence.",
+    "When the person asks for a follow-up change, return the whole follow-up again.",
     "code is a JavaScript module. Export one function: export async function run(data) { ... }",
     "run receives the service response and returns the value the tool should return.",
     `The default is: ${DEFAULT_FOLLOWUP_CODE}`,
@@ -90,7 +90,7 @@ export function followupPrompt(): string {
     `Example: {"code":${JSON.stringify(DEFAULT_FOLLOWUP_CODE)}}`,
     "When the person must choose before you can continue, the reply is a widget and nothing else.",
     choiceWidgetPrompt(),
-    "Use that widget reply only for the choice. Any other reply stays the follow-up JSON described above.",
+    "Use that widget reply only for the choice.",
   ].join("\n");
 }
 
@@ -101,9 +101,17 @@ export function followupTurnPrompt(code: string): string {
 export function followupChatReply(text: string): { code: string | null; reply: string; error: string | null } {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const reply = text.replace(/```(?:json)?\s*[\s\S]*?```/gi, "").trim();
-  const accepted = acceptFollowupReply(fenced ? fenced[1] : text);
-  if ("error" in accepted) return { code: null, reply, error: accepted.error };
-  return { code: accepted.code, reply: reply || "Updated the follow-up.", error: null };
+  if (fenced) {
+    const accepted = acceptFollowupReply(fenced[1]);
+    if ("error" in accepted) return { code: null, reply, error: accepted.error };
+    return { code: accepted.code, reply: reply || "Updated the follow-up.", error: null };
+  }
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{")) {
+    const accepted = acceptFollowupReply(trimmed);
+    if (!("error" in accepted)) return { code: accepted.code, reply: "", error: null };
+  }
+  return { code: null, reply: trimmed, error: null };
 }
 
 function acceptFollowupReply(text: string): { code: string } | { error: string } {

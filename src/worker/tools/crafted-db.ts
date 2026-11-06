@@ -68,7 +68,7 @@ export async function insertEmptyCraftedTool(env: Env, tool: { key: string; name
   const now = new Date().toISOString();
   await env.DB.prepare(
     `INSERT INTO crafted_tools (key, name, description, parameters, code, secrets, enabled, created_at, updated_at)
-     VALUES (?, ?, '', '{"type":"object","properties":{},"required":[]}', '', '[]', 0, ?, ?)`,
+     VALUES (?, ?, '', '{"type":"object","properties":{},"required":[]}', '', '[]', 1, ?, ?)`,
   )
     .bind(tool.key, tool.name, now, now)
     .run();
@@ -81,7 +81,7 @@ export async function insertCraftedTool(
   const now = new Date().toISOString();
   await env.DB.prepare(
     `INSERT INTO crafted_tools (key, name, description, parameters, code, secrets, enabled, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, '[]', 0, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, '[]', 1, ?, ?)`,
   )
     .bind(tool.key, tool.name, tool.description, JSON.stringify(tool.parameters), tool.code, now, now)
     .run();

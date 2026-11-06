@@ -1,4 +1,5 @@
 import { CRAFTED_CPU_MS, CRAFTED_MAX_RESULT, CRAFTED_SUBREQUESTS, craftedWorkerCode } from "./crafted-source.ts";
+import { WORKER_LOADERS_REQUIRED } from "./worker-loader.ts";
 
 type CraftedLoader = {
   load(code: ReturnType<typeof craftedWorkerCode>): {
@@ -20,7 +21,7 @@ export async function executeCraftedTool(
 ): Promise<string> {
   if (source.trim().length < 1) return JSON.stringify({ error: "The tool has no code." });
   if (!loader || typeof loader.load !== "function") {
-    return JSON.stringify({ error: "This deployment cannot run that tool." });
+    return JSON.stringify({ error: WORKER_LOADERS_REQUIRED });
   }
   let body = "";
   try {

@@ -17,7 +17,7 @@
     "db:migrate:local": "wrangler d1 migrations apply intx --local",
     "db:migrate:remote": "wrangler d1 migrations apply intx --remote",
     "db:reset": "bash scripts/reset-data.sh",
-    "test": "node --experimental-strip-types --test src/worker/**/*.test.ts src/client/*.test.ts src/client/**/*.test.ts src/extension/*.test.ts src/widgets/*.test.ts src/widgets/**/*.test.ts src/apps/**/*.test.ts",
+    "test": "node --experimental-strip-types --test src/worker/**/*.test.ts src/tools/**/*.test.ts src/client/*.test.ts src/client/**/*.test.ts src/extension/*.test.ts src/widgets/*.test.ts src/widgets/**/*.test.ts src/apps/**/*.test.ts",
     "build:extension": "vite build -c vite.extension.config.ts"
   },
   "dependencies": {

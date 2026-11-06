@@ -96,7 +96,7 @@ export async function acceptChatTurn(
     trigger: "chat",
     input: trimmed,
     visited: [],
-    skillUserId: userId,
+    chatUserId: userId,
     ...(editMessageId ? { replaceMessageId: editMessageId } : {}),
   });
   if (!started.started) {

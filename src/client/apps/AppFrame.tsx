@@ -59,6 +59,7 @@ export function AppFrame({
   frameKey,
   notifyTheme = false,
   fitContent = false,
+  callsPath,
 }: {
   appId: string;
   title: string;
@@ -67,13 +68,16 @@ export function AppFrame({
   frameKey?: string;
   notifyTheme?: boolean;
   fitContent?: boolean;
+  callsPath?: string;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const appIdRef = useRef(appId);
+  const callsPathRef = useRef(callsPath);
   const fitRef = useRef(fitContent);
   const { accent } = useAccent();
   const [height, setHeight] = useState<number | null>(null);
   appIdRef.current = appId;
+  callsPathRef.current = callsPath;
   fitRef.current = fitContent;
 
   useEffect(() => {
@@ -97,7 +101,7 @@ export function AppFrame({
       const call = event.data;
       const target = frame;
       const id = appIdRef.current;
-      void api<{ result: string }>(`/api/apps/${id}/calls`, {
+      void api<{ result: string }>(callsPathRef.current ?? `/api/apps/${id}/calls`, {
         method: "POST",
         body: JSON.stringify({
           kind: call.kind,

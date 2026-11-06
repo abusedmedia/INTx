@@ -1,11 +1,14 @@
 import { completeText } from "../llm/llm-complete.ts";
 import { resolveStoredAppModel } from "../llm/llm-config.ts";
+import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config.ts";
+import { loadToolEntityConfig } from "../chat/entity-config-load.ts";
 import { listCraftedMessages, readCraftedTool } from "./crafted-db.ts";
 import { editedHistory } from "../chat/edit-message.ts";
 import { replyCraftedTool } from "./crafted-turn.ts";
 import { readFollowupCode, saveFollowupCode } from "./followup-db.ts";
 import { DEFAULT_FOLLOWUP_CODE, followupChatReply, followupTurnPrompt } from "./followup-source.ts";
 import { readToolInstance } from "./tool-instances-db.ts";
+import { WORKER_LOADERS_REQUIRED, workerLoadersEnabled } from "./worker-loader.ts";
 
 const MAX_HISTORY = 24;
 const MAX_CONTENT = 8000;
@@ -18,6 +21,7 @@ export async function replyToolBuilder(
   messageId?: string,
   signal?: AbortSignal,
 ): Promise<{ ok: true } | { error: string }> {
+  if (!workerLoadersEnabled(env)) return { error: WORKER_LOADERS_REQUIRED };
   const crafted = await readCraftedTool(env, key);
   if (crafted) return replyCraftedTool(env, key, content, messageId, signal);
   return replyFollowup(env, key, content, messageId, signal);
@@ -39,13 +43,15 @@ async function replyFollowup(
   const current = (await readFollowupCode(env, key)) ?? DEFAULT_FOLLOWUP_CODE;
   const model = await resolveStoredAppModel(env);
   if (!model.model.trim()) return { error: "Add a model in Settings." };
+  const config = asksForEntityConfig(content) ? await loadToolEntityConfig(env, key) : null;
+  const system = withEntityConfig(followupTurnPrompt(current), config);
 
   let text = "";
   try {
     text = await completeText(
       env,
       [
-        { role: "system", content: followupTurnPrompt(current) },
+        { role: "system", content: system },
         ...history.history.slice(-MAX_HISTORY).map((message) => ({
           role: message.role,
           content: message.content.slice(0, MAX_CONTENT),
@@ -62,14 +68,13 @@ async function replyFollowup(
   const turned = followupChatReply(text);
   if (signal?.aborted) return { error: "Stopped." };
   const next = turned.code;
-  const assistant = next
-    ? turned.reply.slice(0, MAX_REPLY)
-    : [turned.reply, turned.error, "The previous follow-up was kept."].filter(Boolean).join(" ");
+  const assistant = [turned.reply, next ? null : turned.error].filter(Boolean).join(" ").trim();
+  if (!assistant && !next) return { error: turned.error ?? "The model did not return a follow-up." };
   const saved = await saveFollowupMessages(
     env,
     key,
     content,
-    assistant,
+    (assistant || "Updated the follow-up.").slice(0, MAX_REPLY),
     next && next !== current ? next : null,
     history.dropIds,
   );

@@ -11,6 +11,7 @@ import {
   offeredModels,
   parseModelRefKey,
   parseStoredAllowed,
+  resolveAgentDefaultModel,
   resolveAgentModel,
   resolveAppModel,
 } from "../../llm-providers.ts";
@@ -113,6 +114,19 @@ test("offers every ready provider and keeps the agent model", () => {
     resolveAppModel(offers, { provider: "openai", model: "gone" }, "@cf/default"),
     initial,
   );
+  assert.deepEqual(
+    resolveAgentDefaultModel(offers, { provider: "openai", model: "gpt-4o-mini" }, null, "@cf/default"),
+    { provider: "openai", model: "gpt-4o-mini" },
+  );
+  assert.deepEqual(
+    resolveAgentDefaultModel(offers, { provider: "anthropic", model: "claude-sonnet-4-5" }, null, "@cf/default"),
+    initial,
+  );
+  assert.deepEqual(
+    resolveAgentDefaultModel(offers, { provider: "openai", model: "gone" }, { provider: "openai", model: "gpt-4o" }, "@cf/default"),
+    { provider: "openai", model: "gpt-4o" },
+  );
+  assert.deepEqual(resolveAgentDefaultModel(offers, null, null, "@cf/default"), initial);
 });
 
 test("an empty Cloudflare list still offers the deployment model", () => {

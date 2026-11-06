@@ -19,6 +19,7 @@ export function codeAppRecord(app: CodeApp): AppRecord | { error: string } {
     provider: "",
     model: "",
     headVersionId: null,
+    publicId: null,
     createdAt: "",
     updatedAt: app.id,
   };

@@ -31,7 +31,7 @@ export function McpServerTools({
   const hint = listed.error === "Enter the server URL." ? listed.error : null;
   const failure = hint ? null : listed.error;
   return (
-    <ScrollArea type="auto" offsetScrollbars>
+    <ScrollArea flex={1} type="auto" offsetScrollbars>
       <Stack gap="md">
         <Text fw={600}>{name}</Text>
         {description ? <Text size="sm">{description}</Text> : null}

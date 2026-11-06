@@ -49,7 +49,7 @@ export async function insertToolInstance(
   const now = new Date().toISOString();
   await env.DB.prepare(
     `INSERT INTO tool_instances (key, plugin_key, name, description, settings, enabled, mcp_enabled, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)`,
   )
     .bind(instance.key, instance.pluginKey, instance.name, instance.description, instance.settings, now, now)
     .run();

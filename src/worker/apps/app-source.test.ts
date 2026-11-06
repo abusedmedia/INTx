@@ -168,6 +168,12 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /import ReactECharts from "echarts-for-react"/);
   assert.match(prompt, /import \* as echarts from "echarts"/);
   assert.match(prompt, /intx\.callTool/);
+  assert.match(prompt, /The promise resolves to a string/);
+  assert.match(prompt, /call JSON\.parse before reading a field/);
+  assert.match(prompt, /Do not use a property on the string itself/);
+  assert.match(prompt, /intx_store read returns the stored JSON text/);
+  assert.match(prompt, /string "null" when nothing is saved/);
+  assert.match(prompt, /Compare the raw string to "null"/);
   assert.match(prompt, /intx\.callAgent/);
   assert.match(prompt, /intx\.input is the object sent with this page, or null/);
   assert.match(prompt, /the reply is a selection widget or a select widget and nothing else/);

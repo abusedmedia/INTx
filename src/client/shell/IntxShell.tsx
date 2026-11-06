@@ -19,24 +19,22 @@ import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import {
   IconActivity,
   IconApi,
-  IconBook,
   IconBrandGoogleDrive,
   IconBrandTrello,
   IconCloud,
   IconCode,
   IconCpu,
   IconDatabase,
-  IconFile,
   IconLayout,
   IconLogout,
   IconMail,
   IconPalette,
   IconPlugConnected,
   IconPlus,
+  IconRobot,
   IconTable,
   IconTool,
   IconTrash,
-  IconUpload,
   IconUser,
   IconUsers,
 } from "@tabler/icons-react";
@@ -98,7 +96,7 @@ type InterfaceShellProps = {
   children: ReactNode;
 };
 
-export type SettingsNavId = "theme" | "groups" | "invitations" | "users" | "model";
+export type SettingsNavId = "theme" | "groups" | "invitations" | "users" | "agents" | "model";
 
 type SettingsGroupItem = { id: string; name: string };
 
@@ -152,6 +150,7 @@ type ToolsShellProps = {
   onNewTool: () => void;
   onNewInstance: (pluginKey: string) => void;
   editing: boolean;
+  workerLoaders?: boolean;
   children: ReactNode;
 };
 
@@ -169,38 +168,6 @@ export function tableRecordNote(record: { kind: string; ownerEmail: string; scop
   if (record.scope === "user") return record.ownerEmail ? `User · ${record.ownerEmail}` : "User";
   return record.ownerEmail ? `App · ${record.ownerEmail}` : "App · Built in";
 }
-
-type SkillItem = {
-  id: string;
-  name: string;
-  createdAt: string;
-  description: string;
-  role: "owner" | "member";
-  ownerEmail: string;
-};
-
-function skillListNote(skill: SkillItem): string | undefined {
-  if (skill.role !== "member") return skill.description || undefined;
-  const note = ["Shared"];
-  if (skill.ownerEmail) note.push(skill.ownerEmail);
-  if (skill.description) note.push(skill.description);
-  return note.join(" · ");
-}
-
-type SkillsShellProps = {
-  section: "skills";
-  user: ShellUser;
-  admin: boolean;
-  sections: AppSection[];
-  skills: SkillItem[];
-  loadingSkills: boolean;
-  selectedSkillId: string | null;
-  onSelectSkill: (id: string) => void;
-  onNewSkill: () => void;
-  onImportSkill: () => void;
-  editing: boolean;
-  children: ReactNode;
-};
 
 type TablesShellProps = {
   section: "tables";
@@ -253,9 +220,8 @@ type SectionShellProps = {
 };
 
 const HEADER_SECTIONS: { id: AppSection; label: string; href: string }[] = [
-  { id: "apps", label: "Apps", href: "/apps" },
   { id: "agents", label: "Agents", href: "/agents" },
-  { id: "skills", label: "Skills", href: "/skills" },
+  { id: "apps", label: "Apps", href: "/apps" },
   { id: "tools", label: "Tools", href: "/tools" },
   { id: "tables", label: "Tables", href: "/tables" },
   { id: "activities", label: "Activities", href: "/activities" },
@@ -280,6 +246,7 @@ const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconPalette
   { id: "groups", label: "Groups", icon: IconUsers },
   { id: "invitations", label: "Invitations", icon: IconMail },
   { id: "users", label: "Users", icon: IconUser },
+  { id: "agents", label: "Agents", icon: IconRobot },
   { id: "model", label: "Model", icon: IconCpu },
 ];
 
@@ -288,7 +255,6 @@ export function IntxShell(
     | AgentShellProps
     | InterfaceShellProps
     | ToolsShellProps
-    | SkillsShellProps
     | TablesShellProps
     | SettingsShellProps
     | ActivitiesShellProps
@@ -299,7 +265,6 @@ export function IntxShell(
   const agentsProps = props.section === "agents" ? props : null;
   const appsProps = props.section === "apps" ? props : null;
   const toolsProps = props.section === "tools" ? props : null;
-  const skillsProps = props.section === "skills" ? props : null;
   const tablesProps = props.section === "tables" ? props : null;
   const settingsProps = props.section === "settings" ? props : null;
   const activitiesProps = props.section === "activities" ? props : null;
@@ -307,7 +272,6 @@ export function IntxShell(
     agentsProps !== null ||
     appsProps !== null ||
     toolsProps !== null ||
-    skillsProps !== null ||
     tablesProps !== null ||
     settingsProps !== null ||
     activitiesProps !== null;
@@ -335,7 +299,6 @@ export function IntxShell(
   const agentItems = agentsProps ? sidebarItems(agentsProps.agents, nameQuery) : [];
   const interfaceItems = appsProps ? sidebarItems(appsProps.apps, nameQuery) : [];
   const toolItems = toolsProps ? sidebarItems(toolsProps.tools, nameQuery) : [];
-  const skillItems = skillsProps ? sidebarItems(skillsProps.skills, nameQuery) : [];
   const tableItems = tablesProps ? sidebarItems(tablesProps.records, nameQuery) : [];
   const agentNote = agentsProps
     ? sidebarStatus(
@@ -355,9 +318,6 @@ export function IntxShell(
     : null;
   const toolNote = toolsProps
     ? sidebarStatus(toolsProps.loadingTools, toolsProps.tools.length, toolItems.length, "No tools yet.")
-    : null;
-  const skillNote = skillsProps
-    ? sidebarStatus(skillsProps.loadingSkills, skillsProps.skills.length, skillItems.length, "No skills yet.")
     : null;
   const tableNote = tablesProps
     ? sidebarStatus(tablesProps.loadingRecords, tablesProps.records.length, tableItems.length, "No records yet.")
@@ -570,15 +530,17 @@ export function IntxShell(
                   <NavLink className="intx-navlink" label="New tool" leftSection={<IconPlus size={18} stroke={1.5} />} />
                 </Menu.Target>
                 <Menu.Dropdown>
-                  <Menu.Item
-                    leftSection={<IconCode size={16} stroke={1.5} />}
-                    onClick={() => {
-                      closeNavIfMobile();
-                      toolsProps.onNewTool();
-                    }}
-                  >
-                    Code
-                  </Menu.Item>
+                  {toolsProps.workerLoaders !== false ? (
+                    <Menu.Item
+                      leftSection={<IconCode size={16} stroke={1.5} />}
+                      onClick={() => {
+                        closeNavIfMobile();
+                        toolsProps.onNewTool();
+                      }}
+                    >
+                      Code
+                    </Menu.Item>
+                  ) : null}
                   <Menu.Item
                     leftSection={<IconApi size={16} stroke={1.5} />}
                     onClick={() => {
@@ -672,67 +634,6 @@ export function IntxShell(
                   />
                 );
               })}
-            </ScrollArea>
-          </Stack>
-        </AppShell.Navbar>
-      ) : null}
-
-      {skillsProps ? (
-        <AppShell.Navbar className="intx-navbar" p={8}>
-          <Stack gap={4} h="100%">
-            {skillsProps.editing ? (
-              <Menu position="bottom-start" width={220}>
-                <Menu.Target>
-                  <NavLink className="intx-navlink" label="New skill" leftSection={<IconPlus size={18} stroke={1.5} />} />
-                </Menu.Target>
-                <Menu.Dropdown>
-                  <Menu.Item
-                    leftSection={<IconFile size={16} stroke={1.5} />}
-                    onClick={() => {
-                      closeNavIfMobile();
-                      skillsProps.onNewSkill();
-                    }}
-                  >
-                    New empty
-                  </Menu.Item>
-                  <Menu.Item
-                    leftSection={<IconUpload size={16} stroke={1.5} />}
-                    onClick={() => {
-                      closeNavIfMobile();
-                      skillsProps.onImportSkill();
-                    }}
-                  >
-                    Import
-                  </Menu.Item>
-                </Menu.Dropdown>
-              </Menu>
-            ) : null}
-            <NameFilter value={nameQuery} onChange={setNameQuery} />
-            <ScrollArea flex={1} type="auto" offsetScrollbars>
-              {skillsProps.loadingSkills ? (
-                <Center py="md">
-                  <Loader size="sm" />
-                </Center>
-              ) : null}
-              {skillNote ? (
-                <Text c="dimmed" size="sm" px="sm">
-                  {skillNote}
-                </Text>
-              ) : null}
-              {skillItems.map((skill) => (
-                <NavLink
-                  key={skill.id}
-                  className="intx-navlink"
-                  label={skill.name}
-                  description={skillListNote(skill)}
-                  leftSection={<IconBook size={18} stroke={1.5} />}
-                  active={skill.id === skillsProps.selectedSkillId}
-                  onClick={() => {
-                    closeNavIfMobile();
-                    skillsProps.onSelectSkill(skill.id);
-                  }}
-                />
-              ))}
             </ScrollArea>
           </Stack>
         </AppShell.Navbar>

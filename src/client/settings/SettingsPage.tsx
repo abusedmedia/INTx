@@ -10,7 +10,9 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Switch,
   Text,
+  Textarea,
   TextInput,
   UnstyledButton,
 } from "@mantine/core";
@@ -28,10 +30,12 @@ import {
   modelRefKey,
   offeredModels,
   parseModelRefKey,
+  resolveAgentDefaultModel,
   resolveAppModel,
   type LlmModelRef,
   type LlmProviderId,
 } from "../../llm-providers";
+import { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "../../worker/agents/agents-defaults";
 import { api, messageOf } from "../api";
 import type { AppSection } from "../sections";
 import { IntxShell, type SettingsNavId } from "../shell/IntxShell";
@@ -160,9 +164,17 @@ export function SettingsPage({
   });
   const [appModel, setInterfaceModel] = useState<LlmModelRef | null>(null);
   const [savingInterfaceModel, setSavingInterfaceModel] = useState(false);
+  const [agentPrompt, setAgentPrompt] = useState(DEFAULT_AGENT_INSTRUCTIONS);
+  const [savedAgentModel, setSavedAgentModel] = useState<LlmModelRef | null>(null);
+  const [agentModelValue, setAgentModelValue] = useState<string | null>(null);
+  const [agentModelTouched, setAgentModelTouched] = useState(false);
+  const [savingAgents, setSavingAgents] = useState(false);
+  const [agentsSaved, setAgentsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [savingAccent, setSavingAccent] = useState(false);
+  const [liveDictation, setLiveDictation] = useState(false);
+  const [savingLiveDictation, setSavingLiveDictation] = useState(false);
   const [nav, setNav] = useState<SettingsNavId>("theme");
   const [groups, setGroups] = useState<GroupRecord[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
@@ -173,16 +185,20 @@ export function SettingsPage({
     api<{
       admins: string[];
       accent: AccentColor;
+      liveDictation?: boolean;
       llm: {
         allowed: Record<LlmProviderId, string[]>;
         apiKeys: { openai: boolean; anthropic: boolean };
         cloudflareDefault: string;
       };
       appModel: LlmModelRef | null;
+      agentPrompt: string;
+      agentModel: LlmModelRef | null;
     }>("/api/admin/settings")
       .then((body) => {
         setAdmins(body.admins);
         setAccent(body.accent);
+        setLiveDictation(body.liveDictation === true);
         setModelDrafts({
           cloudflare: draftFromModels(body.llm.allowed.cloudflare),
           openai: draftFromModels(body.llm.allowed.openai),
@@ -190,6 +206,8 @@ export function SettingsPage({
         });
         setSavedAllowed(body.llm.allowed);
         setInterfaceModel(body.appModel);
+        setAgentPrompt(body.agentPrompt.trim() || DEFAULT_AGENT_INSTRUCTIONS);
+        setSavedAgentModel(body.agentModel);
         setApiKeys(body.llm.apiKeys);
         setCloudflareDefault(body.llm.cloudflareDefault);
         setLlmReady(true);
@@ -261,6 +279,25 @@ export function SettingsPage({
     }
   }
 
+  async function onLiveDictation(next: boolean) {
+    setSettingsError(null);
+    setSavingLiveDictation(true);
+    const previous = liveDictation;
+    setLiveDictation(next);
+    try {
+      const body = await api<{ liveDictation: boolean }>("/api/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ liveDictation: next }),
+      });
+      setLiveDictation(body.liveDictation);
+    } catch (err) {
+      setLiveDictation(previous);
+      setSettingsError(messageOf(err));
+    } finally {
+      setSavingLiveDictation(false);
+    }
+  }
+
   function onLlmProviderChange(next: string | null) {
     if (!next || !isLlmProviderId(next)) return;
     setLlmProviderId(next);
@@ -314,6 +351,45 @@ export function SettingsPage({
   )
     ? modelRefKey(interfaceSelection)
     : null;
+
+  const agentResolved = resolveAgentDefaultModel(interfaceOffers, savedAgentModel, appModel, cloudflareDefault);
+  const agentResolvedKey = interfaceOffers.some(
+    (item) => item.provider === agentResolved.provider && item.model === agentResolved.model,
+  )
+    ? modelRefKey(agentResolved)
+    : null;
+  const agentSelectValue = agentModelTouched ? agentModelValue : agentResolvedKey;
+
+  async function onSaveAgents() {
+    setSettingsError(null);
+    setAgentsSaved(false);
+    const payload: { agentPrompt: string; agentModel?: LlmModelRef } = { agentPrompt };
+    const parsed = agentSelectValue ? parseModelRefKey(agentSelectValue) : null;
+    if (
+      agentModelTouched &&
+      parsed &&
+      findOffer(interfaceOffers, parsed.provider, parsed.model) &&
+      modelRefKey(parsed) !== agentResolvedKey
+    ) {
+      payload.agentModel = parsed;
+    }
+    setSavingAgents(true);
+    try {
+      const body = await api<{ agentPrompt: string; agentModel: LlmModelRef | null }>("/api/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      setAgentPrompt(body.agentPrompt.trim() || DEFAULT_AGENT_INSTRUCTIONS);
+      setSavedAgentModel(body.agentModel);
+      setAgentModelTouched(false);
+      setAgentModelValue(null);
+      setAgentsSaved(true);
+    } catch (err) {
+      setSettingsError(messageOf(err));
+    } finally {
+      setSavingAgents(false);
+    }
+  }
 
   async function onInterfaceModel(value: string | null) {
     const parsed = value ? parseModelRefKey(value) : null;
@@ -401,6 +477,13 @@ export function SettingsPage({
                         );
                       })}
                     </SimpleGrid>
+                    <Switch
+                      label="Live dictation"
+                      description="Off by default. When on, chat can stream speech to text with Deepgram Nova-3 while someone speaks. That path is billed per audio minute on Workers AI. Whisper dictation stays available either way."
+                      checked={liveDictation}
+                      disabled={savingLiveDictation}
+                      onChange={(event) => void onLiveDictation(event.currentTarget.checked)}
+                    />
                     {settingsError ? (
                       <Alert color="red" title="Could not save">
                         {settingsError}
@@ -421,6 +504,67 @@ export function SettingsPage({
             ) : null}
             {nav === "invitations" ? <InvitationsPanel /> : null}
             {nav === "users" ? <UsersPanel selfId={user.id} /> : null}
+            {nav === "agents" ? (
+              <Stack gap="md">
+                <Text c="dimmed" size="sm">
+                  A new agent starts with this prompt and this model. That choice stays on the agent.
+                  A fork keeps the instructions and the model it was copied from.
+                </Text>
+                <Textarea
+                  label="Default prompt"
+                  description="Instructions for every new agent."
+                  value={agentPrompt}
+                  onChange={(event) => {
+                    setAgentPrompt(event.currentTarget.value);
+                    setAgentsSaved(false);
+                  }}
+                  disabled={!llmReady || savingAgents}
+                  maxLength={MAX_AGENT_INSTRUCTIONS}
+                  minRows={6}
+                  autosize
+                />
+                {interfaceOffers.length > 0 ? (
+                  <Select
+                    label="Default model"
+                    description="Until you choose one, a new agent uses the app/tools model."
+                    data={LLM_PROVIDER_IDS.flatMap((id) => {
+                      const items = interfaceOffers
+                        .filter((item) => item.provider === id)
+                        .map((item) => ({ value: modelRefKey(item), label: item.model }));
+                      return items.length > 0 ? [{ group: llmProvider(id).label, items }] : [];
+                    })}
+                    value={agentSelectValue}
+                    allowDeselect={false}
+                    disabled={!llmReady || savingAgents}
+                    searchable={interfaceOffers.length > 8}
+                    onChange={(value) => {
+                      setAgentModelValue(value);
+                      setAgentModelTouched(true);
+                      setAgentsSaved(false);
+                    }}
+                  />
+                ) : llmReady ? (
+                  <Text size="sm" c="dimmed">
+                    Add a model before choosing one for new agents.
+                  </Text>
+                ) : null}
+                {savedAgentModel && !findOffer(interfaceOffers, savedAgentModel.provider, savedAgentModel.model) ? (
+                  <Text size="xs" c="dimmed">
+                    The saved model is no longer offered. A new agent uses {agentResolved.model} until you choose
+                    another.
+                  </Text>
+                ) : null}
+                {settingsError ? (
+                  <Alert color="red" title="Could not save">
+                    {settingsError}
+                  </Alert>
+                ) : null}
+                {agentsSaved ? <Alert color="green">Saved.</Alert> : null}
+                <Button disabled={!llmReady || savingAgents} loading={savingAgents} onClick={() => void onSaveAgents()}>
+                  Save
+                </Button>
+              </Stack>
+            ) : null}
             {nav === "model" ? (
                   <Stack gap="xl">
                   <form onSubmit={onSave}>
@@ -491,7 +635,7 @@ export function SettingsPage({
                   {interfaceOffers.length > 0 ? (
                     <Select
                       label="App/tools model"
-                      description="Writes every app and a tool created from Tools. A new agent starts on this model. The list is the models this deployment offers."
+                      description="Writes every app and a tool created from Tools. A new agent uses this model until one is saved under Agents. The list is the models this deployment offers."
                       data={LLM_PROVIDER_IDS.flatMap((id) => {
                         const items = interfaceOffers
                           .filter((item) => item.provider === id)
@@ -512,7 +656,7 @@ export function SettingsPage({
                   {appModel &&
                   !findOffer(interfaceOffers, appModel.provider, appModel.model) ? (
                     <Text size="xs" c="dimmed">
-                      The saved app/tools model is no longer offered. Apps, new tools, and new agents use{" "}
+                      The saved app/tools model is no longer offered. Apps and new tools use{" "}
                       {interfaceSelection.model} until you choose another.
                     </Text>
                   ) : null}

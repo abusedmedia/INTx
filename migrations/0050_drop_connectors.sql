@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS artifacts;
+DROP TABLE IF EXISTS grants;
+DROP TABLE IF EXISTS connectors;
+ALTER TABLE runs DROP COLUMN connector_id;

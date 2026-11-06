@@ -100,7 +100,8 @@ export function storePrompt(schema: string | null): string {
   const lead = [
     "Private database on this agent. agent_schema creates or changes tables. agent_write changes rows. agent_query reads rows.",
     "One statement per call. Use ? and params for values.",
-    "A name cannot start with cf_, sqlite_, or __cf. The conversation is kept apart from these tables.",
+    "Only tables you create here. Chat and platform tables are reserved and cannot be read, changed, or dropped.",
+    `A name cannot start with ${RESERVED_PREFIX_HINT}.`,
     "Adding a column leaves existing rows empty until you write them. Dropping a column removes those values.",
   ].join(" ");
   if (schema === null) return `${lead}\nThe private database could not be read.`;
@@ -193,7 +194,7 @@ function prepareStatement(
   for (const token of body) {
     if (token.t !== "word" && token.t !== "ident") continue;
     if (token.v.length === 0) return { error: "Use a name." };
-    if (reservedIdent(token.v)) return { error: "A name cannot start with cf_, sqlite_, or __cf." };
+    if (reservedIdent(token.v)) return { error: reservedIdentError() };
     if (token.t === "word" && token.v.toLowerCase() === "load_extension") {
       return { error: "This statement is not available on the agent's database." };
     }
@@ -291,9 +292,19 @@ function mainVerb(tokens: Token[]): string | null {
   return null;
 }
 
-function reservedIdent(name: string): boolean {
+const RESERVED_PREFIX_HINT = "cf_, _cf_, sqlite_, __, or pragma";
+
+export function reservedIdent(name: string): boolean {
   const lower = name.toLowerCase();
-  return lower.startsWith("cf_") || lower.startsWith("sqlite_") || lower.startsWith("__cf");
+  if (lower === "pragma" || lower.startsWith("pragma_")) return true;
+  if (lower.startsWith("cf_") || lower.startsWith("_cf_")) return true;
+  if (lower.startsWith("sqlite_")) return true;
+  if (lower.startsWith("__")) return true;
+  return false;
+}
+
+function reservedIdentError(): string {
+  return `A name cannot start with ${RESERVED_PREFIX_HINT}.`;
 }
 
 function readParams(value: unknown): { values: AgentSqlValue[] } | { error: string } {

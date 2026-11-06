@@ -77,38 +77,69 @@ export function schemaText(fields: ResponseField[]): string {
 }
 
 export function fieldsFromSchema(text: string | null | undefined): ResponseField[] {
-  if (!text || !text.trim()) return [];
+  const read = readResponseSchemaText(text ?? "");
+  return "fields" in read ? read.fields : [];
+}
+
+/** Empty text clears the JSON reply. Non-empty text must be one object schema. */
+export function readResponseSchemaText(text: string): { fields: ResponseField[] } | { error: string } {
+  const trimmed = text.trim();
+  if (!trimmed) return { fields: [] };
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(trimmed);
   } catch {
-    return [];
+    return { error: "The JSON schema must be valid JSON." };
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  return readResponseSchema(value);
+}
+
+export function readResponseSchema(value: unknown): { fields: ResponseField[] } | { error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { error: "The JSON schema must be an object with type object and properties." };
+  }
   const record = value as Record<string, unknown>;
-  if (record.type !== "object" || !record.properties || typeof record.properties !== "object") return [];
-  if (Array.isArray(record.properties)) return [];
+  if (record.type !== "object") {
+    return { error: "The JSON schema must use type object." };
+  }
+  if (!record.properties || typeof record.properties !== "object" || Array.isArray(record.properties)) {
+    return { error: "The JSON schema must list properties." };
+  }
   const properties = record.properties as Record<string, unknown>;
   const required = Array.isArray(record.required)
     ? record.required.filter((item): item is string => typeof item === "string")
-    : [];
-  const names = required.length > 0 ? required : Object.keys(properties);
-  if (names.length < 1 || names.length > MAX_RESPONSE_FIELDS) return [];
+    : Object.keys(properties);
+  if (required.length < 1 || required.length > MAX_RESPONSE_FIELDS) {
+    return { error: "Define between 1 and 16 JSON fields." };
+  }
   const fields: ResponseField[] = [];
   const seen = new Set<string>();
-  for (const name of names) {
-    if (!FIELD_NAME.test(name) || seen.has(name)) return [];
+  for (const name of required) {
+    if (!FIELD_NAME.test(name)) {
+      return { error: "Name each JSON field with letters, numbers, and underscores." };
+    }
+    if (seen.has(name)) return { error: "Give each JSON field its own name." };
     seen.add(name);
     const prop = properties[name];
-    if (!prop || typeof prop !== "object" || Array.isArray(prop)) return [];
+    if (!prop || typeof prop !== "object" || Array.isArray(prop)) {
+      return { error: "Each property needs a type of string, number, or boolean." };
+    }
     const type = (prop as { type?: unknown }).type;
-    if (!isFieldType(type)) return [];
+    if (!isFieldType(type)) return { error: "Each JSON field is text, a number, or yes or no." };
     const description = (prop as { description?: unknown }).description;
-    if (description !== undefined && typeof description !== "string") return [];
-    if (typeof description === "string" && description.length > MAX_RESPONSE_FIELD_DESCRIPTION) return [];
-    fields.push({ name, type, description: typeof description === "string" ? description : "" });
+    if (description !== undefined && typeof description !== "string") {
+      return { error: "Keep each JSON field description within 200 characters." };
+    }
+    if (typeof description === "string" && description.trim().length > MAX_RESPONSE_FIELD_DESCRIPTION) {
+      return { error: "Keep each JSON field description within 200 characters." };
+    }
+    fields.push({
+      name,
+      type,
+      description: typeof description === "string" ? description.trim() : "",
+    });
   }
-  return fields;
+  return { fields };
 }
 
 export function responseModelPrompt(fields: ResponseField[]): string {

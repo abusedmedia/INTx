@@ -40,6 +40,7 @@ import { DEFAULT_FOLLOWUP_CODE } from "./followup-source.ts";
 import { applyFollowup, bindFollowKey, resolveFollowKey } from "./followup-run.ts";
 import { listFunctionToolKeys } from "./tool-triggers-db.ts";
 import { toolOutbound } from "./tool-outbound.ts";
+import { WORKER_LOADERS_REQUIRED, workerLoader, workerLoadersEnabled } from "./worker-loader.ts";
 import { listToolInstances, type ToolInstanceRecord } from "./tool-instances-db.ts";
 import {
   createToolInstance,
@@ -227,6 +228,7 @@ export async function setToolEnabled(env: Env, key: string, enabled: boolean): P
 }
 
 export async function createCraftedTool(env: Env): Promise<CraftedTurnBody | { error: string }> {
+  if (!workerLoadersEnabled(env)) return { error: WORKER_LOADERS_REQUIRED };
   const catalog = await loadToolCatalog(env);
   const name = defaultToolName(catalog.crafted.size);
   const taken = new Set(catalog.tools.map((tool) => tool.key));
@@ -285,6 +287,7 @@ export async function saveCraftedToolCode(
   key: string,
   code: string,
 ): Promise<{ tool: ToolAdminView } | { error: string }> {
+  if (!workerLoadersEnabled(env)) return { error: WORKER_LOADERS_REQUIRED };
   if (getToolPlugin(key)) return { error: "That tool is installed with the deployment." };
   const current = await readCraftedTool(env, key);
   if (!current) return { error: "That tool is not on this deployment." };
@@ -321,6 +324,7 @@ export async function saveFollowupToolCode(
   key: string,
   code: string,
 ): Promise<{ tool: ToolAdminView } | { error: string }> {
+  if (!workerLoadersEnabled(env)) return { error: WORKER_LOADERS_REQUIRED };
   const tools = await listAdminTools(env);
   const tool = tools.find((item) => item.key === key);
   if (!tool || tool.crafted || tool.private) return { error: "That tool is not on this deployment." };
@@ -514,7 +518,7 @@ function craftedPlugin(tool: CraftedToolRecord): ToolPlugin {
     run(args, env) {
       const resolved = codeSecretValues(env, tool.secrets);
       if ("error" in resolved) return JSON.stringify({ error: resolved.error });
-      return executeCraftedTool(env.LOADER, tool.code, args, toolOutbound(), resolved.secrets);
+      return executeCraftedTool(workerLoader(env), tool.code, args, toolOutbound(), resolved.secrets);
     },
   };
 }

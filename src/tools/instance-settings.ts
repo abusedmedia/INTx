@@ -1,4 +1,4 @@
-import { parseConnectorUrl } from "../worker/connectors/connector-url.ts";
+import { parseRequestUrl } from "./request-url.ts";
 import { CODE_SECRET_PREFIX, type ToolHeader, type ToolPlugin, type ToolSecret, type ToolSetting, type ToolSettingValue, type ToolSettingsMode } from "./types.ts";
 
 function placeholderPattern(): RegExp {
@@ -139,8 +139,8 @@ export function readRequestUrl(input: string): { url: string; names: string[] } 
   const names = findPlaceholders(trimmed);
   if ("error" in names) return names;
   const sample = trimmed.replace(placeholderPattern(), "x");
-  const parsed = parseConnectorUrl(sample);
-  if (!parsed || parsed.startsWith("intx:")) return { error: "Enter an https URL." };
+  const parsed = parseRequestUrl(sample);
+  if (!parsed) return { error: "Enter an https URL." };
   return { url: trimmed, names: names.names };
 }
 

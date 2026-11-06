@@ -123,27 +123,30 @@ describe("agent store", () => {
     }
   });
 
-  it("refuses the object's own tables", () => {
+  it("refuses the object's own tables and catalog lookups", () => {
     const sql = memorySql();
     try {
       sql.exec("CREATE TABLE cf_agents_state (id TEXT)");
+      sql.exec("CREATE TABLE _cf_KV (key TEXT PRIMARY KEY, value TEXT)");
+      sql.exec("CREATE TABLE __miniflare_do_name (name TEXT)");
       sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT)");
-      assert.doesNotMatch(readOwnedSchema(sql), /cf_agents_state/);
+      assert.doesNotMatch(readOwnedSchema(sql), /cf_agents_state|_cf_KV|__miniflare/);
       assert.match(readOwnedSchema(sql), /CREATE TABLE notes/);
 
-      assert.equal(
-        result(sql, "query", "SELECT * FROM cf_agents_state").error,
-        "A name cannot start with cf_, sqlite_, or __cf.",
-      );
-      assert.equal(
-        result(sql, "schema", 'ALTER TABLE "sqlite_schema" ADD COLUMN extra TEXT').error,
-        "A name cannot start with cf_, sqlite_, or __cf.",
-      );
-      assert.equal(
-        result(sql, "schema", "DROP TABLE cf_agents_state").error,
-        "A name cannot start with cf_, sqlite_, or __cf.",
-      );
+      const reserved = "A name cannot start with cf_, _cf_, sqlite_, __, or pragma.";
+      assert.equal(result(sql, "query", "SELECT * FROM cf_agents_state").error, reserved);
+      assert.equal(result(sql, "query", "SELECT * FROM _cf_KV").error, reserved);
+      assert.equal(result(sql, "query", "SELECT * FROM __miniflare_do_name").error, reserved);
+      assert.equal(result(sql, "query", "SELECT name, type FROM pragma_table_list").error, reserved);
+      assert.equal(result(sql, "schema", 'ALTER TABLE "sqlite_schema" ADD COLUMN extra TEXT').error, reserved);
+      assert.equal(result(sql, "schema", "DROP TABLE cf_agents_state").error, reserved);
+      assert.equal(result(sql, "schema", "DROP TABLE cf_intx_chat").error, reserved);
+      assert.equal(result(sql, "schema", "ALTER TABLE cf_intx_meta ADD COLUMN extra TEXT").error, reserved);
       assert.match(readOwnedSchema(sql), /CREATE TABLE notes/);
+
+      const created = result(sql, "schema", "CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT)");
+      assert.equal(created.error, undefined);
+      assert.match(created.schema ?? "", /CREATE TABLE tasks/);
     } finally {
       sql.close();
     }
@@ -169,7 +172,10 @@ describe("agent store", () => {
   it("refuses statements the database does not run for an agent", () => {
     const sql = memorySql();
     try {
-      assert.equal(result(sql, "query", "PRAGMA user_version").error, "Use CREATE, ALTER, DROP, INSERT, UPDATE, DELETE, REPLACE, or SELECT.");
+      assert.equal(
+        result(sql, "query", "PRAGMA user_version").error,
+        "A name cannot start with cf_, _cf_, sqlite_, __, or pragma.",
+      );
       assert.equal(result(sql, "schema", "BEGIN").error, "Use CREATE, ALTER, DROP, INSERT, UPDATE, DELETE, REPLACE, or SELECT.");
       assert.equal(result(sql, "schema", "CREATE VIEW notes AS SELECT 1").error, "Use CREATE TABLE or CREATE INDEX.");
       assert.equal(result(sql, "query", "SELECT load_extension('x')").error, "This statement is not available on the agent's database.");

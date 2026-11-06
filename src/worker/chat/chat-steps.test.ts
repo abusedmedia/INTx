@@ -9,6 +9,7 @@ test("round-trips a tool step", () => {
       arguments: "{}",
       result: '{"datetime":"2026-10-20T08:00:00.000Z"}',
       note: "Checking the clock.",
+      turn: 2,
     },
   ]);
   assert.deepEqual(parseChatSteps(raw), [
@@ -17,7 +18,14 @@ test("round-trips a tool step", () => {
       arguments: "{}",
       result: '{"datetime":"2026-10-20T08:00:00.000Z"}',
       note: "Checking the clock.",
+      turn: 2,
     },
+  ]);
+});
+
+test("a step without a turn stays at zero", () => {
+  assert.deepEqual(parseChatSteps('[{"name":"Clock","arguments":"{}","result":"noon","note":""}]'), [
+    { name: "Clock", arguments: "{}", result: "noon", note: "", turn: 0 },
   ]);
 });
 

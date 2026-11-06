@@ -6,6 +6,7 @@ import { api, messageOf, wasAborted } from "../api";
 import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
+import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell, type ToolListKind } from "../shell/IntxShell";
 import { InstanceSettings, type InstanceField, type InstanceValues } from "./InstanceSettings";
 import { McpServerTools, McpToolTest } from "./McpTools";
@@ -61,11 +62,13 @@ export function ToolsPage({
   admin,
   sections,
   editing,
+  workerLoaders,
 }: {
   user: User;
   admin: boolean;
   sections: AppSection[];
   editing: boolean;
+  workerLoaders: boolean;
 }) {
   const [tools, setTools] = useState<AdminTool[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -357,6 +360,9 @@ export function ToolsPage({
   const hasCode = Boolean(selected && selected.code.trim().length > 0);
   const mcpServer = selected?.pluginKey === MCP_PLUGIN_KEY && Boolean(selected.pluginName);
   const mcpReload = mcpServer ? `${selected.key}:${JSON.stringify(selected.settings)}` : "";
+  const showCodeTools = workerLoaders;
+  const showTransform = workerLoaders;
+  const showBuild = Boolean(selected && !selected.private && editing && (selected.crafted ? showCodeTools : showTransform));
 
   return (
     <IntxShell
@@ -378,6 +384,7 @@ export function ToolsPage({
       onNewTool={() => void onNewTool()}
       onNewInstance={(plugin) => void onNewInstance(plugin)}
       editing={editing}
+      workerLoaders={workerLoaders}
     >
       <Box className={`intx-page ${selected ? "intx-page--interface" : "intx-page--empty"}`}>
         {error ? (
@@ -390,75 +397,17 @@ export function ToolsPage({
             <Loader size="sm" />
           </Center>
         ) : selected ? (
-          <Box className="intx-interface-workspace">
-            <Box className="intx-interface-stage">
-              {selected.instance && !selected.pluginName ? (
-                <EmptyBody picture="tool" sentence="This plugin is no longer installed." />
-              ) : selected.crafted && (editing || hasCode) ? (
-                <Box className="intx-code-tool">
-                  <Stack gap="md" className="intx-code-tool-meta">
-                    <Text fw={600}>{selected.name}</Text>
-                    {selected.description ? <Text size="sm">{selected.description}</Text> : null}
-                    <Stack gap="xs">
-                      <Text size="sm" fw={500}>
-                        Payload
-                      </Text>
-                      <ToolPayload parameters={selected.parameters} />
-                    </Stack>
-                  </Stack>
-                  <ToolSource
-                    sourceKey={selected.key}
-                    code={selected.code}
-                    editing={editing}
-                    locked={runningByKey[selected.key] === true}
-                    onSave={(code) => onSaveCode(selected.key, code)}
-                  />
-                </Box>
-              ) : selected.crafted ? (
-                <EmptyBody picture="tool" sentence="The tool appears here after the first reply." />
-              ) : (
-                <Box className="intx-code-tool">
-                  <Box className="intx-code-tool-meta">
-                    {mcpServer ? (
-                      <McpServerTools
-                        key={mcpReload}
-                        toolKey={selected.key}
-                        name={selected.name}
-                        description={selected.description}
-                        reloadKey={mcpReload}
-                      />
-                    ) : (
-                      <Stack gap="md">
-                        <Text fw={600}>{selected.name}</Text>
-                        {selected.description ? <Text size="sm">{selected.description}</Text> : null}
-                        <Stack gap="xs">
-                          <Text size="sm" fw={500}>
-                            Payload
-                          </Text>
-                          <ToolPayload parameters={selected.parameters} />
-                        </Stack>
-                      </Stack>
-                    )}
-                  </Box>
-                  {selected.private ? null : (
-                    <ToolSource
-                      sourceKey={selected.key}
-                      code={selected.code}
-                      editing={editing}
-                      locked={runningByKey[selected.key] === true}
-                      title="Transform result"
-                      note="Test runs the service, then the saved transform."
-                      onSave={(code) => onSaveCode(selected.key, code)}
-                    />
-                  )}
-                </Box>
-              )}
-            </Box>
-            <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>
+          <InterfaceWorkspace
+            asideOpen={asideOpen}
+            aside={
               <Tabs
-                key={`${selected.key}:${editing ? "edit" : "open"}:${selected.private ? "private" : "instance"}`}
+                key={`${selected.key}:${editing ? "edit" : "open"}:${selected.private ? "private" : "instance"}:${showBuild ? "build" : "nobuild"}`}
                 defaultValue={
-                  selected.private ? "settings" : editing && selected.crafted ? "build" : "test"
+                  selected.private || (selected.crafted && !showCodeTools)
+                    ? "settings"
+                    : showBuild && selected.crafted
+                      ? "build"
+                      : "test"
                 }
                 keepMounted
                 keepMountedMode="display-none"
@@ -466,8 +415,10 @@ export function ToolsPage({
               >
                 <div className="intx-interface-aside-bar">
                   <Tabs.List>
-                    {editing && !selected.private ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
-                    {selected.private ? null : <Tabs.Tab value="test">Test</Tabs.Tab>}
+                    {showBuild ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
+                    {selected.private || (selected.crafted && !showCodeTools) ? null : (
+                      <Tabs.Tab value="test">Test</Tabs.Tab>
+                    )}
                     {!selected.private && editing ? <Tabs.Tab value="triggers">Triggers</Tabs.Tab> : null}
                     {selected.private || editing ? <Tabs.Tab value="settings">Settings</Tabs.Tab> : null}
                   </Tabs.List>
@@ -482,7 +433,7 @@ export function ToolsPage({
                     {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
                   </ActionIcon>
                 </div>
-                {selected.private ? null : (
+                {selected.private || (selected.crafted && !showCodeTools) ? null : (
                 <Tabs.Panel value="test" className="intx-interface-tab">
                   {mcpServer ? (
                     <McpToolTest key={mcpReload} toolKey={selected.key} reloadKey={mcpReload} />
@@ -491,7 +442,7 @@ export function ToolsPage({
                   )}
                 </Tabs.Panel>
                 )}
-                {editing && !selected.private ? (
+                {showBuild ? (
                   <Tabs.Panel value="build" className="intx-interface-tab">
                     <ChatPanel
                       key={selected.key}
@@ -556,8 +507,77 @@ export function ToolsPage({
                 </Tabs.Panel>
                 ) : null}
               </Tabs>
+            }
+          >
+            <Box className="intx-interface-stage">
+              {selected.instance && !selected.pluginName ? (
+                <EmptyBody picture="tool" sentence="This plugin is no longer installed." />
+              ) : selected.crafted && !showCodeTools ? (
+                <EmptyBody
+                  picture="tool"
+                  sentence="Code tools need a Worker Loader. Add worker_loaders to wrangler.jsonc on Workers Paid."
+                />
+              ) : selected.crafted && (editing || hasCode) ? (
+                <Box className="intx-code-tool">
+                  <Stack gap="md" className="intx-code-tool-meta">
+                    <Text fw={600}>{selected.name}</Text>
+                    {selected.description ? <Text size="sm">{selected.description}</Text> : null}
+                    <Stack gap="xs">
+                      <Text size="sm" fw={500}>
+                        Payload
+                      </Text>
+                      <ToolPayload parameters={selected.parameters} />
+                    </Stack>
+                  </Stack>
+                  <ToolSource
+                    sourceKey={selected.key}
+                    code={selected.code}
+                    editing={editing}
+                    locked={runningByKey[selected.key] === true}
+                    onSave={(code) => onSaveCode(selected.key, code)}
+                  />
+                </Box>
+              ) : selected.crafted ? (
+                <EmptyBody picture="tool" sentence="The tool appears here after the first reply." />
+              ) : (
+                <Box className="intx-code-tool">
+                  <Box className={mcpServer ? "intx-code-tool-meta intx-code-tool-meta--fill" : "intx-code-tool-meta"}>
+                    {mcpServer ? (
+                      <McpServerTools
+                        key={mcpReload}
+                        toolKey={selected.key}
+                        name={selected.name}
+                        description={selected.description}
+                        reloadKey={mcpReload}
+                      />
+                    ) : (
+                      <Stack gap="md">
+                        <Text fw={600}>{selected.name}</Text>
+                        {selected.description ? <Text size="sm">{selected.description}</Text> : null}
+                        <Stack gap="xs">
+                          <Text size="sm" fw={500}>
+                            Payload
+                          </Text>
+                          <ToolPayload parameters={selected.parameters} />
+                        </Stack>
+                      </Stack>
+                    )}
+                  </Box>
+                  {selected.private || !showTransform ? null : (
+                    <ToolSource
+                      sourceKey={selected.key}
+                      code={selected.code}
+                      editing={editing}
+                      locked={runningByKey[selected.key] === true}
+                      title="Transform result"
+                      note="Test runs the service, then the saved transform."
+                      onSave={(code) => onSaveCode(selected.key, code)}
+                    />
+                  )}
+                </Box>
+              )}
             </Box>
-          </Box>
+          </InterfaceWorkspace>
         ) : (
           <EmptyBody
             picture="tool"
@@ -567,7 +587,9 @@ export function ToolsPage({
                   ? "No tools yet."
                   : "Select a tool."
                 : tools.length === 0
-                  ? "Create a code tool, an API tool, a PG tool, an MCP tool, a Dropbox tool, or a Trello tool."
+                  ? showCodeTools
+                    ? "Create a code tool, an API tool, a PG tool, an MCP tool, a Dropbox tool, or a Trello tool."
+                    : "Create an API tool, a PG tool, an MCP tool, a Dropbox tool, or a Trello tool."
                   : "Select a tool to enable it for this deployment."
             }
           />

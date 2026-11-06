@@ -16,7 +16,10 @@ export async function callFromApp(
   userId: string,
   appId: string,
   value: unknown,
+  actor?: { storeUserId: string; launcherUserId: string },
 ): Promise<{ result: string } | { error: string }> {
+  const storeUserId = actor?.storeUserId ?? userId;
+  const launcherUserId = actor?.launcherUserId ?? userId;
   const focus = await interfaceFocus(env, userId, appId);
   if (!focus) return { error: "App not found." };
   const call = readAppCall(value);
@@ -26,7 +29,7 @@ export async function callFromApp(
     if (!plugin) return { error: "This app cannot call that tool." };
     try {
       if (call.name === INTERFACE_STORE_KEY) {
-        const stored = await runStore(env, "app", appId, call.args, userId);
+        const stored = await runStore(env, "app", appId, call.args, storeUserId);
         const result = await finishService(env, INTERFACE_STORE_KEY, stored);
         return { result: result.slice(0, MAX_RESULT) };
       }
@@ -53,7 +56,7 @@ export async function callFromApp(
       trigger: "app",
       input: call.input,
       visited: [],
-      launcherUserId: userId,
+      launcherUserId,
     });
     if (!started.started) {
       return { error: (started.reason ?? "The agent call failed.").slice(0, 2000) };

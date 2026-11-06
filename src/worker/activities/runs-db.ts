@@ -12,7 +12,7 @@ export type RunRecord = {
   output: string;
   error: string | null;
   visited: string[];
-  skillUserId: string;
+  launcherUserId: string;
 };
 
 type RunRow = {
@@ -24,7 +24,7 @@ type RunRow = {
   output: string;
   error: string | null;
   visited_json: string;
-  skill_user_id: string;
+  launcher_user_id: string;
 };
 
 export async function insertRun(
@@ -35,17 +35,16 @@ export async function insertRun(
     trigger: string;
     input: string;
     visited: string[];
-    skillUserId?: string;
     launcherUserId?: string;
     launcherAgentId?: string;
   },
 ): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO runs (
-       id, agent_id, trigger, prompt, connector_id, status, output, visited_json, created_at, skill_user_id,
+       id, agent_id, trigger, prompt, status, output, visited_json, created_at,
        launcher_user_id, launcher_agent_id
      )
-     VALUES (?, ?, ?, ?, '', 'running', '', ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, 'running', '', ?, ?, ?, ?)`,
   )
     .bind(
       run.id,
@@ -54,7 +53,6 @@ export async function insertRun(
       run.input,
       JSON.stringify(run.visited),
       new Date().toISOString(),
-      run.skillUserId ?? "",
       run.launcherUserId ?? "",
       run.launcherAgentId ?? "",
     )
@@ -63,7 +61,7 @@ export async function insertRun(
 
 export async function readRun(env: Env, runId: string): Promise<RunRecord | null> {
   const row = await env.DB.prepare(
-    `SELECT id, agent_id, trigger, prompt, status, output, error, visited_json, skill_user_id
+    `SELECT id, agent_id, trigger, prompt, status, output, error, visited_json, launcher_user_id
      FROM runs WHERE id = ?`,
   )
     .bind(runId)
@@ -78,7 +76,7 @@ export async function readRun(env: Env, runId: string): Promise<RunRecord | null
     output: row.output ?? "",
     error: row.error,
     visited: parseVisited(row.visited_json, row.agent_id),
-    skillUserId: row.skill_user_id ?? "",
+    launcherUserId: row.launcher_user_id ?? "",
   };
 }
 

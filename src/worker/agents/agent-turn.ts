@@ -22,7 +22,7 @@ export type TurnRequest = {
   trigger: TurnTrigger;
   input: string;
   visited: string[];
-  skillUserId?: string;
+  chatUserId?: string;
   launcherUserId?: string;
   /** When set, that user message and everything after it are removed before this input is stored. */
   replaceMessageId?: string;
@@ -47,7 +47,7 @@ export async function openTurn(
     trigger: TurnTrigger;
     input: string;
     visited: string[];
-    skillUserId?: string;
+    chatUserId?: string;
     launcherUserId?: string;
   },
 ): Promise<{ ok: true; runId: string; input: string } | { ok: false; reason?: string; skipped?: boolean }> {
@@ -68,8 +68,7 @@ export async function openTurn(
     trigger: args.trigger,
     input: resolved.input,
     visited: [...args.visited, args.agentId],
-    skillUserId: args.trigger === "chat" ? args.skillUserId ?? "" : "",
-    launcherUserId: storedLauncherId(args.launcherUserId || (args.trigger === "chat" ? args.skillUserId : "")),
+    launcherUserId: storedLauncherId(args.launcherUserId || (args.trigger === "chat" ? args.chatUserId : "")),
     launcherAgentId: args.trigger === "function" ? storedLauncherId(args.visited.at(-1)) : "",
   });
   return { ok: true, runId, input: resolved.input };
@@ -117,13 +116,14 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
     const result = await runTurn(env, {
       ownerId: agent.owner_id,
       agentId: agent.id,
+      name: agent.name,
       instructions: agent.instructions,
       provider: agent.provider,
       model: agent.model,
       responseModel: fieldsFromSchema(agent.response_schema),
       messages,
       visited: run.visited,
-      skillUserId: run.skillUserId,
+      chatUserId: run.trigger === "chat" ? run.launcherUserId || undefined : undefined,
       signal: controller.signal,
       onProgress: (progress) => writer.update(progress),
     });

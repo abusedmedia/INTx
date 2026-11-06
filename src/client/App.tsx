@@ -4,19 +4,26 @@ import { ActivitiesPage } from "./activities/ActivitiesPage";
 import { AgentsPage } from "./agents/AgentsPage";
 import { InvitePage } from "./invite/InvitePage";
 import { AppsPage } from "./apps/AppsPage";
+import { PublicApp } from "./apps/PublicApp";
 import { EXTENSION_SESSION, isExtensionContext, readAppLocation } from "./extension-context";
 import { applyPermalink, permalinkId } from "./permalink";
 import { readAppSections, type AppSection } from "./sections";
+import { isPublicAppPath } from "../worker/apps/public-app";
 import { SettingsPage } from "./settings/SettingsPage";
 import { IntxShell } from "./shell/IntxShell";
 import { WelcomePage } from "./shell/WelcomePage";
 import { SignIn } from "./SignIn";
-import { SkillsPage } from "./skills/SkillsPage";
 import { TablesPage } from "./tables/TablesPage";
 import { ToolsPage } from "./tools/ToolsPage";
 
 type User = { id: string; email: string; name: string };
-type Session = { user: User; admin: boolean; sections: AppSection[]; editing: AppSection[] };
+type Session = {
+  user: User;
+  admin: boolean;
+  sections: AppSection[];
+  editing: AppSection[];
+  workerLoaders: boolean;
+};
 
 function isAppsPath(path: string): boolean {
   return path === "/apps" || path === "/interfaces";
@@ -78,6 +85,7 @@ export function App() {
             admin?: boolean;
             sections?: unknown;
             editing?: unknown;
+            workerLoaders?: unknown;
           };
           const admin = Boolean(body.admin);
           setSession({
@@ -85,6 +93,7 @@ export function App() {
             admin,
             sections: readAppSections(admin, body.sections),
             editing: readAppSections(admin, body.editing),
+            workerLoaders: body.workerLoaders === true,
           });
         })
         .catch(() => {
@@ -114,6 +123,8 @@ export function App() {
     window.dispatchEvent(new PopStateEvent("popstate"));
   }, [path]);
 
+  if (isPublicAppPath(path)) return <PublicApp path={path} />;
+
   if (session === undefined) {
     return (
       <Center mih="100vh" className="intx-signin-page">
@@ -142,7 +153,6 @@ export function App() {
     path !== "/agents" &&
     !isAppsPath(path) &&
     path !== "/activities" &&
-    path !== "/skills" &&
     path !== "/tools" &&
     path !== "/tables" &&
     path !== "/admin";
@@ -180,18 +190,6 @@ export function App() {
             <ActivitiesPage user={session.user} admin={session.admin} sections={session.sections} />,
           )
         : null}
-      {path === "/skills"
-        ? gated(
-            session,
-            "skills",
-            <SkillsPage
-              user={session.user}
-              admin={session.admin}
-              sections={session.sections}
-              editing={session.editing.includes("skills")}
-            />,
-          )
-        : null}
       {path === "/tools"
         ? gated(
             session,
@@ -201,6 +199,7 @@ export function App() {
               admin={session.admin}
               sections={session.sections}
               editing={session.editing.includes("tools")}
+              workerLoaders={session.workerLoaders}
             />,
           )
         : null}

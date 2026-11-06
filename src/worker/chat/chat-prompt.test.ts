@@ -50,7 +50,6 @@ describe("buildAgentSystemPrompt", () => {
       "Be brief.",
       [],
       [],
-      "",
       "Apps named in this conversation.\n- @Invoice id: abc",
     );
     assert.match(prompt, /^Be brief\.\n\nApps named in this conversation\.\n- @Invoice id: abc\n\nYour final reply/);
@@ -62,36 +61,30 @@ describe("buildAgentSystemPrompt", () => {
       "Be brief.",
       [],
       [{ name: "city", type: "string", description: "City" }],
-      "",
       "Apps named in this conversation.",
     );
     assert.doesNotMatch(prompt, /Apps named/);
     assert.doesNotMatch(prompt, /type "app"/);
   });
 
-  it("adds named skills before the tools", () => {
-    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "Skill /release-notes\n\nWrite the notes.");
-    assert.match(prompt, /^Be brief\.\n\nSkill \/release-notes\n\nWrite the notes\.\n\nYour final reply/);
-  });
-
   it("includes the agent's tables before the reply", () => {
-    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", "", undefined, "CREATE TABLE notes (id TEXT);");
+    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", undefined, "CREATE TABLE notes (id TEXT);");
     assert.match(prompt, /Private database on this agent/);
     assert.match(prompt, /CREATE TABLE notes \(id TEXT\);/);
     assert.match(prompt, /CREATE TABLE notes \(id TEXT\);\n\nYour final reply/);
   });
 
   it("says when the agent has no tables and when the database could not be read", () => {
-    assert.match(buildAgentSystemPrompt("Be brief.", [], [], "", "", undefined, ""), /This agent has no tables yet/);
+    assert.match(buildAgentSystemPrompt("Be brief.", [], [], "", undefined, ""), /This agent has no tables yet/);
     assert.match(
-      buildAgentSystemPrompt("Be brief.", [], [], "", "", undefined, null),
+      buildAgentSystemPrompt("Be brief.", [], [], "", undefined, null),
       /The private database could not be read/,
     );
     assert.doesNotMatch(buildAgentSystemPrompt("Be brief.", []), /Private database/);
   });
 
   it("leaves selection and select out of a turn no person started", () => {
-    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", "", ["text"], null, false);
+    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", ["text"], null, false);
     assert.match(prompt, /type "text"/);
     assert.doesNotMatch(prompt, /"selection"/);
     assert.doesNotMatch(prompt, /"select"/);

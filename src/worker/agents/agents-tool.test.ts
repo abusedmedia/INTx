@@ -22,7 +22,11 @@ test("reads a list, create, get, run, and read", () => {
     name: "Notes",
     instructions: "Keep them short.",
   });
-  assert.equal(readAgentsTool({ action: "create", name: "Notes" }).action, "create");
+  assert.deepEqual(readAgentsTool({ action: "create", name: "Notes" }), {
+    action: "create",
+    name: "Notes",
+    instructions: null,
+  });
   assert.deepEqual(readAgentsTool({ action: "get", agentId: "abc-123" }), { action: "get", agentId: "abc-123" });
   assert.deepEqual(readAgentsTool({ action: "run", agentId: "abc-123", input: " Summarize " }), {
     action: "run",

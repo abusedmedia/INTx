@@ -199,9 +199,7 @@ export async function deleteAgentForOwner(
 
   await env.DB.batch([
     env.DB.prepare("DELETE FROM chat_messages WHERE agent_id = ?").bind(agentId),
-    env.DB.prepare("DELETE FROM grants WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_audience WHERE agent_id = ?").bind(agentId),
-    env.DB.prepare("DELETE FROM artifacts WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM runs WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_triggers WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_tools WHERE agent_id = ?").bind(agentId),

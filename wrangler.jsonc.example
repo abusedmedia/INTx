@@ -8,7 +8,7 @@
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/auth/*", "/fixture/*", "/mcp", "/authorize", "/oauth/*", "/.well-known/*"]
+    "run_worker_first": ["/api/*", "/auth/*", "/mcp", "/authorize", "/oauth/*", "/.well-known/*"]
   },
   "observability": {
     "enabled": true,
@@ -61,17 +61,13 @@
     "bindings": [{ "name": "PLATFORM_AGENT", "class_name": "PlatformAgent" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PlatformAgent"] }],
+  // Workers Paid. Omit on Free: Tools then hides Code and transforms.
   "worker_loaders": [{ "binding": "LOADER" }],
   // Tool schedules are checked every minute. Each tool stores its own five-field cron.
   "triggers": {
     "crons": ["* * * * *"]
   },
   "workflows": [
-    {
-      "name": "intx-run",
-      "binding": "RUN_WORKFLOW",
-      "class_name": "RunWorkflow"
-    },
     {
       "name": "intx-agent-turn",
       "binding": "AGENT_TURN",

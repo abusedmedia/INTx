@@ -48,19 +48,19 @@ describe("agent chat", () => {
       assert.doesNotMatch(schema, /cf_intx_chat/);
       assert.equal(
         JSON.parse(runOwnedStatement(sql, "schema", "DROP TABLE cf_intx_chat", [])).error,
-        "A name cannot start with cf_, sqlite_, or __cf.",
+        "A name cannot start with cf_, _cf_, sqlite_, __, or pragma.",
       );
       assert.equal(
         JSON.parse(runOwnedStatement(sql, "schema", "ALTER TABLE cf_intx_chat ADD COLUMN extra TEXT", [])).error,
-        "A name cannot start with cf_, sqlite_, or __cf.",
+        "A name cannot start with cf_, _cf_, sqlite_, __, or pragma.",
       );
       assert.equal(
         JSON.parse(runOwnedStatement(sql, "write", "DELETE FROM cf_intx_chat", [])).error,
-        "A name cannot start with cf_, sqlite_, or __cf.",
+        "A name cannot start with cf_, _cf_, sqlite_, __, or pragma.",
       );
       assert.equal(
         JSON.parse(runOwnedStatement(sql, "query", "SELECT content FROM cf_intx_chat", [])).error,
-        "A name cannot start with cf_, sqlite_, or __cf.",
+        "A name cannot start with cf_, _cf_, sqlite_, __, or pragma.",
       );
       assert.equal(listChatRows(sql).length, 0);
       insertChatRows(sql, [row("m1", "user", "Hello", "2026-10-27T10:00:00.000Z")]);

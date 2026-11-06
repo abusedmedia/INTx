@@ -9,15 +9,12 @@ export function buildAgentSystemPrompt(
   instructions: string,
   tools: AiTextGenerationToolLegacyInput[],
   responseModel: ResponseField[] = [],
-  skills = "",
   interfaces = "",
   widgetTypes?: readonly string[],
   storeSchema?: string | null,
   choices = true,
 ): string {
   const parts = [instructions.trim() || FALLBACK_INSTRUCTIONS];
-  const skillBlock = skills.trim();
-  if (skillBlock) parts.push("", skillBlock);
   const listed = tools.flatMap((tool) => toolLine(tool));
   if (listed.length > 0) {
     parts.push(

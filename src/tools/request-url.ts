@@ -1,6 +1,6 @@
-export function parseConnectorUrl(input: string): string | null {
+/** An https URL, or http for localhost. Rejects credentials in the authority. */
+export function parseRequestUrl(input: string): string | null {
   const trimmed = input.trim();
-  if (trimmed === "intx://fixture") return trimmed;
 
   let url: URL;
   try {

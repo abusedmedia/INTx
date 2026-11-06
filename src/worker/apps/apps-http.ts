@@ -26,6 +26,7 @@ import {
   readAppVersion,
   renameApp,
   restoreAppVersion,
+  setAppPublic,
   type InterfaceAccess,
   type AppMessage,
   type AppRecord,
@@ -61,10 +62,11 @@ type AppTurnBody = {
 };
 
 function published(record: AppRecord, access: Pick<InterfaceAccess, "kind" | "role">): PublishedApp {
-  const hide = access.kind === "code" || access.role !== "owner";
+  const owner = access.kind === "record" && access.role === "owner";
   return {
     ...record,
-    source: hide ? "" : record.source,
+    source: owner ? record.source : "",
+    publicId: owner ? record.publicId : null,
     kind: access.kind,
     role: access.role,
   };
@@ -308,10 +310,21 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     }
     const user = c.get("user");
     const appId = c.req.param("appId");
-    const body = await c.req.json<{ name?: string; source?: unknown }>();
+    const body = await c.req.json<{ name?: string; source?: unknown; public?: unknown }>();
     const hasSource = "source" in body;
     const hasName = typeof body.name === "string";
-    if (!hasSource && !hasName) return c.json({ error: "Name the app, or send the source." }, 400);
+    if ("public" in body && typeof body.public !== "boolean") {
+      return c.json({ error: "Public is on or off." }, 400);
+    }
+    const hasPublic = typeof body.public === "boolean";
+    if (!hasSource && !hasName && !hasPublic) {
+      return c.json({ error: "Name the app, send the source, or set public." }, 400);
+    }
+    if (hasPublic && !hasSource && !hasName) {
+      const saved = await setAppPublic(c.env, user.id, appId, body.public === true);
+      if (!saved) return c.json({ error: "App not found." }, 404);
+      return c.json({ app: { ...saved, ...ownerAccess } });
+    }
 
     if (hasSource) {
       if (typeof body.source !== "string") return c.json({ error: "Send the component source." }, 400);
