@@ -1,11 +1,12 @@
 import { createAgent, getAgentAccess, type AgentRow } from "./agents-db";
 import { deleteOwnedAgent, ensureAgentChat } from "./agent-stub";
-import { insertChatMessages, listChatMessages, type ChatMessage } from "../chat/chat";
+import { insertChatMessages, listChatMessagePage, listChatMessages, type ChatMessage } from "../chat/chat";
 import { forkAgentName, messagesThrough } from "./fork-chat";
+import { toolAgentClosed } from "../../tools/select.ts";
 import { readAgentToolSelection, writeAgentToolSelection } from "../tools/tools-db";
 
 export type ForkedAgent =
-  | { agent: AgentRow; messages: ChatMessage[] }
+  | { agent: AgentRow; messages: ChatMessage[]; hasMore: boolean }
   | { error: string; status: 400 | 404 };
 
 /** A new agent owned by the person who forked. Triggers stay on the original. */
@@ -35,12 +36,20 @@ export async function forkAgentChat(
   try {
     await ensureAgentChat(env, userId, created.id);
     const selection = await readAgentToolSelection(env, agentId);
-    if (selection.configured) await writeAgentToolSelection(env, created.id, selection.keys);
+    if (selection.configured) {
+      await writeAgentToolSelection(
+        env,
+        created.id,
+        selection.keys.filter((key) => !toolAgentClosed(key)),
+      );
+    }
     await insertChatMessages(env, created.id, kept);
   } catch (error) {
     await deleteOwnedAgent(env, userId, created.id).catch(() => false);
     throw error;
   }
 
-  return { agent: created, messages: await listChatMessages(env, created.id) };
+  const page = await listChatMessagePage(env, created.id);
+  if ("error" in page) return { error: page.error, status: 400 };
+  return { agent: created, messages: page.messages, hasMore: page.hasMore };
 }

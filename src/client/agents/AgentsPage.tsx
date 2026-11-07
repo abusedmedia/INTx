@@ -4,12 +4,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, messageOf, wasAborted } from "../api";
 import { readAppLocation, updateAppSearch } from "../extension-context";
 import { ChatPanel, EMPTY_CHAT_ACTIVITY, type ChatActivity, type ChatMessage } from "../chat/ChatPanel";
+import {
+  CHAT_PAGE_SIZE,
+  chatTailChanged,
+  mergeChatHasMore,
+  mergeChatTail,
+  prependChatPage,
+} from "../chat/chat-page";
 import { AppPickList, type AppPick } from "../apps/AppPickList";
 import { applyPermalink, permalinkId } from "../permalink";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
 import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
+import { EMPTY_AGENT_TRIGGERS, type AgentTriggerFlags } from "../../agent-triggers";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
 import type { ResponseField } from "../../response-model";
 
@@ -23,6 +31,7 @@ type Agent = {
   responseModel: ResponseField[];
   created_at: string;
   role: "owner" | "member";
+  triggers?: AgentTriggerFlags;
 };
 
 type AgentTool = { key: string; name: string; description: string; selected: boolean; locked?: boolean };
@@ -120,7 +129,13 @@ function useAgents() {
   }
 
   const mergeAgent = useCallback((agent: Agent) => {
-    setAgents((prev) => prev.map((row) => (row.id === agent.id ? agent : row)));
+    setAgents((prev) =>
+      prev.map((row) => (row.id === agent.id ? { ...row, ...agent, triggers: agent.triggers ?? row.triggers } : row)),
+    );
+  }, []);
+
+  const setAgentTriggers = useCallback((agentId: string, triggers: AgentTriggerFlags) => {
+    setAgents((prev) => prev.map((row) => (row.id === agentId ? { ...row, triggers } : row)));
   }, []);
 
   const addAgent = useCallback((agent: Agent) => {
@@ -135,6 +150,7 @@ function useAgents() {
     loadAgents,
     mergeAgent,
     addAgent,
+    setAgentTriggers,
     onNewAgent,
     onDeleteAgent,
     onUpdateAgent,
@@ -149,6 +165,9 @@ function AgentWorkspace({
   loading,
   busy,
   activity,
+  hasMore,
+  loadingOlder,
+  onLoadOlder,
   onSend,
   onEdit,
   onStop,
@@ -157,6 +176,7 @@ function AgentWorkspace({
   onError,
   onSave,
   onDelete,
+  onTriggers,
   editing,
 }: {
   agent: Agent;
@@ -166,6 +186,9 @@ function AgentWorkspace({
   loading: boolean;
   busy: boolean;
   activity: ChatActivity | null;
+  hasMore: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => Promise<void>;
   onSend: (content: string) => Promise<void>;
   onEdit: (messageId: string, content: string) => Promise<void>;
   onStop: () => Promise<void>;
@@ -174,6 +197,7 @@ function AgentWorkspace({
   onError: (message: string | null) => void;
   onSave: (patch: AgentSettingsPatch) => Promise<void>;
   onDelete: () => Promise<void>;
+  onTriggers: (triggers: AgentTriggerFlags) => void;
   editing: boolean;
 }) {
   const chat = (
@@ -183,6 +207,9 @@ function AgentWorkspace({
       loading={loading}
       busy={busy}
       activity={activity}
+      hasMore={hasMore}
+      loadingOlder={loadingOlder}
+      onLoadOlder={onLoadOlder}
       onSend={onSend}
       onEdit={onEdit}
       onStop={onStop}
@@ -235,7 +262,7 @@ function AgentWorkspace({
             />
           </Tabs.Panel>
           <Tabs.Panel value="triggers" className="intx-interface-tab">
-            <AgentTriggers agentId={agent.id} />
+            <AgentTriggers agentId={agent.id} onSaved={onTriggers} />
           </Tabs.Panel>
         </Tabs>
       }
@@ -268,13 +295,16 @@ export function AgentsPage({
     onUpdateAgent,
     mergeAgent,
     addAgent,
+    setAgentTriggers,
   } = useAgents();
   const [selectedId, setSelectedId] = useState<string | null>(() => agentIdFromUrl());
   const [messagesByAgent, setMessagesByAgent] = useState<Record<string, ChatMessage[]>>({});
+  const [hasMoreByAgent, setHasMoreByAgent] = useState<Record<string, boolean>>({});
   const [runningByAgent, setRunningByAgent] = useState<Record<string, boolean>>({});
   const [activityByAgent, setActivityByAgent] = useState<Record<string, ChatActivity | null>>({});
   const [pendingByAgent, setPendingByAgent] = useState<Record<string, boolean>>({});
   const [loadingChat, setLoadingChat] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [asideOpen, setAsideOpen] = useState(true);
   const selectedIdRef = useRef(selectedId);
   const runningRef = useRef(runningByAgent);
@@ -283,8 +313,34 @@ export function AgentsPage({
   const submitAbort = useRef<AbortController | null>(null);
   const submitRequest = useRef<Promise<unknown> | null>(null);
   const messagesRef = useRef(messagesByAgent);
+  const hasMoreRef = useRef(hasMoreByAgent);
   selectedIdRef.current = selectedId;
   messagesRef.current = messagesByAgent;
+  hasMoreRef.current = hasMoreByAgent;
+
+  type MessagePage = { messages: ChatMessage[]; hasMore?: boolean };
+
+  function applyMessagePage(agentId: string, page: MessagePage, mode: "replace" | "merge" | "prepend") {
+    const previous = messagesRef.current[agentId] ?? [];
+    const previousHasMore = hasMoreRef.current[agentId] === true;
+    const pageHasMore = page.hasMore === true;
+    const next =
+      mode === "prepend"
+        ? prependChatPage(previous, page.messages)
+        : mode === "merge"
+          ? mergeChatTail(previous, page.messages)
+          : page.messages;
+    const nextHasMore =
+      mode === "prepend"
+        ? pageHasMore
+        : mode === "merge"
+          ? mergeChatHasMore(previous, page.messages, pageHasMore, previousHasMore)
+          : pageHasMore;
+    messagesRef.current = { ...messagesRef.current, [agentId]: next };
+    hasMoreRef.current = { ...hasMoreRef.current, [agentId]: nextHasMore };
+    setMessagesByAgent((current) => ({ ...current, [agentId]: next }));
+    setHasMoreByAgent((current) => ({ ...current, [agentId]: nextHasMore }));
+  }
 
   const selected = agents.find((agent) => agent.id === selectedId) ?? null;
 
@@ -342,12 +398,16 @@ export function AgentsPage({
     let cancelled = false;
     setLoadingChat(!messagesRef.current[agentId]);
     setError(null);
-    api<{ agent: Agent; messages: ChatMessage[]; running: boolean; activity?: ChatActivity | null }>(
-      `/api/agents/${agentId}/messages`,
-    )
+    api<{
+      agent: Agent;
+      messages: ChatMessage[];
+      hasMore?: boolean;
+      running: boolean;
+      activity?: ChatActivity | null;
+    }>(`/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`)
       .then((body) => {
         if (cancelled || pendingRef.current[agentId] || stoppingRef.current) return;
-        setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+        applyMessagePage(agentId, body, "replace");
         setRunning(agentId, body.running === true);
         setActivity(agentId, body.running ? activityOf(body.activity) : null);
         mergeAgent(body.agent);
@@ -370,21 +430,15 @@ export function AgentsPage({
 
     async function pull() {
       if (pendingRef.current[agentId] || stoppingRef.current) return;
-      const body = await api<{ messages: ChatMessage[]; running: boolean; activity?: ChatActivity | null }>(
-        `/api/agents/${agentId}/messages`,
-      );
+      const body = await api<{
+        messages: ChatMessage[];
+        hasMore?: boolean;
+        running: boolean;
+        activity?: ChatActivity | null;
+      }>(`/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`);
       if (cancelled || pendingRef.current[agentId] || stoppingRef.current) return;
       const previous = messagesRef.current[agentId] ?? [];
-      const next = body.messages;
-      const lastPrevious = previous[previous.length - 1];
-      const lastNext = next[next.length - 1];
-      const changed =
-        previous.length !== next.length ||
-        lastPrevious?.id !== lastNext?.id ||
-        lastPrevious?.content !== lastNext?.content ||
-        lastPrevious?.thought !== lastNext?.thought ||
-        JSON.stringify(lastPrevious?.steps ?? []) !== JSON.stringify(lastNext?.steps ?? []);
-      if (changed) setMessagesByAgent((current) => ({ ...current, [agentId]: next }));
+      if (chatTailChanged(previous, body.messages)) applyMessagePage(agentId, body, "merge");
       if ((runningRef.current[agentId] === true) !== (body.running === true)) {
         setRunning(agentId, body.running === true);
       }
@@ -417,12 +471,15 @@ export function AgentsPage({
   async function forkAt(messageId: string) {
     const agentId = selectedIdRef.current;
     if (!agentId) return;
-    const body = await api<{ agent: Agent; messages: ChatMessage[] }>(`/api/agents/${agentId}/fork`, {
-      method: "POST",
-      body: JSON.stringify({ messageId }),
-    });
+    const body = await api<{ agent: Agent; messages: ChatMessage[]; hasMore?: boolean }>(
+      `/api/agents/${agentId}/fork`,
+      {
+        method: "POST",
+        body: JSON.stringify({ messageId }),
+      },
+    );
     addAgent(body.agent);
-    setMessagesByAgent((current) => ({ ...current, [body.agent.id]: body.messages }));
+    applyMessagePage(body.agent.id, body, "replace");
     selectAgent(body.agent.id);
   }
 
@@ -434,12 +491,32 @@ export function AgentsPage({
     }
     setPending(agentId, true);
     try {
-      const body = await api<{ messages: ChatMessage[] }>(`/api/agents/${agentId}/messages`, {
-        method: "DELETE",
-      });
-      setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+      const body = await api<{ messages: ChatMessage[]; hasMore?: boolean }>(
+        `/api/agents/${agentId}/messages`,
+        {
+          method: "DELETE",
+        },
+      );
+      applyMessagePage(agentId, body, "replace");
     } finally {
       setPending(agentId, false);
+    }
+  }
+
+  async function loadOlderMessages() {
+    const agentId = selectedIdRef.current;
+    if (!agentId) return;
+    const existing = messagesRef.current[agentId] ?? [];
+    const oldest = existing[0];
+    if (!oldest || hasMoreRef.current[agentId] !== true) return;
+    setLoadingOlder(true);
+    try {
+      const body = await api<{ messages: ChatMessage[]; hasMore?: boolean }>(
+        `/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}&before=${encodeURIComponent(oldest.id)}`,
+      );
+      applyMessagePage(agentId, body, "prepend");
+    } finally {
+      setLoadingOlder(false);
     }
   }
 
@@ -475,24 +552,29 @@ export function AgentsPage({
     }));
     const controller = new AbortController();
     submitAbort.current = controller;
-    const request = api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`, {
-      method: "POST",
-      body: JSON.stringify({ content: trimmed, messageId }),
-      signal: controller.signal,
-    });
+    const request = api<{ messages: ChatMessage[]; hasMore?: boolean; running: boolean }>(
+      `/api/agents/${agentId}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ content: trimmed, messageId }),
+        signal: controller.signal,
+      },
+    );
     submitRequest.current = request;
     try {
       const body = await request;
-      setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+      applyMessagePage(agentId, body, "merge");
       setRunning(agentId, body.running === true);
     } catch (err) {
       if (wasAborted(err) || stoppingRef.current) return;
       try {
-        const body = await api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`);
-        setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+        const body = await api<{ messages: ChatMessage[]; hasMore?: boolean; running: boolean }>(
+          `/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`,
+        );
+        applyMessagePage(agentId, body, "merge");
         setRunning(agentId, body.running === true);
       } catch {
-        setMessagesByAgent((current) => ({ ...current, [agentId]: previous }));
+        applyMessagePage(agentId, { messages: previous, hasMore: hasMoreRef.current[agentId] }, "replace");
       }
       if (selectedIdRef.current === agentId) setError(messageOf(err));
       throw err;
@@ -521,8 +603,11 @@ export function AgentsPage({
   }
 
   async function applyStop(agentId: string) {
-    const body = await api<{ messages: ChatMessage[] }>(`/api/agents/${agentId}/stop`, { method: "POST" });
-    setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+    const body = await api<{ messages: ChatMessage[]; hasMore?: boolean }>(
+      `/api/agents/${agentId}/stop`,
+      { method: "POST" },
+    );
+    applyMessagePage(agentId, body, "merge");
     setRunning(agentId, false);
     setActivity(agentId, null);
   }
@@ -548,21 +633,26 @@ export function AgentsPage({
     }));
     const controller = new AbortController();
     submitAbort.current = controller;
-    const request = api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`, {
-      method: "POST",
-      body: JSON.stringify({ content: trimmed }),
-      signal: controller.signal,
-    });
+    const request = api<{ messages: ChatMessage[]; hasMore?: boolean; running: boolean }>(
+      `/api/agents/${agentId}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ content: trimmed }),
+        signal: controller.signal,
+      },
+    );
     submitRequest.current = request;
     try {
       const body = await request;
-      setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+      applyMessagePage(agentId, body, "merge");
       setRunning(agentId, body.running === true);
     } catch (err) {
       if (wasAborted(err) || stoppingRef.current) return;
       try {
-        const body = await api<{ messages: ChatMessage[]; running: boolean }>(`/api/agents/${agentId}/messages`);
-        setMessagesByAgent((current) => ({ ...current, [agentId]: body.messages }));
+        const body = await api<{ messages: ChatMessage[]; hasMore?: boolean; running: boolean }>(
+          `/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`,
+        );
+        applyMessagePage(agentId, body, "merge");
         setRunning(agentId, body.running === true);
       } catch {
         setMessagesByAgent((current) => ({
@@ -588,6 +678,7 @@ export function AgentsPage({
         ...agent,
         createdAt: agent.created_at,
         running: runningByAgent[agent.id] === true || pendingByAgent[agent.id] === true,
+        triggers: agent.triggers ?? EMPTY_AGENT_TRIGGERS,
       }))}
       loadingAgents={loadingAgents}
       selectedAgentId={selectedId}
@@ -641,6 +732,9 @@ export function AgentsPage({
                 ? (activityByAgent[selected.id] ?? EMPTY_CHAT_ACTIVITY)
                 : null
             }
+            hasMore={hasMoreByAgent[selected.id] === true}
+            loadingOlder={loadingOlder}
+            onLoadOlder={loadOlderMessages}
             onSend={sendContent}
             onEdit={editMessage}
             onStop={stopSubmit}
@@ -651,6 +745,7 @@ export function AgentsPage({
               await onUpdateAgent(selected.id, patch);
             }}
             onDelete={() => handleDeleteAgent(selected.id)}
+            onTriggers={(triggers) => setAgentTriggers(selected.id, triggers)}
             editing={editing}
           />
         )}

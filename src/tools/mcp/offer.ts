@@ -68,7 +68,7 @@ export function mcpToolPlugins(
     parameters: tool.parameters,
     code: "",
     run(args) {
-      return call(tool.remoteName, args);
+      return call(tool.remoteName, coerceToolArguments(tool.parameters, args));
     },
   }));
 }
@@ -80,11 +80,128 @@ export function remoteToolName(value: string): string | null {
   return name;
 }
 
+export function coerceToolArguments(parameters: ToolParameters, args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(args)) {
+    const property = parameters.properties[name];
+    if (!property) {
+      out[name] = value;
+      continue;
+    }
+    const required = parameters.required.includes(name);
+    const coerced = coerceProperty(property.type, value, required);
+    if (!coerced.omit) out[name] = coerced.value;
+  }
+  return out;
+}
+
 function propertyFrom(value: unknown): ToolProperty {
   const record = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  const type = propertyType(record.type);
+  const type = declaredType(record);
   const description = propertyDescription(record);
   return description ? { type, description } : { type };
+}
+
+function declaredType(record: Record<string, unknown>): string {
+  if (record.type !== undefined) return propertyType(record.type);
+  const branches = recordBranches(record.anyOf) ?? recordBranches(record.oneOf);
+  if (!branches) return "string";
+  const types = new Set<string>();
+  for (const branch of branches) {
+    if (branch.type === undefined || branch.type === "null") continue;
+    types.add(propertyType(branch.type));
+  }
+  if (types.size === 1) {
+    const [type] = types;
+    return type ?? "string";
+  }
+  return "string";
+}
+
+function recordBranches(value: unknown): Record<string, unknown>[] | null {
+  if (!Array.isArray(value)) return null;
+  const branches = value.filter(
+    (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item),
+  );
+  return branches.length > 0 ? branches : null;
+}
+
+function coerceProperty(
+  type: string,
+  value: unknown,
+  required: boolean,
+): { omit: true } | { omit: false; value: unknown } {
+  if (value === undefined || (value === null && !required)) return { omit: true };
+  if (type === "boolean") {
+    const bool = asBoolean(value);
+    if (bool !== undefined) return { omit: false, value: bool };
+    if (isBlank(value) && !required) return { omit: true };
+    return { omit: false, value };
+  }
+  if (type === "number" || type === "integer") {
+    const num = asNumber(value);
+    if (num !== undefined) return { omit: false, value: num };
+    if (isBlank(value) && !required) return { omit: true };
+    return { omit: false, value };
+  }
+  if (type === "array") {
+    const list = asArray(value);
+    if (list !== null) return { omit: false, value: list };
+    if (isBlank(value)) return required ? { omit: false, value: [] } : { omit: true };
+    if (typeof value === "string") return { omit: false, value: [value.trim()] };
+    return { omit: false, value };
+  }
+  if (type === "object") {
+    const record = asObject(value);
+    if (record !== null) return { omit: false, value: record };
+    if (isBlank(value) && !required) return { omit: true };
+    return { omit: false, value };
+  }
+  if (isBlank(value) && !required) return { omit: true };
+  return { omit: false, value };
+}
+
+function asBoolean(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value;
+  if (typeof value !== "string") return undefined;
+  const text = value.trim().toLowerCase();
+  if (text === "true" || text === "yes") return true;
+  if (text === "false" || text === "no") return false;
+  return undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string" || !/^-?\d+(\.\d+)?$/.test(value.trim())) return undefined;
+  const num = Number(value.trim());
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function asArray(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== "string" || !value.trim().startsWith("[")) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (typeof value !== "string" || !value.trim().startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function isBlank(value: unknown): boolean {
+  return typeof value === "string" && value.trim() === "";
 }
 
 function propertyType(value: unknown): string {

@@ -7,7 +7,6 @@ test("an admin can open every section", () => {
     "agents",
     "apps",
     "tools",
-    "tables",
     "activities",
     "settings",
   ]);
@@ -15,7 +14,6 @@ test("an admin can open every section", () => {
     "agents",
     "apps",
     "tools",
-    "tables",
     "activities",
     "settings",
   ]);
@@ -27,7 +25,8 @@ test("a person in no group opens no section", () => {
 
 test("a group member can open the union of checked sections", () => {
   assert.deepEqual(visibleSections(false, ["agents", null, "tools", "agents"]), ["agents", "tools"]);
-  assert.deepEqual(visibleSections(false, ["tables", "settings"]), ["tables", "settings"]);
+  assert.deepEqual(visibleSections(false, ["settings"]), ["settings"]);
+  assert.deepEqual(visibleSections(false, ["tables", "settings"]), ["settings"]);
   assert.deepEqual(visibleSections(false, ["activities"]), ["activities"]);
   assert.deepEqual(visibleSections(false, [null]), []);
 });
@@ -37,7 +36,6 @@ test("editing follows each section a person belongs to", () => {
     "agents",
     "apps",
     "tools",
-    "tables",
     "activities",
     "settings",
   ]);
@@ -83,7 +81,7 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("GET", "/api/admin/tools/add_numbers/mcp"), null);
   assert.equal(editSection("DELETE", "/api/admin/tools/add_numbers"), "tools");
   assert.equal(editSection("POST", "/api/admin/tools"), null);
-  assert.equal(editSection("DELETE", "/api/tables/app/abc"), "tables");
+  assert.equal(editSection("DELETE", "/api/tables/app/abc"), "settings");
   assert.equal(editSection("GET", "/api/tables"), null);
   assert.equal(editSection("GET", "/api/activities"), null);
   assert.equal(editSection("DELETE", "/api/activities/abc"), null);
@@ -95,7 +93,7 @@ test("editing is the change to an item in one section", () => {
 
 test("a section list only accepts the main sections", () => {
   assert.deepEqual(parseSectionList(["tools", "tools", "settings"]), ["tools", "settings"]);
-  assert.deepEqual(parseSectionList(["tables"]), ["tables"]);
+  assert.equal(parseSectionList(["tables"]), null);
   assert.equal(parseSectionList(["billing"]), null);
   assert.equal(parseSectionList(["skills"]), null);
   assert.equal(parseSectionList("tools"), null);
@@ -116,8 +114,8 @@ test("a request maps to the section it opens", () => {
   assert.equal(sectionForPath("GET", "/api/skills"), null);
   assert.equal(sectionForPath("GET", "/api/activities"), "activities");
   assert.equal(sectionForPath("GET", "/api/activities/abc"), "activities");
-  assert.equal(sectionForPath("GET", "/api/tables"), "tables");
-  assert.equal(sectionForPath("DELETE", "/api/tables/abc"), "tables");
+  assert.equal(sectionForPath("GET", "/api/tables"), "settings");
+  assert.equal(sectionForPath("DELETE", "/api/tables/abc"), "settings");
   assert.equal(sectionForPath("GET", "/api/admin/groups"), "settings");
   assert.equal(sectionForPath("GET", "/api/session"), null);
   assert.equal(sectionForPath("GET", "/api/pub/550e8400-e29b-41d4-a716-446655440000"), null);

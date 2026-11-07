@@ -5,6 +5,7 @@ import {
   dropChatFrom,
   ensureChatSchema,
   insertChatRows,
+  listChatPage,
   listChatRows,
   type AgentChatRow,
 } from "./agent-chat";
@@ -138,6 +139,16 @@ export class PlatformAgent extends Agent<Env, AgentState> {
     if (!parsed) return [];
     await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
     return listChatRows(this.ctx.storage.sql);
+  }
+
+  async listChatPage(options: {
+    limit: number;
+    beforeId?: string;
+  }): Promise<{ rows: AgentChatRow[]; hasMore: boolean } | { error: string }> {
+    const parsed = parseAgentObjectName(this.name);
+    if (!parsed) return { rows: [], hasMore: false };
+    await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
+    return listChatPage(this.ctx.storage.sql, options);
   }
 
   async appendChat(row: AgentChatRow): Promise<void> {

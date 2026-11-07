@@ -10,6 +10,10 @@ const MAX_CONTENT = 8000;
 const MAX_STEPS = 100_000;
 const MAX_ID = 200;
 
+/** How many messages the chat opens with, and each Load older page. */
+export const CHAT_PAGE_SIZE = 20;
+const CHAT_PAGE_MAX = 100;
+
 export type AgentChatRow = {
   id: string;
   role: "user" | "assistant";
@@ -57,6 +61,57 @@ export function listChatRows(sql: StoreSql): AgentChatRow[] {
     )
     .toArray()
     .flatMap(readRow);
+}
+
+/** Latest page, or the page before a message. hasMore means an older page remains. */
+export function listChatPage(
+  sql: StoreSql,
+  options: { limit: number; beforeId?: string } = { limit: CHAT_PAGE_SIZE },
+): { rows: AgentChatRow[]; hasMore: boolean } | { error: string } {
+  ensureChatSchema(sql);
+  const limit = Math.min(CHAT_PAGE_MAX, Math.max(1, Math.floor(options.limit)));
+  let beforeCreatedAt: string | undefined;
+  let beforeId: string | undefined;
+  if (options.beforeId) {
+    const id = options.beforeId.trim();
+    if (!id || id.length > MAX_ID) return { error: "Choose a message to continue from." };
+    const found = sql.exec(`SELECT id, created_at FROM ${CHAT_TABLE} WHERE id = ?`, id).toArray()[0];
+    if (!found || typeof found.id !== "string" || typeof found.created_at !== "string") {
+      return { error: "Choose a message to continue from." };
+    }
+    beforeId = found.id;
+    beforeCreatedAt = found.created_at;
+  }
+
+  const fetchLimit = limit + 1;
+  const raw =
+    beforeCreatedAt && beforeId
+      ? sql
+          .exec(
+            `SELECT id, role, content, created_at, steps_json, thought
+             FROM ${CHAT_TABLE}
+             WHERE created_at < ? OR (created_at = ? AND id < ?)
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`,
+            beforeCreatedAt,
+            beforeCreatedAt,
+            beforeId,
+            fetchLimit,
+          )
+          .toArray()
+      : sql
+          .exec(
+            `SELECT id, role, content, created_at, steps_json, thought
+             FROM ${CHAT_TABLE}
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`,
+            fetchLimit,
+          )
+          .toArray();
+
+  const hasMore = raw.length > limit;
+  const rows = (hasMore ? raw.slice(0, limit) : raw).flatMap(readRow).reverse();
+  return { rows, hasMore };
 }
 
 export function insertChatRows(sql: StoreSql, rows: readonly AgentChatRow[]): void {

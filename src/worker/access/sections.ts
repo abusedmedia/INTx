@@ -1,7 +1,7 @@
 import { isToolRunRequest } from "../tools/tool-triggers.ts";
 import { isAgentRunRequest } from "../triggers/triggers.ts";
 
-export const MAIN_SECTIONS = ["agents", "apps", "tools", "tables", "activities", "settings"] as const;
+export const MAIN_SECTIONS = ["agents", "apps", "tools", "activities", "settings"] as const;
 
 export type MainSection = (typeof MAIN_SECTIONS)[number];
 
@@ -61,7 +61,7 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "PUT" && /^\/api\/admin\/tools\/[^/]+\/triggers$/.test(path)) return "tools";
   if (method === "POST" && /^\/api\/admin\/tools\/[^/]+\/api-token$/.test(path)) return "tools";
 
-  if (method === "DELETE" && /^\/api\/tables\/[^/]+\/[^/]+$/.test(path)) return "tables";
+  if (method === "DELETE" && /^\/api\/tables\/[^/]+\/[^/]+$/.test(path)) return "settings";
   if (
     method !== "GET" &&
     method !== "HEAD" &&
@@ -80,7 +80,7 @@ export function sectionForPath(method: string, path: string): MainSection | null
   if (path === "/api/agents" || path.startsWith("/api/agents/")) return "agents";
   if (path === "/api/activities" || path.startsWith("/api/activities/")) return "activities";
   if (path === "/api/admin/tools" || path.startsWith("/api/admin/tools/")) return "tools";
-  if (path === "/api/tables" || path.startsWith("/api/tables/")) return "tables";
+  if (path === "/api/tables" || path.startsWith("/api/tables/")) return "settings";
   if (path === "/api/admin" || path.startsWith("/api/admin/")) return "settings";
   return null;
 }

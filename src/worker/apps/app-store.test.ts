@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import tool, { INTERFACE_STORE_KEY as TOOL_KEY } from "../../tools/interface-store/tool.ts";
-import { toolMcpClosed } from "../../tools/select.ts";
+import { toolAgentClosed, toolMcpClosed } from "../../tools/select.ts";
 import {
   deleteStoreRecord,
   encodeInterfaceStoreValue,
@@ -24,17 +24,19 @@ test("a store value must be a JSON object under the size cap", () => {
   assert.equal("error" in encodeInterfaceStoreValue(large), true);
 });
 
-test("interface_store is a plugin an agent can call for its own object", () => {
+test("interface_store is a plugin for apps only", () => {
   assert.equal(TOOL_KEY, "intx_store");
   assert.equal(TOOL_KEY, INTERFACE_STORE_KEY);
   assert.equal(tool.key, INTERFACE_STORE_KEY);
   assert.equal(tool.name, "INTx Store");
   assert.equal(toolMcpClosed(tool.key), true);
-  assert.match(tool.description, /app or agent/);
-  assert.match(tool.description, /scope "user"/);
-  assert.match(tool.description, /scope "app"/);
-  assert.equal(tool.run({}, {} as Env), JSON.stringify({ error: "The store needs the app or agent that called it." }));
-  assert.equal(isStoreKind("agent"), true);
+  assert.equal(toolAgentClosed(tool.key), true);
+  assert.match(tool.description, /for the app that calls it/);
+  assert.doesNotMatch(tool.description, /agent/i);
+  assert.match(tool.description, /"user"/);
+  assert.match(tool.description, /"app"/);
+  assert.equal(tool.run({}, {} as Env), JSON.stringify({ error: "The store needs the app that called it." }));
+  assert.equal(isStoreKind("agent"), false);
   assert.equal(isStoreKind("app"), true);
   assert.equal(isStoreKind("group"), false);
 });
@@ -95,12 +97,11 @@ test("tables include a built-in app and still require an owner for a generated a
   );
   assert.deepEqual(readAppRecordKey("welcome:person-1"), { appId: "welcome", userId: "person-1" });
   assert.deepEqual(readAppRecordKey("page-1"), { appId: "page-1", userId: "" });
-  assert.deepEqual(storeScope("app", undefined, "person-1"), { userId: "" });
-  assert.deepEqual(storeScope("app", "app", "person-1"), { userId: "" });
-  assert.deepEqual(storeScope("app", "user", "person-1"), { userId: "person-1" });
-  assert.equal("error" in storeScope("app", "user", ""), true);
-  assert.equal("error" in storeScope("app", "group", "person-1"), true);
-  assert.deepEqual(storeScope("agent", "user", "person-1"), { userId: "" });
+  assert.deepEqual(storeScope(undefined, "person-1"), { userId: "" });
+  assert.deepEqual(storeScope("app", "person-1"), { userId: "" });
+  assert.deepEqual(storeScope("user", "person-1"), { userId: "person-1" });
+  assert.equal("error" in storeScope("user", ""), true);
+  assert.equal("error" in storeScope("group", "person-1"), true);
 });
 
 test("listing keeps a built-in app row that has no owner", async () => {
@@ -137,6 +138,7 @@ test("listing keeps a built-in app row that has no owner", async () => {
   assert.match(listed, /LEFT JOIN users owner/);
   assert.match(listed, /LEFT JOIN users person/);
   assert.match(listed, /r\.user_id/);
+  assert.equal(sqls.some((sql) => sql.includes("agent_records")), false);
   assert.equal(records.length, 1);
   assert.equal(records[0]?.id, "welcome");
   assert.equal(records[0]?.name, "Welcome");
@@ -145,16 +147,7 @@ test("listing keeps a built-in app row that has no owner", async () => {
   assert.equal(records[0]?.value, '{"starts":2}');
 });
 
-test("a store call reads and writes the caller's own row", async () => {
-  const agent = fakeDb();
-  assert.equal(await runStore(agent.env, "agent", "agent-1", { action: "read" }), "null");
-  assert.match(agent.sqls[0], /agent_records/);
-  assert.match(agent.sqls[0], /agent_id/);
-
-  const written = await runStore(agent.env, "agent", "agent-1", { action: "write", value: { note: "a" } });
-  assert.equal(written, '{"note":"a"}');
-  assert.match(agent.sqls[1], /INSERT INTO agent_records/);
-
+test("a store call reads and writes an app row", async () => {
   const page = fakeDb();
   await runStore(page.env, "app", "page-1", { action: "write", value: { note: "b" } });
   assert.match(page.sqls[0], /INSERT INTO app_records/);

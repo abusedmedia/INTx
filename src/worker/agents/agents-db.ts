@@ -1,3 +1,4 @@
+import { agentTriggerFlags, type AgentTriggerFlags } from "../../agent-triggers.ts";
 import { fieldsFromSchema, type ResponseField } from "../../response-model.ts";
 import { DEFAULT_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
@@ -19,7 +20,7 @@ export type AgentView = Omit<AgentRow, "response_schema"> & { responseModel: Res
 
 export type AgentAccessRole = "owner" | "member";
 
-export type VisibleAgent = AgentRow & { role: AgentAccessRole };
+export type VisibleAgent = AgentRow & { role: AgentAccessRole; triggers: AgentTriggerFlags };
 
 export function toAgentView<T extends AgentRow>(agent: T): Omit<T, "response_schema"> & AgentView {
   const { response_schema, ...rest } = agent;
@@ -53,24 +54,40 @@ export async function listAgentsForOwner(env: Env, ownerId: string): Promise<Age
   return result.results.map((row) => agentFromRow(row));
 }
 
+type ListedAgentRow = AgentRow & {
+  owner_id: string;
+  schedule_enabled: number;
+  api_enabled: number;
+  webhook_enabled: number;
+  function_enabled: number;
+  mcp_enabled: number;
+};
+
 export async function listAgentsForUser(env: Env, userId: string): Promise<VisibleAgent[]> {
   const result = await env.DB.prepare(
-    `SELECT id, owner_id, ${AGENT_COLUMNS}
-     FROM agents
-     WHERE owner_id = ?
-        OR id IN (
+    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.response_schema, a.created_at,
+            COALESCE(t.schedule_enabled, 0) AS schedule_enabled,
+            COALESCE(t.api_enabled, 0) AS api_enabled,
+            COALESCE(t.webhook_enabled, 0) AS webhook_enabled,
+            COALESCE(t.function_enabled, 0) AS function_enabled,
+            COALESCE(t.mcp_enabled, 0) AS mcp_enabled
+     FROM agents a
+     LEFT JOIN agent_triggers t ON t.agent_id = a.id
+     WHERE a.owner_id = ?
+        OR a.id IN (
           SELECT ga.agent_id
           FROM group_agents ga
           JOIN group_members gm ON gm.group_id = ga.group_id
           WHERE gm.user_id = ?
         )
-     ORDER BY created_at`,
+     ORDER BY a.created_at`,
   )
     .bind(userId, userId)
-    .all<AgentRow & { owner_id: string }>();
+    .all<ListedAgentRow>();
   return result.results.map((row) => ({
     ...agentFromRow(row),
     role: row.owner_id === userId ? "owner" : "member",
+    triggers: agentTriggerFlags(row),
   }));
 }
 

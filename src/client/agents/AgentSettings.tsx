@@ -23,6 +23,7 @@ import {
   parseModelRefKey,
   type LlmModelRef,
 } from "../../llm-providers";
+import type { AgentTriggerFlags } from "../../agent-triggers";
 import { readResponseSchemaText, schemaOf, type ResponseField } from "../../response-model";
 
 type Triggers = {
@@ -345,7 +346,23 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
   );
 }
 
-export function AgentTriggers({ agentId }: { agentId: string }) {
+function triggerFlags(triggers: Triggers): AgentTriggerFlags {
+  return {
+    scheduleEnabled: triggers.scheduleEnabled,
+    apiEnabled: triggers.apiEnabled,
+    webhookEnabled: triggers.webhookEnabled,
+    functionEnabled: triggers.functionEnabled,
+    mcpEnabled: triggers.mcpEnabled,
+  };
+}
+
+export function AgentTriggers({
+  agentId,
+  onSaved,
+}: {
+  agentId: string;
+  onSaved?: (triggers: AgentTriggerFlags) => void;
+}) {
   const [triggers, setTriggers] = useState<Triggers>(EMPTY_TRIGGERS);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -406,6 +423,7 @@ export function AgentTriggers({ agentId }: { agentId: string }) {
       }
       if (body.apiToken) setIssuedToken(body.apiToken);
       if (!response.ok) throw new Error(body.error ?? "Could not save triggers.");
+      onSaved?.(triggerFlags(body.triggers ?? triggers));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save triggers.");
     } finally {
@@ -541,7 +559,7 @@ export function AgentTriggers({ agentId }: { agentId: string }) {
 
             <Switch
               label="Function"
-              description="Other agents you own can call this one as a tool."
+              description="Expose this agent as a tool. Other agents you own can call it when they have INTx Agents checked."
               checked={triggers.functionEnabled}
               disabled={saving}
               onChange={(event) => patchTriggers({ functionEnabled: event.currentTarget.checked })}

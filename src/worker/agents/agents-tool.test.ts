@@ -12,6 +12,7 @@ test("agents is a plugin that needs the person who called it", () => {
   assert.match(tool.description, /action list/);
   assert.match(tool.description, /action create/);
   assert.match(tool.description, /action run/);
+  assert.match(tool.description, /Function on as a direct tool/);
   assert.equal(tool.run({}, {} as Env), JSON.stringify({ error: "INTx Agents needs the person who called it." }));
 });
 

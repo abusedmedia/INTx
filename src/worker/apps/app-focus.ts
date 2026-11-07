@@ -1,4 +1,5 @@
 import { getCodeApp } from "../../apps/index.ts";
+import { mayCallAgents, offeredAgents } from "../agents/agent-functions";
 import { listAgentsForUser, type VisibleAgent } from "../agents/agents-db";
 import { selectChecked } from "./app-selection";
 import {
@@ -13,6 +14,7 @@ import {
 } from "./apps-db";
 import { isToolEnabled, selectAgentTools } from "../../tools/select.ts";
 import type { ToolPlugin } from "../../tools/types.ts";
+import { listFunctionTools, type FunctionTool } from "../triggers/triggers-db";
 import { expandMcpServers, loadToolCatalog } from "../tools/tools";
 
 export type InterfaceToolChoice = {
@@ -33,7 +35,7 @@ export async function interfaceFocus(
   env: Env,
   userId: string,
   appId: string,
-): Promise<{ tools: ToolPlugin[]; agents: VisibleAgent[] } | null> {
+): Promise<{ tools: ToolPlugin[]; agents: VisibleAgent[]; functions: FunctionTool[]; ownerId: string } | null> {
   const opened = await openInterface(env, userId, appId);
   if (!opened || !("record" in opened)) return null;
   const [catalog, agents, focus] = await Promise.all([
@@ -41,14 +43,17 @@ export async function interfaceFocus(
     listAgentsForUser(env, userId),
     opened.kind === "code" ? readCodeAppFocus(env, appId) : readAppFocus(env, appId),
   ]);
-  return {
-    tools: await expandMcpServers(
-      env,
-      selectAgentTools(catalog.tools, catalog.enabled, focus?.toolsConfigured ?? false, focus?.toolKeys ?? []),
-      catalog,
-    ),
-    agents: selectChecked(agents, focus?.agentsConfigured ?? false, focus?.agentIds ?? [], (agent) => agent.id),
-  };
+  const tools = await expandMcpServers(
+    env,
+    selectAgentTools(catalog.tools, catalog.enabled, focus?.toolsConfigured ?? false, focus?.toolKeys ?? []),
+    catalog,
+  );
+  const callable = offeredAgents(
+    tools,
+    selectChecked(agents, focus?.agentsConfigured ?? false, focus?.agentIds ?? [], (agent) => agent.id),
+  );
+  const functions = mayCallAgents(tools) ? await listFunctionTools(env, opened.ownerId, []) : [];
+  return { tools, agents: callable, functions, ownerId: opened.ownerId };
 }
 
 async function focusFor(

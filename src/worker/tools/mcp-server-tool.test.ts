@@ -65,6 +65,56 @@ test("listed tools become callable names and keep their arguments", () => {
   assert.match(noted[0]?.description ?? "", /^Use for notes\./);
 });
 
+test("an agent call drops blank lists and turns string scalars into the schema types", async () => {
+  const inputSchema = {
+    type: "object",
+    properties: {
+      query: { type: "string" },
+      max_results: { type: "integer" },
+      include_images: { type: "boolean" },
+      include_domains: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] },
+      exclude_domains: { type: "array", items: { type: "string" } },
+      country: { type: "string" },
+      exact_match: { type: "boolean" },
+    },
+    required: ["query"],
+  };
+  const parameters = parametersFromSchema(inputSchema);
+  assert.equal(parameters.properties.include_domains?.type, "array");
+  assert.equal(parameters.properties.max_results?.type, "number");
+
+  let seen: Record<string, unknown> = {};
+  const plugins = mcpToolPlugins(INSTANCE, "Tavily", MCP_SERVER_DESCRIPTION, [
+    { name: "tavily_search", title: "Search", description: "Search", inputSchema },
+  ], async (_name, args) => {
+    seen = args;
+    return "{}";
+  });
+  await plugins[0]?.run(
+    {
+      query: "ETF tracking difference",
+      max_results: "8",
+      include_images: "false",
+      include_domains: "",
+      exclude_domains: '["example.com"]',
+      country: "",
+      exact_match: "",
+      note: "kept",
+    },
+    undefined as never,
+  );
+  assert.deepEqual(seen, {
+    query: "ETF tracking difference",
+    max_results: 8,
+    include_images: false,
+    exclude_domains: ["example.com"],
+    note: "kept",
+  });
+
+  await plugins[0]?.run({ query: "ETF", include_domains: "example.com" }, undefined as never);
+  assert.deepEqual(seen.include_domains, ["example.com"]);
+});
+
 test("the client lists tools over JSON and SSE and calls one without leaking the token", async () => {
   const seen: { url: string; authorization: string | null; session: string | null; version: string | null }[] = [];
   const listed = await mcpListTools({ url: "https://example.com/mcp", token: TOKEN }, async (url, init) => {

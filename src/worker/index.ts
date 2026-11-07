@@ -25,7 +25,13 @@ import {
   userIsAdmin,
   type AppEnv,
 } from "./auth/auth";
-import { acceptChatTurn, clearChatMessages, listChatMessages, stopChatTurn } from "./chat/chat";
+import {
+  acceptChatTurn,
+  CHAT_PAGE_SIZE,
+  clearChatMessages,
+  listChatMessagePage,
+  stopChatTurn,
+} from "./chat/chat";
 import { editMessageId } from "./chat/edit-message";
 import {
   readAgentModel,
@@ -455,11 +461,22 @@ app.get("/api/agents/:agentId/messages", async (c) => {
   const agentId = c.req.param("agentId");
   const access = await getAgentAccess(c.env, user.id, agentId);
   if (!access) return c.json({ error: "Agent not found." }, 404);
-  const messages = await listChatMessages(c.env, agentId);
+  const limitRaw = c.req.query("limit");
+  const beforeId = c.req.query("before")?.trim() || undefined;
+  const limit =
+    limitRaw === undefined || limitRaw === ""
+      ? CHAT_PAGE_SIZE
+      : Number.parseInt(limitRaw, 10);
+  if (!Number.isFinite(limit) || limit < 1) {
+    return c.json({ error: "Choose how many messages to load." }, 400);
+  }
+  const page = await listChatMessagePage(c.env, agentId, { limit, beforeId });
+  if ("error" in page) return c.json({ error: page.error }, 400);
   const running = await agentIsRunning(c.env, agentId);
   return c.json({
     agent: { ...toAgentView(access.agent), role: access.role },
-    messages,
+    messages: page.messages,
+    hasMore: page.hasMore,
     running,
     activity: running ? await readChatActivity(c.env, agentId) : null,
   });
@@ -476,7 +493,14 @@ app.post("/api/agents/:agentId/fork", async (c) => {
   try {
     const result = await forkAgentChat(c.env, user.id, agentId, messageId);
     if ("error" in result) return c.json({ error: result.error }, result.status);
-    return c.json({ agent: { ...toAgentView(result.agent), role: "owner" }, messages: result.messages }, 201);
+    return c.json(
+      {
+        agent: { ...toAgentView(result.agent), role: "owner" },
+        messages: result.messages,
+        hasMore: result.hasMore,
+      },
+      201,
+    );
   } catch {
     return c.json({ error: "The conversation could not be forked." }, 400);
   }
@@ -487,7 +511,7 @@ app.delete("/api/agents/:agentId/messages", async (c) => {
   const agentId = c.req.param("agentId");
   const cleared = await clearChatMessages(c.env, user.id, agentId);
   if ("error" in cleared) return c.json({ error: cleared.error }, cleared.status);
-  return c.json({ messages: cleared.messages });
+  return c.json({ messages: cleared.messages, hasMore: cleared.hasMore });
 });
 
 app.post("/api/agents/:agentId/messages", async (c) => {
@@ -505,7 +529,7 @@ app.post("/api/agents/:agentId/messages", async (c) => {
     await stopChatTurn(c.env, user.id, agentId);
     return c.json({ error: "Stopped." }, 400);
   }
-  return c.json({ messages: accepted.messages, running: true }, 202);
+  return c.json({ messages: accepted.messages, hasMore: accepted.hasMore, running: true }, 202);
 });
 
 app.post("/api/agents/:agentId/stop", async (c) => {
@@ -513,7 +537,7 @@ app.post("/api/agents/:agentId/stop", async (c) => {
   const agentId = c.req.param("agentId");
   const stopped = await stopChatTurn(c.env, user.id, agentId);
   if ("error" in stopped) return c.json({ error: stopped.error }, stopped.status);
-  return c.json({ messages: stopped.messages, running: false });
+  return c.json({ messages: stopped.messages, hasMore: stopped.hasMore, running: false });
 });
 
 app.get("/api/admin/tools", async (c) => {

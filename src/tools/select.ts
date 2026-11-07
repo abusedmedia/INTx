@@ -3,10 +3,16 @@ import { INTERFACE_STORE_KEY } from "./interface-store/tool.ts";
 
 const TOOL_KEY = /^[a-z][a-z0-9_]{0,63}$/;
 const MCP_CLOSED = new Set<string>([AGENTS_KEY, INTERFACE_STORE_KEY]);
+const AGENT_CLOSED = new Set<string>([INTERFACE_STORE_KEY]);
 
 /** INTx Store and INTx Agents stay inside a signed-in call. */
 export function toolMcpClosed(key: string): boolean {
   return MCP_CLOSED.has(key);
+}
+
+/** INTx Store is for apps. Agents use their private database instead. */
+export function toolAgentClosed(key: string): boolean {
+  return AGENT_CLOSED.has(key);
 }
 
 export function isToolKey(value: string): boolean {

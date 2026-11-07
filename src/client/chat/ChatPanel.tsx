@@ -17,7 +17,12 @@ import {
 } from "@mantine/core";
 import { IconCheck, IconChevronRight, IconCopy, IconGitFork, IconMicrophone, IconPencil, IconTool, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
-import { joinDictationDraft, novaTranscriptChunk } from "../../worker/chat/nova-transcript";
+import {
+  applyNovaTranscript,
+  emptyLiveDictation,
+  joinDictationDraft,
+  novaTranscriptChunk,
+} from "../../worker/chat/nova-transcript";
 import { api } from "../api";
 import { EmptyBody } from "../shell/EmptyBody";
 import { isJsonObjectText, readWidgetReply, replyPlainText } from "../../widgets/registry";
@@ -86,6 +91,9 @@ type ChatPanelProps = {
   loading?: boolean;
   busy: boolean;
   activity?: ChatActivity | null;
+  hasMore?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => Promise<void>;
   onSend: (content: string) => Promise<void>;
   onEdit?: (messageId: string, content: string) => Promise<void>;
   onStop?: () => Promise<void>;
@@ -103,6 +111,9 @@ export function ChatPanel({
   loading = false,
   busy,
   activity = null,
+  hasMore = false,
+  loadingOlder = false,
+  onLoadOlder,
   onSend,
   onEdit,
   onStop,
@@ -129,15 +140,17 @@ export function ChatPanel({
   const [dictateMode, setDictateMode] = useState<DictateMode>(() => readStoredDictateMode());
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [loadingOlderLocal, setLoadingOlderLocal] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const keepScrollRef = useRef<{ height: number; top: number } | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
   const liveSocketRef = useRef<WebSocket | null>(null);
   const livePcmRef = useRef<LivePcmSession | null>(null);
   const liveStreamRef = useRef<MediaStream | null>(null);
   const liveBaseRef = useRef("");
-  const liveFinalRef = useRef("");
-  const liveInterimRef = useRef("");
+  const liveBuffersRef = useRef(emptyLiveDictation());
   const draftRef = useRef(draft);
   const sendDictationRef = useRef(sendDictation);
   const busyRef = useRef(busy);
@@ -152,8 +165,16 @@ export function ChatPanel({
   const usingLive = liveDictationOffered && dictateMode === "live";
   const waiting = busy && messages[messages.length - 1]?.role !== "assistant";
   const live = waiting ? activity : null;
+  const olderLoading = loadingOlder || loadingOlderLocal;
 
   useEffect(() => {
+    const keep = keepScrollRef.current;
+    const viewport = viewportRef.current;
+    if (keep && viewport) {
+      viewport.scrollTop = keep.top + (viewport.scrollHeight - keep.height);
+      keepScrollRef.current = null;
+      return;
+    }
     chatEndRef.current?.scrollIntoView({ behavior: live ? "auto" : "smooth" });
   }, [messages, busy, live]);
 
@@ -260,16 +281,17 @@ export function ChatPanel({
   }
 
   function paintLiveDraft() {
-    setDraft(joinDictationDraft(liveBaseRef.current, liveFinalRef.current, liveInterimRef.current));
+    const buffers = liveBuffersRef.current;
+    setDraft(joinDictationDraft(liveBaseRef.current, buffers.finalized, buffers.interim));
   }
 
   async function finishLiveDictation() {
     stopLiveCapture();
     setRecording(false);
-    const text = joinDictationDraft(liveBaseRef.current, liveFinalRef.current, liveInterimRef.current).trim();
+    const buffers = liveBuffersRef.current;
+    const text = joinDictationDraft(liveBaseRef.current, buffers.finalized, buffers.interim).trim();
     liveBaseRef.current = "";
-    liveFinalRef.current = "";
-    liveInterimRef.current = "";
+    liveBuffersRef.current = emptyLiveDictation();
     if (!text) {
       onError("No speech was detected.");
       setDraft(draftRef.current);
@@ -293,8 +315,7 @@ export function ChatPanel({
     }
 
     liveBaseRef.current = draftRef.current.trim();
-    liveFinalRef.current = "";
-    liveInterimRef.current = "";
+    liveBuffersRef.current = emptyLiveDictation();
     liveStreamRef.current = stream;
 
     let socket: WebSocket;
@@ -319,12 +340,7 @@ export function ChatPanel({
       }
       const chunk = novaTranscriptChunk(payload);
       if (!chunk) return;
-      if (chunk.isFinal) {
-        liveFinalRef.current = joinDictationDraft("", liveFinalRef.current, chunk.text);
-        liveInterimRef.current = "";
-      } else {
-        liveInterimRef.current = chunk.text;
-      }
+      liveBuffersRef.current = applyNovaTranscript(liveBuffersRef.current, chunk);
       paintLiveDraft();
     };
 
@@ -365,7 +381,9 @@ export function ChatPanel({
   async function startWhisperDictate() {
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: { ideal: 1 }, echoCancellation: true, noiseSuppression: true },
+      });
     } catch {
       onError("Allow microphone access to dictate.");
       return;
@@ -388,10 +406,14 @@ export function ChatPanel({
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) recordChunksRef.current.push(event.data);
     };
+    let finished = false;
     recorder.onstop = () => {
+      if (finished) return;
+      finished = true;
       stream.getTracks().forEach((track) => track.stop());
       setRecording(false);
       const blob = new Blob(recordChunksRef.current, { type: recorder.mimeType || mimeType });
+      recordChunksRef.current = [];
       void transcribeRecording(blob);
     };
     recorderRef.current = recorder;
@@ -546,13 +568,31 @@ export function ChatPanel({
     }
   }
 
+  async function loadOlder() {
+    if (!onLoadOlder || olderLoading || !hasMore) return;
+    const viewport = viewportRef.current;
+    if (viewport) {
+      keepScrollRef.current = { height: viewport.scrollHeight, top: viewport.scrollTop };
+    }
+    setLoadingOlderLocal(true);
+    onError(null);
+    try {
+      await onLoadOlder();
+    } catch (err) {
+      keepScrollRef.current = null;
+      onError(err instanceof Error ? err.message : "Older messages could not be loaded.");
+    } finally {
+      setLoadingOlderLocal(false);
+    }
+  }
+
   const showPicture = Boolean(emptyPicture) && !loading && messages.length === 0;
 
   return (
     <Box className="intx-chat-panel">
       {showPicture ? <EmptyBody picture={emptyPicture ?? "agent"} sentence={emptyLabel} /> : null}
       {showPicture ? null : (
-      <ScrollArea flex={1} p="lg" type="auto">
+      <ScrollArea flex={1} p="lg" type="auto" viewportRef={viewportRef}>
         {loading ? (
           <Center py="xl">
             <Loader size="sm" />
@@ -564,6 +604,20 @@ export function ChatPanel({
           </Text>
         ) : null}
         <Stack gap="sm">
+          {!loading && hasMore && onLoadOlder ? (
+            <Center>
+              <Button
+                type="button"
+                variant="subtle"
+                size="xs"
+                loading={olderLoading}
+                disabled={busy || olderLoading}
+                onClick={() => void loadOlder()}
+              >
+                Load older messages
+              </Button>
+            </Center>
+          ) : null}
           {messages.map((message, index) => {
             const editing = editingId === message.id;
             return (

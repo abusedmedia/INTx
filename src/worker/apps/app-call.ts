@@ -1,4 +1,4 @@
-import { waitForRun } from "../agents/agent-run";
+import { invokeAgent, waitForRun } from "../agents/agent-run";
 import { startAgentTurn } from "../agents/agent-stub";
 import { getAgentAccess } from "../agents/agents-db";
 import { readAppCall } from "./app-call-input";
@@ -8,6 +8,7 @@ import { INTERFACE_STORE_KEY, runStore } from "./app-store";
 import { resolveFollowKey } from "../tools/followup-run";
 import { noteToolResult } from "../tools/tool-trigger-run";
 import { finishService, runPlugin } from "../tools/tools";
+import { inputFromToolArguments } from "../triggers/triggers";
 
 const MAX_RESULT = 20_000;
 
@@ -26,6 +27,22 @@ export async function callFromApp(
   if ("error" in call) return call;
   if (call.kind === "tool") {
     const plugin = focus.tools.find((item) => item.key === call.name);
+    const fn = plugin ? undefined : focus.functions.find((item) => item.name === call.name);
+    if (fn) {
+      try {
+        const result = await invokeAgent(env, {
+          ownerId: focus.ownerId,
+          agentId: fn.agentId,
+          trigger: "function",
+          input: inputFromToolArguments(call.args),
+        });
+        if (!result.ok) return { error: (result.error ?? "The agent call failed.").slice(0, 2000) };
+        return { result: (result.output || "The agent returned an empty reply.").slice(0, MAX_RESULT) };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "The agent call failed.";
+        return { error: message.slice(0, 2000) };
+      }
+    }
     if (!plugin) return { error: "This app cannot call that tool." };
     try {
       if (call.name === INTERFACE_STORE_KEY) {

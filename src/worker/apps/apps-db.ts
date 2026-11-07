@@ -32,6 +32,7 @@ export type InterfaceAccess = {
   record: AppRecord;
   kind: InterfaceKind;
   role: InterfaceRole;
+  ownerId: string;
 };
 
 export type AppMessage = {
@@ -246,7 +247,7 @@ export async function openInterface(
     if (!allowed.some((app) => app.id === code.id)) return null;
     const record = codeAppRecord(code);
     if ("error" in record) return record;
-    return { record, kind: "code", role: "member" };
+    return { record, kind: "code", role: "member", ownerId: userId };
   }
   const row = await env.DB.prepare(
     `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, created_at, updated_at, owner_id
@@ -269,6 +270,7 @@ export async function openInterface(
     record: toRecord(row),
     kind: "record",
     role: row.owner_id === userId ? "owner" : "member",
+    ownerId: row.owner_id,
   };
 }
 

@@ -15,6 +15,7 @@ import { completeText } from "../llm/llm-complete";
 import { resolveStoredAppModel } from "../llm/llm-config";
 import type { ToolPlugin } from "../../tools/types.ts";
 import type { VisibleAgent } from "../agents/agents-db";
+import type { FunctionTool } from "../triggers/triggers-db";
 
 const MAX_HISTORY = 24;
 const MAX_CONTENT = 8000;
@@ -51,7 +52,7 @@ export async function reviseApp(
   if (!model.model.trim()) return { error: "Add a model in Settings." };
   const focus = await interfaceFocus(env, ownerId, appId);
   if (!focus) return { error: "App not found." };
-  const catalog = promptCatalog(focus.tools, focus.agents);
+  const catalog = promptCatalog(focus.tools, focus.agents, focus.functions);
   const latestUser = [...history].reverse().find((message) => message.role === "user")?.content ?? "";
   const config = asksForEntityConfig(latestUser) ? await loadAppEntityConfig(env, ownerId, appId) : null;
   const system = withEntityConfig(
@@ -153,18 +154,35 @@ function keptPage(
   };
 }
 
-function promptCatalog(tools: ToolPlugin[], agents: VisibleAgent[]): InterfacePromptCatalog {
+function promptCatalog(
+  tools: ToolPlugin[],
+  agents: VisibleAgent[],
+  functions: FunctionTool[],
+): InterfacePromptCatalog {
+  const lines = [
+    ...tools.map((plugin) => toolCatalogLine(plugin.key, plugin.name, plugin.description, plugin.parameters.properties)),
+    ...functions
+      .filter((fn) => !tools.some((plugin) => plugin.key === fn.name))
+      .map((fn) => toolCatalogLine(fn.name, fn.agentName, fn.description, fn.parameters.properties)),
+  ];
   const catalog: InterfacePromptCatalog = {
-    tools: tools.slice(0, MAX_CATALOG).map((plugin) => {
-      const description = plugin.description.replace(/\s+/g, " ").trim().slice(0, 240);
-      const inputs = Object.keys(plugin.parameters.properties).slice(0, 12);
-      return `${plugin.key} (${plugin.name}): ${description}${inputs.length ? ` Inputs: ${inputs.join(", ")}.` : ""}`;
-    }),
+    tools: lines.slice(0, MAX_CATALOG),
     agents: agents.slice(0, MAX_CATALOG).map((agent) => agentCatalogLine(agent)),
   };
-  if (tools.length > MAX_CATALOG) catalog.tools.push("More tools are selected for this app. Call them by key.");
+  if (lines.length > MAX_CATALOG) catalog.tools.push("More tools are selected for this app. Call them by key.");
   if (agents.length > MAX_CATALOG) catalog.agents.push("More agents are selected for this app. Call them by id.");
   return catalog;
+}
+
+function toolCatalogLine(
+  key: string,
+  name: string,
+  description: string,
+  properties: Record<string, unknown>,
+): string {
+  const text = description.replace(/\s+/g, " ").trim().slice(0, 240);
+  const inputs = Object.keys(properties).slice(0, 12);
+  return `${key} (${name}): ${text}${inputs.length ? ` Inputs: ${inputs.join(", ")}.` : ""}`;
 }
 
 function pagePrompt(current: InterfacePage | null): string {

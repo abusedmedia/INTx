@@ -4,7 +4,13 @@ import { mcpToolPlugins, parametersFromSchema } from "../../tools/mcp/offer.ts";
 import { mcpAuth } from "../../tools/mcp/settings.ts";
 import { getToolPlugin, listToolPlugins } from "../../tools/index.ts";
 import { codeSecretValues, isTemplatePlugin, readCodeSecretNames } from "../../tools/instance-settings.ts";
-import { includeFunctionTools, isToolEnabled, selectAgentTools, toolMcpClosed } from "../../tools/select.ts";
+import {
+  includeFunctionTools,
+  isToolEnabled,
+  selectAgentTools,
+  toolAgentClosed,
+  toolMcpClosed,
+} from "../../tools/select.ts";
 import type { ToolParameters, ToolPlugin, ToolSetting, ToolSettingValue } from "../../tools/types.ts";
 import {
   readAgentToolSelection,
@@ -367,7 +373,7 @@ export async function listAgentToolViews(env: Env, agentId: string): Promise<Age
     selectAgentTools(catalog.tools, catalog.enabled, selection.configured, selection.keys).map((plugin) => plugin.key),
   );
   return catalog.tools
-    .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key))
+    .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolAgentClosed(plugin.key))
     .map((plugin) => {
       const locked = functionKeys.has(plugin.key);
       return {
@@ -387,7 +393,9 @@ export async function saveAgentTools(env: Env, agentId: string, keys: string[]):
     listFunctionToolKeys(env),
   ]);
   const allowed = new Set(
-    catalog.tools.filter((plugin) => isToolEnabled(catalog.enabled, plugin.key)).map((plugin) => plugin.key),
+    catalog.tools
+      .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolAgentClosed(plugin.key))
+      .map((plugin) => plugin.key),
   );
   const chosen: string[] = [];
   for (const key of keys) {
@@ -434,8 +442,9 @@ export async function listToolsForAgent(env: Env, agentId: string): Promise<Tool
     readAgentToolSelection(env, agentId),
     listFunctionToolKeys(env),
   ]);
-  const selected = selectAgentTools(catalog.tools, catalog.enabled, selection.configured, selection.keys);
-  const offered = includeFunctionTools(selected, catalog.tools, catalog.enabled, functionKeys);
+  const open = catalog.tools.filter((plugin) => !toolAgentClosed(plugin.key));
+  const selected = selectAgentTools(open, catalog.enabled, selection.configured, selection.keys);
+  const offered = includeFunctionTools(selected, open, catalog.enabled, functionKeys);
   return expandMcpServers(env, offered, catalog);
 }
 

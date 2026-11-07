@@ -4,11 +4,13 @@ import { describe, it } from "node:test";
 import {
   chatHasId,
   chatImportDone,
+  CHAT_PAGE_SIZE,
   clearChatRows,
   dropChatFrom,
   ensureChatSchema,
   importChatRows,
   insertChatRows,
+  listChatPage,
   listChatRows,
   type AgentChatRow,
 } from "./agent-chat.ts";
@@ -138,6 +140,42 @@ describe("agent chat", () => {
         listChatRows(sql).map((message) => message.id),
         ["u1", "a1"],
       );
+    } finally {
+      sql.close();
+    }
+  });
+
+  it("pages the latest messages and older ones before a cursor", () => {
+    const sql = memorySql();
+    try {
+      const rows = Array.from({ length: CHAT_PAGE_SIZE + 5 }, (_, index) =>
+        row(
+          `m${index}`,
+          index % 2 === 0 ? "user" : "assistant",
+          `Message ${index}`,
+          `2026-10-27T10:${String(index).padStart(2, "0")}:00.000Z`,
+        ),
+      );
+      insertChatRows(sql, rows);
+      const latest = listChatPage(sql, { limit: CHAT_PAGE_SIZE });
+      assert.equal("error" in latest, false);
+      if ("error" in latest) return;
+      assert.equal(latest.hasMore, true);
+      assert.equal(latest.rows.length, CHAT_PAGE_SIZE);
+      assert.equal(latest.rows[0]?.id, "m5");
+      assert.equal(latest.rows[latest.rows.length - 1]?.id, `m${CHAT_PAGE_SIZE + 4}`);
+
+      const older = listChatPage(sql, { limit: CHAT_PAGE_SIZE, beforeId: latest.rows[0]!.id });
+      assert.equal("error" in older, false);
+      if ("error" in older) return;
+      assert.equal(older.hasMore, false);
+      assert.deepEqual(
+        older.rows.map((message) => message.id),
+        ["m0", "m1", "m2", "m3", "m4"],
+      );
+      assert.deepEqual(listChatPage(sql, { limit: 10, beforeId: "missing" }), {
+        error: "Choose a message to continue from.",
+      });
     } finally {
       sql.close();
     }

@@ -13,7 +13,6 @@ import { SettingsPage } from "./settings/SettingsPage";
 import { IntxShell } from "./shell/IntxShell";
 import { WelcomePage } from "./shell/WelcomePage";
 import { SignIn } from "./SignIn";
-import { TablesPage } from "./tables/TablesPage";
 import { ToolsPage } from "./tools/ToolsPage";
 
 type User = { id: string; email: string; name: string };
@@ -56,6 +55,16 @@ export function App() {
       agents: current.agents || path === "/agents",
       apps: current.apps || isAppsPath(path),
     }));
+  }, [path]);
+
+  useEffect(() => {
+    if (path !== "/tables") return;
+    const next = "/admin?tables=1";
+    const url = isExtensionContext()
+      ? `${window.location.pathname}${window.location.search}#${next}`
+      : `${next}${window.location.hash}`;
+    window.history.replaceState({}, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
   }, [path]);
 
   useEffect(() => {
@@ -154,7 +163,6 @@ export function App() {
     !isAppsPath(path) &&
     path !== "/activities" &&
     path !== "/tools" &&
-    path !== "/tables" &&
     path !== "/admin";
 
   return (
@@ -203,19 +211,7 @@ export function App() {
             />,
           )
         : null}
-      {path === "/tables"
-        ? gated(
-            session,
-            "tables",
-            <TablesPage
-              user={session.user}
-              admin={session.admin}
-              sections={session.sections}
-              editing={session.editing.includes("tables")}
-            />,
-          )
-        : null}
-      {path === "/admin"
+      {path === "/admin" || path === "/tables"
         ? gated(
             session,
             "settings",

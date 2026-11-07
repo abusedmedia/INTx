@@ -7,7 +7,6 @@ import {
   Group,
   Loader,
   Menu,
-  Modal,
   NavLink,
   ScrollArea,
   Select,
@@ -21,10 +20,12 @@ import {
   IconApi,
   IconBrandGoogleDrive,
   IconBrandTrello,
+  IconClock,
   IconCloud,
   IconCode,
   IconCpu,
   IconDatabase,
+  IconFunction,
   IconLayout,
   IconLogout,
   IconMail,
@@ -37,8 +38,10 @@ import {
   IconTrash,
   IconUser,
   IconUsers,
+  IconWebhook,
 } from "@tabler/icons-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
+import { enabledAgentTriggers, type AgentTriggerFlags } from "../../agent-triggers";
 import { readAppLocation } from "../extension-context";
 import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
@@ -55,7 +58,34 @@ export type ShellAgent = {
   model: string;
   role?: "owner" | "member";
   running?: boolean;
+  triggers: AgentTriggerFlags;
 };
+
+const TRIGGER_ICON = {
+  scheduleEnabled: IconClock,
+  apiEnabled: IconApi,
+  webhookEnabled: IconWebhook,
+  mcpEnabled: IconPlugConnected,
+  functionEnabled: IconFunction,
+} as const;
+
+function AgentTriggerMarks({ triggers }: { triggers: AgentTriggerFlags }) {
+  const marks = enabledAgentTriggers(triggers);
+  if (marks.length === 0) return null;
+  return (
+    <span className="intx-agent-triggers">
+      {marks.map((mark) => {
+        const Icon = TRIGGER_ICON[mark.key];
+        return (
+          <span key={mark.key} className="intx-agent-trigger" title={mark.label}>
+            <Icon size={14} stroke={1.5} aria-hidden />
+          </span>
+        );
+      })}
+      <span className="intx-sr">{marks.map((mark) => mark.label).join(", ")}</span>
+    </span>
+  );
+}
 
 type ShellUser = { email: string; name: string };
 
@@ -96,7 +126,7 @@ type InterfaceShellProps = {
   children: ReactNode;
 };
 
-export type SettingsNavId = "theme" | "groups" | "invitations" | "users" | "agents" | "model";
+export type SettingsNavId = "theme" | "groups" | "invitations" | "users" | "agents" | "model" | "tables";
 
 type SettingsGroupItem = { id: string; name: string };
 
@@ -154,35 +184,6 @@ type ToolsShellProps = {
   children: ReactNode;
 };
 
-type TableItem = {
-  id: string;
-  kind: "app" | "agent";
-  name: string;
-  createdAt: string;
-  ownerEmail: string;
-  scope?: "app" | "user" | "";
-};
-
-export function tableRecordNote(record: { kind: string; ownerEmail: string; scope?: string }): string {
-  if (record.kind === "agent") return `Agent · ${record.ownerEmail}`;
-  if (record.scope === "user") return record.ownerEmail ? `User · ${record.ownerEmail}` : "User";
-  return record.ownerEmail ? `App · ${record.ownerEmail}` : "App · Built in";
-}
-
-type TablesShellProps = {
-  section: "tables";
-  user: ShellUser;
-  admin: boolean;
-  sections: AppSection[];
-  records: TableItem[];
-  loadingRecords: boolean;
-  selectedAppId: string | null;
-  onSelectRecord: (recordKey: string) => void;
-  onDeleteRecord: (kind: "app" | "agent", id: string) => void | Promise<void>;
-  editing: boolean;
-  children: ReactNode;
-};
-
 type ActivityAgentItem = {
   id: string;
   name: string;
@@ -223,7 +224,6 @@ const HEADER_SECTIONS: { id: AppSection; label: string; href: string }[] = [
   { id: "agents", label: "Agents", href: "/agents" },
   { id: "apps", label: "Apps", href: "/apps" },
   { id: "tools", label: "Tools", href: "/tools" },
-  { id: "tables", label: "Tables", href: "/tables" },
   { id: "activities", label: "Activities", href: "/activities" },
   { id: "settings", label: "Settings", href: "/admin" },
 ];
@@ -248,6 +248,7 @@ const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconPalette
   { id: "users", label: "Users", icon: IconUser },
   { id: "agents", label: "Agents", icon: IconRobot },
   { id: "model", label: "Model", icon: IconCpu },
+  { id: "tables", label: "Tables", icon: IconTable },
 ];
 
 export function IntxShell(
@@ -255,7 +256,6 @@ export function IntxShell(
     | AgentShellProps
     | InterfaceShellProps
     | ToolsShellProps
-    | TablesShellProps
     | SettingsShellProps
     | ActivitiesShellProps
     | SectionShellProps,
@@ -265,14 +265,12 @@ export function IntxShell(
   const agentsProps = props.section === "agents" ? props : null;
   const appsProps = props.section === "apps" ? props : null;
   const toolsProps = props.section === "tools" ? props : null;
-  const tablesProps = props.section === "tables" ? props : null;
   const settingsProps = props.section === "settings" ? props : null;
   const activitiesProps = props.section === "activities" ? props : null;
   const showNav =
     agentsProps !== null ||
     appsProps !== null ||
     toolsProps !== null ||
-    tablesProps !== null ||
     settingsProps !== null ||
     activitiesProps !== null;
   const displayName = user.name?.trim() || user.email;
@@ -289,17 +287,10 @@ export function IntxShell(
   function closeNavIfMobile() {
     if (isMobile) closeMobile();
   }
-  const [pendingDelete, setPendingDelete] = useState<{
-    id: string;
-    name: string;
-    recordKind: "app" | "agent";
-  } | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [nameQuery, setNameQuery] = useState("");
   const agentItems = agentsProps ? sidebarItems(agentsProps.agents, nameQuery) : [];
   const interfaceItems = appsProps ? sidebarItems(appsProps.apps, nameQuery) : [];
   const toolItems = toolsProps ? sidebarItems(toolsProps.tools, nameQuery) : [];
-  const tableItems = tablesProps ? sidebarItems(tablesProps.records, nameQuery) : [];
   const agentNote = agentsProps
     ? sidebarStatus(
         agentsProps.loadingAgents,
@@ -319,24 +310,6 @@ export function IntxShell(
   const toolNote = toolsProps
     ? sidebarStatus(toolsProps.loadingTools, toolsProps.tools.length, toolItems.length, "No tools yet.")
     : null;
-  const tableNote = tablesProps
-    ? sidebarStatus(tablesProps.loadingRecords, tablesProps.records.length, tableItems.length, "No records yet.")
-    : null;
-
-  function closeDelete() {
-    if (!deleting) setPendingDelete(null);
-  }
-
-  async function confirmDelete() {
-    if (!pendingDelete) return;
-    setDeleting(true);
-    try {
-      await tablesProps?.onDeleteRecord(pendingDelete.recordKind, pendingDelete.id);
-      setPendingDelete(null);
-    } finally {
-      setDeleting(false);
-    }
-  }
 
   return (
     <AppShell
@@ -450,8 +423,13 @@ export function IntxShell(
             {agentItems.map((agent) => (
               <NavLink
                 key={agent.id}
-                className="intx-navlink"
-                label={agent.name}
+                className="intx-navlink intx-navlink--agent"
+                label={
+                  <span className="intx-agent-label">
+                    <span className="intx-agent-name">{agent.name}</span>
+                    <AgentTriggerMarks triggers={agent.triggers} />
+                  </span>
+                }
                 description={agent.role === "member" ? "Shared" : undefined}
                 aria-busy={agent.running || undefined}
                 leftSection={
@@ -639,61 +617,6 @@ export function IntxShell(
         </AppShell.Navbar>
       ) : null}
 
-      {tablesProps ? (
-        <AppShell.Navbar className="intx-navbar" p={8}>
-          <Stack gap={4} h="100%">
-            <NameFilter value={nameQuery} onChange={setNameQuery} />
-            <ScrollArea flex={1} type="auto" offsetScrollbars>
-              {tablesProps.loadingRecords ? (
-                <Center py="md">
-                  <Loader size="sm" />
-                </Center>
-              ) : null}
-              {tableNote ? (
-                <Text c="dimmed" size="sm" px="sm">
-                  {tableNote}
-                </Text>
-              ) : null}
-              {tableItems.map((record) => (
-                <NavLink
-                  key={`${record.kind}:${record.id}`}
-                  className="intx-navlink"
-                  label={record.name}
-                  description={tableRecordNote(record)}
-                  leftSection={<IconTable size={18} stroke={1.5} />}
-                  active={`${record.kind}:${record.id}` === tablesProps.selectedAppId}
-                  onClick={() => {
-                    closeNavIfMobile();
-                    tablesProps.onSelectRecord(`${record.kind}:${record.id}`);
-                  }}
-                  rightSection={
-                    tablesProps.editing ? (
-                    <ActionIcon
-                      variant="subtle"
-                      color="gray"
-                      size="sm"
-                      aria-label={`Delete ${record.name}`}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setPendingDelete({
-                          id: record.id,
-                          name: record.name,
-                          recordKind: record.kind,
-                        });
-                      }}
-                    >
-                      <IconTrash size={15} stroke={1.5} />
-                    </ActionIcon>
-                    ) : null
-                  }
-                />
-              ))}
-            </ScrollArea>
-          </Stack>
-        </AppShell.Navbar>
-      ) : null}
-
       {activitiesProps ? (
         <AppShell.Navbar className="intx-navbar" p={8}>
           <Stack gap="xs" h="100%">
@@ -862,24 +785,6 @@ export function IntxShell(
       ) : null}
 
       <AppShell.Main className="intx-main">{children}</AppShell.Main>
-
-      <Modal opened={pendingDelete !== null} onClose={closeDelete} title="Delete record">
-        <Stack>
-          <Text size="sm">
-            {pendingDelete?.recordKind === "agent"
-              ? `Delete the stored JSON for ${pendingDelete.name}? The agent stays.`
-              : `Delete the stored JSON for ${pendingDelete?.name ?? "this record"}? The app page stays.`}
-          </Text>
-          <Group justify="flex-end">
-            <Button variant="default" onClick={closeDelete} disabled={deleting}>
-              Cancel
-            </Button>
-            <Button color="red" loading={deleting} onClick={() => void confirmDelete()}>
-              Delete
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
     </AppShell>
   );
 }

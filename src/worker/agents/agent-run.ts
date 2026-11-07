@@ -8,8 +8,8 @@ import { buildAgentSystemPrompt } from "../chat/chat-prompt";
 import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config";
 import { loadAgentEntityConfig } from "../chat/entity-config-load";
 import { interfacePromptForMessages } from "../apps/apps-db";
+import { mayCallAgents } from "./agent-functions";
 import { AGENTS_KEY, runAgentsTool } from "./agents-tool";
-import { INTERFACE_STORE_KEY, runStore } from "../apps/app-store";
 import type { ChatStep } from "../chat/chat-steps";
 import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "../llm/llm-complete";
 import type { RunProgress } from "../activities/run-progress";
@@ -72,7 +72,9 @@ export async function runTurn(
   },
 ): Promise<TurnResult> {
   const plugins = await listToolsForAgent(env, options.agentId);
-  const functions = await listFunctionTools(env, options.ownerId, options.visited);
+  const functions = mayCallAgents(plugins)
+    ? await listFunctionTools(env, options.ownerId, options.visited)
+    : [];
   const tools = [
     ...AGENT_STORE_TOOLS,
     ...plugins.map(pluginToLlmTool),
@@ -362,9 +364,6 @@ async function executeToolCall(
   const stored = await runAgentStore(env, ownerId, agentId, call.name, call.arguments);
   if (stored !== null) return stored;
   const plugin = plugins.find((item) => item.key === call.name);
-  if (plugin?.key === INTERFACE_STORE_KEY) {
-    return finishService(env, INTERFACE_STORE_KEY, await runStore(env, "agent", agentId, call.arguments));
-  }
   if (plugin?.key === AGENTS_KEY) return finishService(env, AGENTS_KEY, await runAgentsTool(env, ownerId, call.arguments));
   if (plugin) {
     return noteToolResult(env, resolveFollowKey(plugin, plugin.key), "agent", call.arguments, () =>

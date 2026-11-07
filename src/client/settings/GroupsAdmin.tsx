@@ -21,7 +21,6 @@ const GROUP_SECTIONS: { id: AppSection; label: string }[] = [
   { id: "agents", label: "Agents" },
   { id: "apps", label: "Apps" },
   { id: "tools", label: "Tools" },
-  { id: "tables", label: "Tables" },
   { id: "activities", label: "Activities" },
   { id: "settings", label: "Settings" },
 ];

@@ -7,7 +7,7 @@ const tool: ToolPlugin = {
   private: true,
   name: "INTx Store",
   description:
-    'Read or write one JSON object for the app or agent that calls it. For an app, scope "user" is the signed-in person and scope "app" is everyone who can open the app. An agent has one row. Read loads it and write replaces it.',
+    'Read or write one JSON object for the app that calls it. Scope "user" is the signed-in person and scope "app" is everyone who can open the app. Read loads it and write replaces it.',
   parameters: {
     type: "object",
     properties: {
@@ -18,7 +18,7 @@ const tool: ToolPlugin = {
       scope: {
         type: "string",
         description:
-          'For an app, "user" stores the object for the signed-in person and "app" stores one object for everyone who can open the app. Omit it for "app". An agent ignores this.',
+          'Use "user" to store the object for the signed-in person, or "app" for everyone who can open the app. Omit it for "app".',
       },
       value: {
         type: "object",
@@ -34,7 +34,7 @@ const tool: ToolPlugin = {
     'throw new Error(\'Use action "read" or "write".\');',
   ].join("\n"),
   run() {
-    return JSON.stringify({ error: "The store needs the app or agent that called it." });
+    return JSON.stringify({ error: "The store needs the app that called it." });
   },
 };
 

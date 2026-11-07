@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { includeFunctionTools, selectAgentTools } from "../../tools/select.ts";
+import { includeFunctionTools, selectAgentTools, toolAgentClosed } from "../../tools/select.ts";
 
 const plugins = [
   { key: "current_datetime" },
@@ -42,4 +42,10 @@ test("a function trigger adds an enabled tool the agent has not checked", () => 
     ),
     ["lookup_notes"],
   );
+});
+
+test("INTx Store stays off agents", () => {
+  assert.equal(toolAgentClosed("intx_store"), true);
+  assert.equal(toolAgentClosed("intx_agents"), false);
+  assert.equal(toolAgentClosed("lookup_notes"), false);
 });

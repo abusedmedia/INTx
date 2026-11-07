@@ -1,4 +1,5 @@
 import type { AgentChatRow } from "../agents/agent-chat";
+import { CHAT_PAGE_SIZE } from "../agents/agent-chat";
 import { agentStub, clearAgentChat, startAgentTurn } from "../agents/agent-stub";
 import { getAgentAccess, getAgentById } from "../agents/agents-db";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "./chat-steps";
@@ -6,6 +7,7 @@ import { clipChatRow } from "./chat-store";
 import { agentIsRunning, finishRun, readRunningRunId } from "../activities/runs-db";
 
 export type { ChatStep };
+export { CHAT_PAGE_SIZE };
 
 export type ChatMessage = {
   id: string;
@@ -14,6 +16,11 @@ export type ChatMessage = {
   createdAt: string;
   steps: ChatStep[];
   thought: string;
+};
+
+export type ChatMessagePage = {
+  messages: ChatMessage[];
+  hasMore: boolean;
 };
 
 const MAX_HISTORY = 24;
@@ -25,6 +32,22 @@ export async function listChatMessages(env: Env, agentId: string): Promise<ChatM
   const stub = await agentStub(env, agent.owner_id, agentId);
   const rows = await stub.listChat();
   return rows.map(messageFromRow);
+}
+
+export async function listChatMessagePage(
+  env: Env,
+  agentId: string,
+  options: { limit?: number; beforeId?: string } = {},
+): Promise<ChatMessagePage | { error: string }> {
+  const agent = await getAgentById(env, agentId);
+  if (!agent) return { messages: [], hasMore: false };
+  const stub = await agentStub(env, agent.owner_id, agentId);
+  const page = await stub.listChatPage({
+    limit: options.limit ?? CHAT_PAGE_SIZE,
+    ...(options.beforeId ? { beforeId: options.beforeId } : {}),
+  });
+  if ("error" in page) return page;
+  return { messages: page.rows.map(messageFromRow), hasMore: page.hasMore };
 }
 
 export async function insertChatMessages(env: Env, agentId: string, messages: ChatMessage[]): Promise<void> {
@@ -83,7 +106,7 @@ export async function acceptChatTurn(
   agentId: string,
   userText: string,
   editMessageId?: string,
-): Promise<{ messages: ChatMessage[]; running: true } | { error: string; status: 400 | 404 | 409 }> {
+): Promise<(ChatMessagePage & { running: true }) | { error: string; status: 400 | 404 | 409 }> {
   const trimmed = userText.trim();
   if (trimmed.length < 1 || trimmed.length > 4000) {
     return { error: "Write a message of 4000 characters or fewer.", status: 400 };
@@ -103,14 +126,16 @@ export async function acceptChatTurn(
     const status = started.reason === "This agent is already running." ? 409 : 400;
     return { error: started.reason ?? "The message could not be sent.", status };
   }
-  return { messages: await listChatMessages(env, agentId), running: true };
+  const page = await listChatMessagePage(env, agentId);
+  if ("error" in page) return { error: page.error, status: 400 };
+  return { ...page, running: true };
 }
 
 export async function clearChatMessages(
   env: Env,
   userId: string,
   agentId: string,
-): Promise<{ messages: ChatMessage[] } | { error: string; status: 404 | 409 }> {
+): Promise<ChatMessagePage | { error: string; status: 404 | 409 }> {
   const access = await getAgentAccess(env, userId, agentId);
   if (!access) return { error: "Agent not found.", status: 404 };
   if (await agentIsRunning(env, agentId)) {
@@ -118,7 +143,7 @@ export async function clearChatMessages(
   }
   const cleared = await clearAgentChat(env, access.ownerId, agentId);
   if (!cleared) return { error: "This agent is already running.", status: 409 };
-  return { messages: await listChatMessages(env, agentId) };
+  return { messages: [], hasMore: false };
 }
 
 /** Ends the run that is blocking this chat. The message stays, and the reply is not saved. */
@@ -126,7 +151,7 @@ export async function stopChatTurn(
   env: Env,
   userId: string,
   agentId: string,
-): Promise<{ messages: ChatMessage[] } | { error: string; status: 404 }> {
+): Promise<ChatMessagePage | { error: string; status: 404 }> {
   const access = await getAgentAccess(env, userId, agentId);
   if (!access) return { error: "Agent not found.", status: 404 };
   const runId = await readRunningRunId(env, agentId);
@@ -145,7 +170,9 @@ export async function stopChatTurn(
       // The next turn clears a finished run id.
     }
   }
-  return { messages: await listChatMessages(env, agentId) };
+  const page = await listChatMessagePage(env, agentId);
+  if ("error" in page) return { error: page.error, status: 404 };
+  return page;
 }
 
 function messageFromRow(row: AgentChatRow): ChatMessage {
