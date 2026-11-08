@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import {
+  AGENT_STORE_TOOLS,
   readOwnedSchema,
   runOwnedStatement,
   storeCall,
@@ -222,5 +223,14 @@ describe("agent store", () => {
     assert.match(storePrompt(""), /This agent has no tables yet/);
     assert.match(storePrompt(null), /could not be read/);
     assert.match(storePrompt("CREATE TABLE notes (id TEXT);"), /CREATE TABLE notes/);
+  });
+
+  it("tells the model that reserved table names fail before it calls", () => {
+    const refused = /Do not name a table that starts with cf_, _cf_, sqlite_, __, or pragma\. That call fails\./;
+    assert.match(storePrompt(""), refused);
+    for (const name of ["agent_schema", "agent_write", "agent_query"]) {
+      const tool = AGENT_STORE_TOOLS.find((item) => item.name === name);
+      assert.match(tool?.description ?? "", refused);
+    }
   });
 });

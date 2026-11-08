@@ -1,9 +1,8 @@
-import { fieldsFromSchema, withReplyShape } from "../../response-model.ts";
+import { fieldsFromSchema, schemaText } from "../../response-model.ts";
 import { randomToken } from "../auth/crypto";
 import {
   emptyTriggerSettings,
   hashToken,
-  readFunctionParameters,
   type FunctionParameters,
   type TriggerInput,
   type TriggerSettings,
@@ -24,18 +23,14 @@ type TriggerRow = {
   api_enabled: number;
   api_token_hash: string;
   api_token_prefix: string;
+  api_response_schema: string;
   webhook_enabled: number;
   webhook_url: string;
-  function_enabled: number;
-  function_name: string;
-  function_description: string;
-  function_parameters: string;
   mcp_enabled: number;
 };
 
 const COLUMNS = `schedule_enabled, schedule_cron, schedule_input, api_enabled, api_token_hash,
-  api_token_prefix, webhook_enabled, webhook_url, function_enabled, function_name,
-  function_description, function_parameters, mcp_enabled`;
+  api_token_prefix, api_response_schema, webhook_enabled, webhook_url, mcp_enabled`;
 
 function mapSettings(row: TriggerRow | null): TriggerSettings {
   if (!row) return emptyTriggerSettings();
@@ -44,13 +39,10 @@ function mapSettings(row: TriggerRow | null): TriggerSettings {
     scheduleCron: row.schedule_cron,
     scheduleInput: row.schedule_input,
     apiEnabled: row.api_enabled === 1,
+    apiResponseModel: fieldsFromSchema(row.api_response_schema ?? ""),
     apiTokenPrefix: row.api_token_prefix,
     webhookEnabled: row.webhook_enabled === 1,
     webhookUrl: row.webhook_url,
-    functionEnabled: row.function_enabled === 1,
-    functionName: row.function_name,
-    functionDescription: row.function_description,
-    functionParameters: row.function_parameters,
     mcpEnabled: row.mcp_enabled === 1,
   };
 }
@@ -64,27 +56,6 @@ export async function readTriggerRow(env: Env, agentId: string): Promise<Trigger
   return env.DB.prepare(`SELECT ${COLUMNS} FROM agent_triggers WHERE agent_id = ?`)
     .bind(agentId)
     .first<TriggerRow>();
-}
-
-export async function functionNameConflict(
-  env: Env,
-  ownerId: string,
-  agentId: string,
-  name: string,
-  toolKeys: readonly string[],
-): Promise<string | null> {
-  if (toolKeys.includes(name)) return "That function name is already a tool.";
-
-  const other = await env.DB.prepare(
-    `SELECT t.agent_id
-     FROM agent_triggers t
-     JOIN agents a ON a.id = t.agent_id
-     WHERE a.owner_id = ? AND t.function_enabled = 1 AND t.function_name = ? AND t.agent_id != ?`,
-  )
-    .bind(ownerId, name, agentId)
-    .first<{ agent_id: string }>();
-  if (other) return "Another agent already uses that function name.";
-  return null;
 }
 
 export async function writeTriggers(
@@ -105,9 +76,9 @@ export async function writeTriggers(
   await env.DB.prepare(
     `INSERT INTO agent_triggers (
        agent_id, schedule_enabled, schedule_cron, schedule_input, api_enabled, api_token_hash,
-       api_token_prefix, webhook_enabled, webhook_url, function_enabled, function_name,
+       api_token_prefix, api_response_schema, webhook_enabled, webhook_url, function_enabled, function_name,
        function_description, function_parameters, mcp_enabled
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', '', ?)
      ON CONFLICT(agent_id) DO UPDATE SET
        schedule_enabled = excluded.schedule_enabled,
        schedule_cron = excluded.schedule_cron,
@@ -115,12 +86,13 @@ export async function writeTriggers(
        api_enabled = excluded.api_enabled,
        api_token_hash = excluded.api_token_hash,
        api_token_prefix = excluded.api_token_prefix,
+       api_response_schema = excluded.api_response_schema,
        webhook_enabled = excluded.webhook_enabled,
        webhook_url = excluded.webhook_url,
-       function_enabled = excluded.function_enabled,
-       function_name = excluded.function_name,
-       function_description = excluded.function_description,
-       function_parameters = excluded.function_parameters,
+       function_enabled = 0,
+       function_name = '',
+       function_description = '',
+       function_parameters = '',
        mcp_enabled = excluded.mcp_enabled`,
   )
     .bind(
@@ -131,12 +103,9 @@ export async function writeTriggers(
       input.apiEnabled ? 1 : 0,
       hash,
       prefix,
+      schemaText(input.apiResponseModel),
       input.webhookEnabled ? 1 : 0,
       input.webhookUrl,
-      input.functionEnabled ? 1 : 0,
-      input.functionName,
-      input.functionDescription,
-      input.functionParameters,
       input.mcpEnabled ? 1 : 0,
     )
     .run();
@@ -176,44 +145,4 @@ export async function rotateApiToken(
     .bind(hash, apiTokenPrefix, agentId)
     .run();
   return { apiToken, apiTokenPrefix };
-}
-
-export async function listFunctionTools(
-  env: Env,
-  ownerId: string,
-  exceptAgentIds: string[],
-): Promise<FunctionTool[]> {
-  const result = await env.DB.prepare(
-    `SELECT t.agent_id, t.function_name, t.function_description, t.function_parameters, a.name,
-            a.response_schema
-     FROM agent_triggers t
-     JOIN agents a ON a.id = t.agent_id
-     WHERE a.owner_id = ? AND t.function_enabled = 1
-     ORDER BY t.function_name`,
-  )
-    .bind(ownerId)
-    .all<{
-      agent_id: string;
-      function_name: string;
-      function_description: string;
-      function_parameters: string;
-      name: string;
-      response_schema: string;
-    }>();
-
-  const hidden = new Set(exceptAgentIds);
-  const tools: FunctionTool[] = [];
-  for (const row of result.results) {
-    if (hidden.has(row.agent_id)) continue;
-    const parsed = readFunctionParameters(row.function_parameters);
-    if ("error" in parsed) continue;
-    tools.push({
-      agentId: row.agent_id,
-      agentName: row.name,
-      name: row.function_name,
-      description: withReplyShape(row.function_description, fieldsFromSchema(row.response_schema)),
-      parameters: parsed.parameters,
-    });
-  }
-  return tools;
 }

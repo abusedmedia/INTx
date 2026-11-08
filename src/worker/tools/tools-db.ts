@@ -66,3 +66,34 @@ export async function writeAgentToolSelection(env: Env, agentId: string, keys: s
     env.DB.prepare("UPDATE agents SET tools_set = 1 WHERE id = ?").bind(agentId),
   ]);
 }
+
+export async function readAgentAgentSelection(
+  env: Env,
+  agentId: string,
+): Promise<{ configured: boolean; ids: string[] }> {
+  const row = await env.DB.prepare("SELECT agents_set FROM agents WHERE id = ?")
+    .bind(agentId)
+    .first<{ agents_set: number }>();
+  if (!row || row.agents_set !== 1) return { configured: false, ids: [] };
+  const result = await env.DB.prepare(
+    "SELECT callee_id FROM agent_agents WHERE agent_id = ? ORDER BY callee_id",
+  )
+    .bind(agentId)
+    .all<{ callee_id: string }>();
+  return { configured: true, ids: result.results.map((item) => item.callee_id) };
+}
+
+export async function writeAgentAgentSelection(env: Env, agentId: string, ids: string[]): Promise<void> {
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM agent_agents WHERE agent_id = ?").bind(agentId),
+    ...ids.map((calleeId) =>
+      env.DB.prepare("INSERT INTO agent_agents (agent_id, callee_id, created_at) VALUES (?, ?, ?)").bind(
+        agentId,
+        calleeId,
+        now,
+      ),
+    ),
+    env.DB.prepare("UPDATE agents SET agents_set = 1 WHERE id = ?").bind(agentId),
+  ]);
+}

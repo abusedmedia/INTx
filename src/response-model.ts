@@ -154,19 +154,16 @@ export function responseModelPrompt(fields: ResponseField[]): string {
   ].join("\n");
 }
 
-export function agentCatalogLine(agent: { id: string; name: string; response_schema: string }): string {
+export function agentCatalogLine(agent: { id: string; name: string }): string {
   const name = agent.name.replace(/\s+/g, " ").trim().slice(0, 80);
-  const fields = fieldsFromSchema(agent.response_schema);
-  if (fields.length === 0) return `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`;
-  const listed = fields.map((field) => `${field.name} (${field.type})`).join(", ");
-  return `${agent.id} (${name}). JSON reply: ${listed}.`;
+  return `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`;
 }
 
-export function withReplyShape(description: string, fields: ResponseField[]): string {
+export function withReplyShape(description: string, kind: "widget" | "text" = "widget"): string {
   const note =
-    fields.length === 0
-      ? 'Returns {"type":"text","content":"..."} with markdown in content.'
-      : `Returns a JSON object with ${fields.map((field) => `${field.name} (${field.type})`).join(", ")}.`;
+    kind === "text"
+      ? "Returns plain text."
+      : 'Returns {"type":"text","content":"..."} with markdown in content.';
   const suffix = ` ${note}`;
   const room = TOOL_DESCRIPTION_LIMIT - suffix.length;
   if (room < 1) return note.slice(0, TOOL_DESCRIPTION_LIMIT);

@@ -506,7 +506,7 @@ export function AppsPage({
                 <AppPickList
                   load={() => loadTools(selectedId)}
                   save={(ids) => saveTools(selectedId, ids)}
-                  hint="Checked tools are named in the prompt and can be called from this page. Checking INTx Agents also offers every agent this owner has published with Function. Without it, this page cannot call other agents."
+                  hint="Checked tools are named in the prompt and can be called from this page. INTx Store is always available for saving."
                   empty="No tools are enabled."
                   onError={setError}
                 />
@@ -515,7 +515,7 @@ export function AppsPage({
                 <AppPickList
                   load={() => loadAgents(selectedId)}
                   save={(ids) => saveAgents(selectedId, ids)}
-                  hint="Checked agents can be called from this page when INTx Agents is checked."
+                  hint="Checked agents can be called from this page."
                   empty="No agents are open to you."
                   onError={setError}
                 />

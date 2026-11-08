@@ -1,4 +1,3 @@
-import type { ResponseField } from "../../response-model.ts";
 import { openInterface } from "../apps/apps-db.ts";
 import { interfaceAgentChoices, interfaceToolChoices } from "../apps/app-focus.ts";
 import { listAdminTools, listAgentToolViews } from "../tools/tools.ts";
@@ -28,8 +27,6 @@ export async function loadAgentEntityConfig(
     name: string;
     provider: string;
     model: string;
-    responseModel?: ResponseField[];
-    response_schema?: string;
   },
 ): Promise<AgentEntityConfig> {
   const [tools, triggers] = await Promise.all([listAgentToolViews(env, agentId), readTriggers(env, agentId)]);

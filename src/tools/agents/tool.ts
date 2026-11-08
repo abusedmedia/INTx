@@ -7,7 +7,7 @@ const tool: ToolPlugin = {
   private: true,
   name: "INTx Agents",
   description:
-    "Creates, lists, and runs agents for the person who calls this tool. Checking this tool also offers every same-owner agent with Function on as a direct tool. Use action list to see the agents they can open. Use action create with a name to make one they own. Use action get with an agentId to read one. Use action run with an agentId and an input to start a turn; the turn finishes on its own. Use action read with a runId to load that turn.",
+    "Internal channel for creating, listing, and running agents. Not offered in Tools or tool checklists. Agent calling uses the Agents checklist instead.",
   parameters: {
     type: "object",
     properties: {

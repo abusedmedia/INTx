@@ -33,11 +33,6 @@ function agent(overrides: Partial<McpAgentSource> = {}): McpAgentSource {
     id: "agent-1",
     name: "Notes",
     instructions: "Keep the notes short.",
-    responseSchema: "",
-    functionEnabled: false,
-    functionName: "",
-    functionDescription: "",
-    functionParameters: "",
     ...overrides,
   };
 }
@@ -190,16 +185,13 @@ test("the catalog lists tools exposed to MCP and the agents it is given", () => 
       agent({
         id: "agent-2",
         name: "Notes",
-        functionEnabled: true,
-        functionName: "current_datetime",
-        functionDescription: "Review the notes.",
-        functionParameters: "",
+        instructions: "Review the notes.",
       }),
     ],
   );
   assert.deepEqual(
     catalog.map((tool) => tool.name),
-    ["current_datetime", "notes", "current_datetime_agent2"],
+    ["current_datetime", "notes", "notes_agent2"],
   );
   assert.equal(catalog[0]?.call.kind, "tool");
   assert.equal(catalog[1]?.parameters.properties.input?.type, "string");

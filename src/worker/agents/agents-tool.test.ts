@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import tool, { AGENTS_KEY } from "../../tools/agents/tool.ts";
-import { toolMcpClosed } from "../../tools/select.ts";
+import { toolMcpClosed, toolPickerClosed } from "../../tools/select.ts";
 import { readAgentsTool } from "./agents-tool-input.ts";
 
-test("agents is a plugin that needs the person who called it", () => {
+test("agents is a private plugin not offered in Tools", () => {
   assert.equal(AGENTS_KEY, "intx_agents");
   assert.equal(tool.key, AGENTS_KEY);
   assert.equal(tool.name, "INTx Agents");
   assert.equal(toolMcpClosed(tool.key), true);
-  assert.match(tool.description, /action list/);
-  assert.match(tool.description, /action create/);
-  assert.match(tool.description, /action run/);
-  assert.match(tool.description, /Function on as a direct tool/);
+  assert.equal(toolPickerClosed(tool.key), true);
+  assert.match(tool.description, /Internal channel/);
   assert.equal(tool.run({}, {} as Env), JSON.stringify({ error: "INTx Agents needs the person who called it." }));
 });
 

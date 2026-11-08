@@ -19,7 +19,7 @@ The page is the same React source a generated app stores. The Worker compiles it
 
 The folder does not name tools or agents. An admin opens the page and checks them in the right sidebar. That choice is saved for the deployment.
 
-Until tools are saved, the page calls no tools. Until agents are saved, the page can call every agent the signed-in person can open. A tool call is allowed when that key is saved and the tool is enabled. An agent call is allowed when that id is saved, or when no agent choice is saved yet, and the signed-in person can open that agent. A group's recorded tools are not consulted.
+Until tools are saved, the page calls none of the instantiable tools. Until agents are saved, the page calls no agents. INTx Store stays available without a checkbox. A tool call is allowed when that key is saved and the tool is enabled, or when the key is INTx Store. An agent call is allowed when that id is saved and the signed-in person can open that agent. A group's recorded tools are not consulted.
 
 ## What stays closed
 

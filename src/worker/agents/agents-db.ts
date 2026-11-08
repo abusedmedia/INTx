@@ -1,10 +1,9 @@
 import { agentTriggerFlags, type AgentTriggerFlags } from "../../agent-triggers.ts";
-import { fieldsFromSchema, type ResponseField } from "../../response-model.ts";
 import { DEFAULT_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
 export { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
-const AGENT_COLUMNS = "name, instructions, provider, model, response_schema, created_at";
+const AGENT_COLUMNS = "name, instructions, provider, model, created_at";
 
 export type AgentRow = {
   id: string;
@@ -12,19 +11,17 @@ export type AgentRow = {
   instructions: string;
   provider: string;
   model: string;
-  response_schema: string;
   created_at: string;
 };
 
-export type AgentView = Omit<AgentRow, "response_schema"> & { responseModel: ResponseField[] };
+export type AgentView = AgentRow;
 
 export type AgentAccessRole = "owner" | "member";
 
 export type VisibleAgent = AgentRow & { role: AgentAccessRole; triggers: AgentTriggerFlags };
 
-export function toAgentView<T extends AgentRow>(agent: T): Omit<T, "response_schema"> & AgentView {
-  const { response_schema, ...rest } = agent;
-  return { ...rest, responseModel: fieldsFromSchema(response_schema) };
+export function toAgentView<T extends AgentRow>(agent: T): T {
+  return agent;
 }
 
 function agentFromRow(row: AgentRow & { owner_id?: string }): AgentRow {
@@ -34,7 +31,6 @@ function agentFromRow(row: AgentRow & { owner_id?: string }): AgentRow {
     instructions: row.instructions,
     provider: row.provider,
     model: row.model,
-    response_schema: row.response_schema ?? "",
     created_at: row.created_at,
   };
 }
@@ -65,7 +61,7 @@ type ListedAgentRow = AgentRow & {
 
 export async function listAgentsForUser(env: Env, userId: string): Promise<VisibleAgent[]> {
   const result = await env.DB.prepare(
-    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.response_schema, a.created_at,
+    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.created_at,
             COALESCE(t.schedule_enabled, 0) AS schedule_enabled,
             COALESCE(t.api_enabled, 0) AS api_enabled,
             COALESCE(t.webhook_enabled, 0) AS webhook_enabled,
@@ -141,17 +137,16 @@ export async function createAgent(
   instructions: string = DEFAULT_AGENT_INSTRUCTIONS,
   provider = "",
   model = "",
-  responseSchema = "",
 ): Promise<AgentRow> {
   const id = crypto.randomUUID();
   const created_at = new Date().toISOString();
   await env.DB.prepare(
-    `INSERT INTO agents (id, owner_id, name, instructions, provider, model, response_schema, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO agents (id, owner_id, name, instructions, provider, model, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, ownerId, name, instructions, provider, model, responseSchema, created_at)
+    .bind(id, ownerId, name, instructions, provider, model, created_at)
     .run();
-  return { id, name, instructions, provider, model, response_schema: responseSchema, created_at };
+  return { id, name, instructions, provider, model, created_at };
 }
 
 export async function getAgentById(
@@ -184,7 +179,7 @@ export async function updateAgentForOwner(
   env: Env,
   ownerId: string,
   agentId: string,
-  patch: { name?: string; instructions?: string; provider?: string; model?: string; responseSchema?: string },
+  patch: { name?: string; instructions?: string; provider?: string; model?: string },
 ): Promise<AgentRow | null> {
   const agent = await getAgentForOwner(env, ownerId, agentId);
   if (!agent) return null;
@@ -193,17 +188,16 @@ export async function updateAgentForOwner(
   const instructions = patch.instructions ?? agent.instructions;
   const provider = patch.provider ?? agent.provider;
   const model = patch.model ?? agent.model;
-  const response_schema = patch.responseSchema ?? agent.response_schema;
 
   await env.DB.prepare(
     `UPDATE agents
-     SET name = ?, instructions = ?, provider = ?, model = ?, response_schema = ?
+     SET name = ?, instructions = ?, provider = ?, model = ?
      WHERE id = ? AND owner_id = ?`,
   )
-    .bind(name, instructions, provider, model, response_schema, agentId, ownerId)
+    .bind(name, instructions, provider, model, agentId, ownerId)
     .run();
 
-  return { ...agent, name, instructions, provider, model, response_schema };
+  return { ...agent, name, instructions, provider, model };
 }
 
 export async function deleteAgentForOwner(
@@ -220,6 +214,8 @@ export async function deleteAgentForOwner(
     env.DB.prepare("DELETE FROM runs WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_triggers WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_tools WHERE agent_id = ?").bind(agentId),
+    env.DB.prepare("DELETE FROM agent_agents WHERE agent_id = ?").bind(agentId),
+    env.DB.prepare("DELETE FROM agent_agents WHERE callee_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM group_agents WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM app_agents WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_records WHERE agent_id = ?").bind(agentId),

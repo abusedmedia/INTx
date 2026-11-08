@@ -111,4 +111,11 @@ describe("buildAgentSystemPrompt", () => {
     assert.match(prompt, /- city_one \(string\): First city/);
     assert.match(prompt, /- temperature_one \(number\): Temperature of the first city/);
   });
+
+  it("asks for plain text on an MCP turn", () => {
+    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", undefined, null, false, "text");
+    assert.match(prompt, /Your final reply is plain text/);
+    assert.doesNotMatch(prompt, /\{"type":"text"/);
+    assert.doesNotMatch(prompt, /one JSON object/);
+  });
 });

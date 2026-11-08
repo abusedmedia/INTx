@@ -1,12 +1,6 @@
 import { syncAgentSchedule } from "./schedule-sync";
-import { loadToolCatalog } from "../tools/tools";
-import {
-  functionNameConflict,
-  readTriggers,
-  writeScheduleColumns,
-  writeTriggers,
-} from "./triggers-db";
-import { normalizeTriggerInput, triggerError, type TriggerInput, type TriggerSettings } from "./triggers";
+import { readTriggers, writeScheduleColumns, writeTriggers } from "./triggers-db";
+import { readTriggerInput, type TriggerInput, type TriggerSettings } from "./triggers";
 
 export type SaveTriggersResult =
   | { triggers: TriggerSettings; apiToken?: string }
@@ -18,19 +12,9 @@ export async function saveAndSyncTriggers(
   agentId: string,
   raw: TriggerInput,
 ): Promise<SaveTriggersResult> {
-  const input = normalizeTriggerInput(raw);
-  const invalid = triggerError(input);
-  if (invalid) return { error: invalid };
-  if (input.functionEnabled) {
-    const conflict = await functionNameConflict(
-      env,
-      ownerId,
-      agentId,
-      input.functionName,
-      (await loadToolCatalog(env)).tools.map((plugin) => plugin.key),
-    );
-    if (conflict) return { error: conflict };
-  }
+  const read = readTriggerInput(raw);
+  if ("error" in read) return { error: read.error };
+  const input = read.input;
 
   const before = await readTriggers(env, agentId);
   const saved = await writeTriggers(env, agentId, input);

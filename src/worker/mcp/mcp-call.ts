@@ -12,11 +12,7 @@ const MAX_RESULT = 20_000;
 
 export async function listMcpAgents(env: Env, userId: string): Promise<McpAgentRow[]> {
   const result = await env.DB.prepare(
-    `SELECT a.id, a.name, a.instructions, a.response_schema,
-            COALESCE(t.function_enabled, 0) AS function_enabled,
-            COALESCE(t.function_name, '') AS function_name,
-            COALESCE(t.function_description, '') AS function_description,
-            COALESCE(t.function_parameters, '') AS function_parameters
+    `SELECT a.id, a.name, a.instructions
      FROM agents a
      LEFT JOIN agent_triggers t ON t.agent_id = a.id
      WHERE COALESCE(t.mcp_enabled, 0) = 1

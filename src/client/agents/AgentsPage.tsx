@@ -19,7 +19,7 @@ import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
 import { EMPTY_AGENT_TRIGGERS, type AgentTriggerFlags } from "../../agent-triggers";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
-import type { ResponseField } from "../../response-model";
+import { NewAgentModal } from "./NewAgentModal";
 
 type User = { email: string; name: string };
 type Agent = {
@@ -28,21 +28,19 @@ type Agent = {
   instructions: string;
   provider: string;
   model: string;
-  responseModel: ResponseField[];
   created_at: string;
   role: "owner" | "member";
   triggers?: AgentTriggerFlags;
 };
 
-type AgentTool = { key: string; name: string; description: string; selected: boolean; locked?: boolean };
+type AgentTool = { key: string; name: string; description: string; selected: boolean };
 
 function toolPick(tool: AgentTool): AppPick {
   return {
     id: tool.key,
     name: tool.name,
-    description: tool.locked ? "Included for every agent." : "",
+    description: "",
     selected: tool.selected,
-    locked: tool.locked === true,
   };
 }
 
@@ -55,6 +53,36 @@ function saveAgentTools(agentId: string, ids: string[]): Promise<AppPick[]> {
     method: "PUT",
     body: JSON.stringify({ keys: ids }),
   }).then((body) => body.tools.map(toolPick));
+}
+
+function loadAgentAgents(agentId: string): Promise<AppPick[]> {
+  return api<{ agents: { id: string; name: string; selected: boolean; shared: boolean }[] }>(
+    `/api/agents/${agentId}/agents`,
+  ).then((body) =>
+    body.agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      description: agent.shared ? "Shared with you" : "",
+      selected: agent.selected,
+    })),
+  );
+}
+
+function saveAgentAgents(agentId: string, ids: string[]): Promise<AppPick[]> {
+  return api<{ agents: { id: string; name: string; selected: boolean; shared: boolean }[] }>(
+    `/api/agents/${agentId}/agents`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ ids }),
+    },
+  ).then((body) =>
+    body.agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      description: agent.shared ? "Shared with you" : "",
+      selected: agent.selected,
+    })),
+  );
 }
 
 function agentIdFromUrl(): string | null {
@@ -101,11 +129,11 @@ function useAgents() {
       .finally(() => setLoadingAgents(false));
   }, []);
 
-  async function onNewAgent(onCreated?: (agent: Agent) => void) {
+  async function onNewAgent(input: { name?: string; instructions?: string }, onCreated?: (agent: Agent) => void) {
     setError(null);
     const body = await api<{ agent: Agent }>("/api/agents", {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify(input),
     });
     setAgents((prev) => [...prev, body.agent]);
     onCreated?.(body.agent);
@@ -236,6 +264,7 @@ function AgentWorkspace({
             <Tabs.List>
               <Tabs.Tab value="settings">Settings</Tabs.Tab>
               <Tabs.Tab value="tools">Tools</Tabs.Tab>
+              <Tabs.Tab value="agents">Agents</Tabs.Tab>
               <Tabs.Tab value="triggers">Triggers</Tabs.Tab>
             </Tabs.List>
             <ActionIcon
@@ -256,8 +285,17 @@ function AgentWorkspace({
             <AppPickList
               load={() => loadAgentTools(agent.id)}
               save={(ids) => saveAgentTools(agent.id, ids)}
-              hint="Checked tools are the ones this agent can call. A tool with Function on is included for every agent. Only tools enabled in Tools are listed."
+              hint="Checked tools are the ones this agent can call. Only tools enabled in Tools are listed."
               empty="No tools are enabled."
+              onError={onError}
+            />
+          </Tabs.Panel>
+          <Tabs.Panel value="agents" className="intx-interface-tab">
+            <AppPickList
+              load={() => loadAgentAgents(agent.id)}
+              save={(ids) => saveAgentAgents(agent.id, ids)}
+              hint="Checked agents can be called from this agent's turns."
+              empty="No other agents are open to you."
               onError={onError}
             />
           </Tabs.Panel>
@@ -306,6 +344,7 @@ export function AgentsPage({
   const [loadingChat, setLoadingChat] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [asideOpen, setAsideOpen] = useState(true);
+  const [newAgentOpen, setNewAgentOpen] = useState(false);
   const selectedIdRef = useRef(selectedId);
   const runningRef = useRef(runningByAgent);
   const pendingRef = useRef(pendingByAgent);
@@ -455,12 +494,15 @@ export function AgentsPage({
     };
   }, [active, selectedId, runningByAgent[selectedId ?? ""] === true]);
 
-  async function handleNewAgent() {
-    try {
-      await onNewAgent((agent) => selectAgent(agent.id));
-    } catch (err) {
-      setError(messageOf(err));
-    }
+  function handleNewAgent() {
+    setNewAgentOpen(true);
+  }
+
+  async function createAgentFromModal(input: { name: string; instructions: string }) {
+    await onNewAgent(
+      { name: input.name || undefined, instructions: input.instructions },
+      (agent) => selectAgent(agent.id),
+    );
   }
 
   async function handleDeleteAgent(agentId: string) {
@@ -669,6 +711,8 @@ export function AgentsPage({
   }
 
   return (
+    <>
+    <NewAgentModal opened={newAgentOpen} onClose={() => setNewAgentOpen(false)} onCreate={createAgentFromModal} />
     <IntxShell
       section="agents"
       user={user}
@@ -751,5 +795,6 @@ export function AgentsPage({
         )}
       </Box>
     </IntxShell>
+    </>
   );
 }

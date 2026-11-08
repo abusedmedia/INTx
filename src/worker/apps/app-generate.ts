@@ -15,7 +15,6 @@ import { completeText } from "../llm/llm-complete";
 import { resolveStoredAppModel } from "../llm/llm-config";
 import type { ToolPlugin } from "../../tools/types.ts";
 import type { VisibleAgent } from "../agents/agents-db";
-import type { FunctionTool } from "../triggers/triggers-db";
 
 const MAX_HISTORY = 24;
 const MAX_CONTENT = 8000;
@@ -52,7 +51,7 @@ export async function reviseApp(
   if (!model.model.trim()) return { error: "Add a model in Settings." };
   const focus = await interfaceFocus(env, ownerId, appId);
   if (!focus) return { error: "App not found." };
-  const catalog = promptCatalog(focus.tools, focus.agents, focus.functions);
+  const catalog = promptCatalog(focus.tools, focus.agents);
   const latestUser = [...history].reverse().find((message) => message.role === "user")?.content ?? "";
   const config = asksForEntityConfig(latestUser) ? await loadAppEntityConfig(env, ownerId, appId) : null;
   const system = withEntityConfig(
@@ -154,17 +153,10 @@ function keptPage(
   };
 }
 
-function promptCatalog(
-  tools: ToolPlugin[],
-  agents: VisibleAgent[],
-  functions: FunctionTool[],
-): InterfacePromptCatalog {
-  const lines = [
-    ...tools.map((plugin) => toolCatalogLine(plugin.key, plugin.name, plugin.description, plugin.parameters.properties)),
-    ...functions
-      .filter((fn) => !tools.some((plugin) => plugin.key === fn.name))
-      .map((fn) => toolCatalogLine(fn.name, fn.agentName, fn.description, fn.parameters.properties)),
-  ];
+function promptCatalog(tools: ToolPlugin[], agents: VisibleAgent[]): InterfacePromptCatalog {
+  const lines = tools.map((plugin) =>
+    toolCatalogLine(plugin.key, plugin.name, plugin.description, plugin.parameters.properties),
+  );
   const catalog: InterfacePromptCatalog = {
     tools: lines.slice(0, MAX_CATALOG),
     agents: agents.slice(0, MAX_CATALOG).map((agent) => agentCatalogLine(agent)),

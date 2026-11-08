@@ -42,6 +42,8 @@ import {
   writeAgentPrompt,
 } from "./agents/agent-settings";
 import { forkAgentChat } from "./agents/fork-agent";
+import { listAgentCallableChoices, saveAgentCallableChoices } from "./agents/agent-callables";
+import { replyAgentInstructionsAssist } from "./agents/agent-prompt-assist";
 import { transcribeAudio } from "./chat/dictate";
 import {
   openNovaDictationSocket,
@@ -82,7 +84,6 @@ import {
 } from "./tools/tool-trigger-run";
 import { isAccentColor } from "../accent";
 import { findOffer, isLlmProviderId } from "../llm-providers";
-import { readResponseModel, schemaText } from "../response-model.ts";
 import { readAccent, writeAccent } from "./settings/accent-store";
 import { readGuestAccess, writeGuestAccess } from "./access/invitations-db";
 import {
@@ -173,9 +174,42 @@ app.get("/api/agents", async (c) => {
   return c.json({ agents: agents.map((agent) => toAgentView(agent)) });
 });
 
+app.get("/api/agents/defaults", async (c) => {
+  return c.json({ instructions: await readAgentPrompt(c.env) });
+});
+
+app.post("/api/agents/prompt-assist", async (c) => {
+  const body = await c.req.json<{
+    name?: string;
+    instructions?: string;
+    message?: string;
+    history?: { role?: string; content?: string }[];
+  }>();
+  if (typeof body.message !== "string") {
+    return c.json({ error: "Write a message for the assistant." }, 400);
+  }
+  const history: { role: "user" | "assistant"; content: string }[] = [];
+  for (const row of body.history ?? []) {
+    if ((row.role !== "user" && row.role !== "assistant") || typeof row.content !== "string") continue;
+    history.push({ role: row.role, content: row.content });
+  }
+  const result = await replyAgentInstructionsAssist(
+    c.env,
+    {
+      name: typeof body.name === "string" ? body.name : "",
+      instructions: typeof body.instructions === "string" ? body.instructions : "",
+      message: body.message,
+      history,
+    },
+    c.req.raw.signal,
+  );
+  if ("error" in result) return c.json({ error: result.error }, 400);
+  return c.json({ reply: result.reply, instructions: result.instructions ?? undefined });
+});
+
 app.post("/api/agents", async (c) => {
   const user = c.get("user");
-  const body = await c.req.json<{ name?: string }>();
+  const body = await c.req.json<{ name?: string; instructions?: string }>();
   let name = body.name?.trim() ?? "";
   if (name.length < 1) {
     const count = (await listAgentsForOwner(c.env, user.id)).length;
@@ -184,10 +218,20 @@ app.post("/api/agents", async (c) => {
   if (name.length > 80) {
     return c.json({ error: "Name the agent in 80 characters or fewer." }, 400);
   }
-  const [initial, instructions] = await Promise.all([
-    resolveStoredAgentModel(c.env),
-    readAgentPrompt(c.env),
-  ]);
+  const initial = await resolveStoredAgentModel(c.env);
+  let instructions: string;
+  if (body.instructions !== undefined) {
+    const trimmed = body.instructions.trim();
+    if (trimmed.length < 1) {
+      return c.json({ error: "Write instructions for the agent." }, 400);
+    }
+    if (trimmed.length > MAX_AGENT_INSTRUCTIONS) {
+      return c.json({ error: `Keep instructions within ${MAX_AGENT_INSTRUCTIONS} characters.` }, 400);
+    }
+    instructions = trimmed;
+  } else {
+    instructions = await readAgentPrompt(c.env);
+  }
   const agent = await createAgent(
     c.env,
     user.id,
@@ -214,14 +258,12 @@ app.patch("/api/agents/:agentId", async (c) => {
     instructions?: string;
     provider?: string;
     model?: string;
-    responseModel?: unknown;
   }>();
   const hasName = body.name !== undefined;
   const hasInstructions = body.instructions !== undefined;
   const hasModel = body.model !== undefined || body.provider !== undefined;
-  const hasResponse = body.responseModel !== undefined;
-  if (!hasName && !hasInstructions && !hasModel && !hasResponse) {
-    return c.json({ error: "Send a name, instructions, a model, and/or a JSON reply to update." }, 400);
+  if (!hasName && !hasInstructions && !hasModel) {
+    return c.json({ error: "Send a name, instructions, and/or a model to update." }, 400);
   }
 
   const patch: {
@@ -229,7 +271,6 @@ app.patch("/api/agents/:agentId", async (c) => {
     instructions?: string;
     provider?: string;
     model?: string;
-    responseSchema?: string;
   } = {};
   if (hasName) {
     const name = body.name?.trim() ?? "";
@@ -270,11 +311,6 @@ app.patch("/api/agents/:agentId", async (c) => {
     patch.provider = provider;
     patch.model = model;
   }
-  if (hasResponse) {
-    const responseModel = readResponseModel(body.responseModel);
-    if ("error" in responseModel) return c.json({ error: responseModel.error }, 400);
-    patch.responseSchema = schemaText(responseModel.fields);
-  }
 
   const agent = await updateAgentForOwner(c.env, user.id, agentId, patch);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
@@ -300,6 +336,26 @@ app.put("/api/agents/:agentId/tools", async (c) => {
   }
   await saveAgentTools(c.env, agentId, body.keys);
   return c.json({ tools: await listAgentToolViews(c.env, agentId) });
+});
+
+app.get("/api/agents/:agentId/agents", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  return c.json({ agents: await listAgentCallableChoices(c.env, user.id, agentId) });
+});
+
+app.put("/api/agents/:agentId/agents", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json<{ ids?: unknown }>();
+  if (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== "string")) {
+    return c.json({ error: "Choose agents from the open list." }, 400);
+  }
+  return c.json({ agents: await saveAgentCallableChoices(c.env, user.id, agentId, body.ids) });
 });
 
 app.get("/api/agents/:agentId/triggers", async (c) => {

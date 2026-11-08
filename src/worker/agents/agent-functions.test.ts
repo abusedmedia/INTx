@@ -1,23 +1,17 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { AGENTS_KEY } from "../../tools/agents/tool.ts";
-import { mayCallAgents, offeredAgents } from "./agent-functions.ts";
+import { describe, test } from "node:test";
+import { selectConfiguredAgents } from "./agent-functions.ts";
 
-describe("mayCallAgents", () => {
-  it("is false when INTx Agents is not among the tools", () => {
-    assert.equal(mayCallAgents([]), false);
-    assert.equal(mayCallAgents([{ key: "intx_store" }, { key: "lookup_notes" }]), false);
+describe("selectConfiguredAgents", () => {
+  const agents = [{ id: "a" }, { id: "b" }];
+
+  test("calls none until a choice is saved", () => {
+    assert.deepEqual(selectConfiguredAgents(agents, false, [], (agent) => agent.id), []);
+    assert.deepEqual(selectConfiguredAgents(agents, false, ["a"], (agent) => agent.id), []);
   });
 
-  it("is true when INTx Agents is among the tools", () => {
-    assert.equal(mayCallAgents([{ key: AGENTS_KEY }]), true);
-    assert.equal(mayCallAgents([{ key: "lookup_notes" }, { key: AGENTS_KEY }]), true);
-  });
-
-  it("offers an app's agents only when INTx Agents is checked", () => {
-    const agents = [{ id: "notes" }];
-    assert.deepEqual(offeredAgents([], agents), []);
-    assert.deepEqual(offeredAgents([{ key: "intx_store" }], agents), []);
-    assert.deepEqual(offeredAgents([{ key: AGENTS_KEY }], agents), agents);
+  test("keeps only checked agents", () => {
+    assert.deepEqual(selectConfiguredAgents(agents, true, ["b"], (agent) => agent.id), [{ id: "b" }]);
+    assert.deepEqual(selectConfiguredAgents(agents, true, [], (agent) => agent.id), []);
   });
 });

@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   AppShell,
+  Box,
   Burger,
   Button,
   Center,
@@ -20,19 +21,21 @@ import {
   IconApi,
   IconBrandGoogleDrive,
   IconBrandTrello,
+  IconBuilding,
   IconClock,
   IconCloud,
   IconCode,
   IconCpu,
   IconDatabase,
-  IconFunction,
   IconLayout,
   IconLogout,
   IconMail,
   IconPalette,
   IconPlugConnected,
   IconPlus,
+  IconPointFilled,
   IconRobot,
+  IconSettings,
   IconTable,
   IconTool,
   IconTrash,
@@ -66,7 +69,6 @@ const TRIGGER_ICON = {
   apiEnabled: IconApi,
   webhookEnabled: IconWebhook,
   mcpEnabled: IconPlugConnected,
-  functionEnabled: IconFunction,
 } as const;
 
 function AgentTriggerMarks({ triggers }: { triggers: AgentTriggerFlags }) {
@@ -220,13 +222,74 @@ type SectionShellProps = {
   children: ReactNode;
 };
 
-const HEADER_SECTIONS: { id: AppSection; label: string; href: string }[] = [
-  { id: "agents", label: "Agents", href: "/agents" },
-  { id: "apps", label: "Apps", href: "/apps" },
-  { id: "tools", label: "Tools", href: "/tools" },
-  { id: "activities", label: "Activities", href: "/activities" },
-  { id: "settings", label: "Settings", href: "/admin" },
+const HEADER_SECTIONS: {
+  id: AppSection;
+  label: string;
+  href: string;
+  icon: typeof IconRobot;
+}[] = [
+  { id: "agents", label: "Agents", href: "/agents", icon: IconRobot },
+  { id: "apps", label: "Apps", href: "/apps", icon: IconLayout },
+  { id: "tools", label: "Tools", href: "/tools", icon: IconTool },
+  { id: "activities", label: "Activities", href: "/activities", icon: IconActivity },
+  { id: "settings", label: "Settings", href: "/admin", icon: IconSettings },
 ];
+
+type ShellSection = AppSection | "dashboard";
+
+function NavbarBody({
+  sectionItems,
+  section,
+  account,
+  onNavigate,
+  gap = 4,
+  children,
+}: {
+  sectionItems: typeof HEADER_SECTIONS;
+  section: ShellSection;
+  account: string | null;
+  onNavigate: () => void;
+  gap?: number | "xs";
+  children?: ReactNode;
+}) {
+  return (
+    <Stack gap={gap} h="100%">
+      {sectionItems.length > 0 ? (
+        <Box component="nav" className="intx-nav-sections" aria-label="Sections" hiddenFrom="sm">
+          {sectionItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.id}
+                className="intx-navlink"
+                component="a"
+                href={item.href}
+                label={item.label}
+                leftSection={<Icon size={18} stroke={1.5} />}
+                active={section === item.id}
+                onClick={(event) => {
+                  if (event.currentTarget instanceof HTMLAnchorElement) {
+                    followSectionLink(event as MouseEvent<HTMLAnchorElement>);
+                  }
+                  onNavigate();
+                }}
+              />
+            );
+          })}
+        </Box>
+      ) : null}
+      {sectionItems.length > 0 && children ? (
+        <Box hiddenFrom="sm" className="intx-nav-sections-rule" />
+      ) : null}
+      {children}
+      {account ? (
+        <Text size="xs" c="dimmed" className="intx-nav-account" hiddenFrom="sm">
+          {account}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
 
 function NameFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
@@ -278,6 +341,8 @@ export function IntxShell(
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false);
   const [desktopOpened, { toggle: toggleDesktop }] = useDisclosure(true);
   const navOpened = isMobile ? mobileOpened : desktopOpened;
+  const sectionItems = HEADER_SECTIONS.filter((item) => sections.includes(item.id));
+  const accountLine = extension.active ? null : displayName;
 
   function toggleNav() {
     if (isMobile) toggleMobile();
@@ -321,15 +386,23 @@ export function IntxShell(
               breakpoint: "sm",
               collapsed: { mobile: !mobileOpened, desktop: !desktopOpened },
             }
-          : { width: 0, breakpoint: "sm", collapsed: { mobile: true, desktop: true } }
+          : sectionItems.length > 0
+            ? {
+                width: 260,
+                breakpoint: "sm",
+                collapsed: { mobile: !mobileOpened, desktop: true },
+              }
+            : { width: 0, breakpoint: "sm", collapsed: { mobile: true, desktop: true } }
       }
       padding={0}
     >
       <AppShell.Header className="intx-header">
         <Group h="100%" px={{ base: "sm", sm: "lg" }} justify="space-between" wrap="nowrap" gap="sm">
           <Group gap="sm" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
-            {showNav ? (
+            {showNav || sectionItems.length > 0 ? (
               <Burger
+                className={showNav ? undefined : "intx-header-burger--mobile"}
+                hiddenFrom={showNav ? undefined : "sm"}
                 opened={navOpened}
                 onClick={toggleNav}
                 aria-label={navOpened ? "Close menu" : "Open menu"}
@@ -345,19 +418,21 @@ export function IntxShell(
             >
               INTx
             </Text>
-            <nav className="intx-header-nav" aria-label="Sections">
-              {HEADER_SECTIONS.filter((item) => sections.includes(item.id)).map((item) => (
-                <a
-                  key={item.id}
-                  className={`intx-header-link${section === item.id ? " intx-header-link--active" : ""}`}
-                  href={item.href}
-                  aria-current={section === item.id ? "page" : undefined}
-                  onClick={followSectionLink}
-                >
-                  {item.label}
-                </a>
-              ))}
-            </nav>
+            {sectionItems.length > 0 ? (
+              <Box component="nav" className="intx-header-nav" aria-label="Sections" visibleFrom="sm">
+                {sectionItems.map((item) => (
+                  <a
+                    key={item.id}
+                    className={`intx-header-link${section === item.id ? " intx-header-link--active" : ""}`}
+                    href={item.href}
+                    aria-current={section === item.id ? "page" : undefined}
+                    onClick={followSectionLink}
+                  >
+                    {item.label}
+                  </a>
+                ))}
+              </Box>
+            ) : null}
           </Group>
           {extension.active ? (
             <Button
@@ -372,13 +447,15 @@ export function IntxShell(
               Open
             </Button>
           ) : (
-            <Group gap="xs" wrap="nowrap">
-              <Text size="sm" c="dimmed" className="intx-header-user">
+            <Group gap="xs" wrap="nowrap" className="intx-header-actions">
+              <Text size="sm" c="dimmed" className="intx-header-user" visibleFrom="sm">
                 {displayName}
               </Text>
-              <form method="post" action="/auth/logout">
+              <form method="post" action="/auth/logout" className="intx-header-signout">
                 <Button
                   type="submit"
+                  className="intx-header-signout-full"
+                  visibleFrom="sm"
                   variant="subtle"
                   color="gray"
                   size="compact-sm"
@@ -387,6 +464,17 @@ export function IntxShell(
                 >
                   Sign out
                 </Button>
+                <ActionIcon
+                  type="submit"
+                  className="intx-header-signout-icon"
+                  hiddenFrom="sm"
+                  variant="subtle"
+                  color="gray"
+                  size="lg"
+                  aria-label="Sign out"
+                >
+                  <IconLogout size={18} stroke={1.5} />
+                </ActionIcon>
               </form>
             </Group>
           )}
@@ -395,7 +483,12 @@ export function IntxShell(
 
       {agentsProps ? (
       <AppShell.Navbar className="intx-navbar" p={8}>
-        <Stack gap={4} h="100%">
+        <NavbarBody
+          sectionItems={sectionItems}
+          section={section}
+          account={accountLine}
+          onNavigate={closeNavIfMobile}
+        >
           {agentsProps.editing ? (
             <NavLink
               className="intx-navlink"
@@ -423,17 +516,21 @@ export function IntxShell(
             {agentItems.map((agent) => (
               <NavLink
                 key={agent.id}
-                className="intx-navlink intx-navlink--agent"
-                label={
-                  <span className="intx-agent-label">
-                    <span className="intx-agent-name">{agent.name}</span>
-                    <AgentTriggerMarks triggers={agent.triggers} />
-                  </span>
-                }
+                className="intx-navlink"
+                label={agent.name}
                 description={agent.role === "member" ? "Shared" : undefined}
                 aria-busy={agent.running || undefined}
                 leftSection={
-                  agent.running ? <Loader size={18} aria-label={`${agent.name} is running`} /> : undefined
+                  agent.running ? (
+                    <Loader size={18} aria-label={`${agent.name} is running`} />
+                  ) : (
+                    <IconRobot size={18} stroke={1.5} />
+                  )
+                }
+                rightSection={
+                  enabledAgentTriggers(agent.triggers).length > 0 ? (
+                    <AgentTriggerMarks triggers={agent.triggers} />
+                  ) : undefined
                 }
                 active={agent.id === agentsProps.selectedAgentId}
                 onClick={() => {
@@ -443,13 +540,18 @@ export function IntxShell(
               />
             ))}
           </ScrollArea>
-        </Stack>
+        </NavbarBody>
       </AppShell.Navbar>
       ) : null}
 
       {appsProps ? (
         <AppShell.Navbar className="intx-navbar" p={8}>
-          <Stack gap={4} h="100%">
+          <NavbarBody
+            sectionItems={sectionItems}
+            section={section}
+            account={accountLine}
+            onNavigate={closeNavIfMobile}
+          >
             {appsProps.editing ? (
               <NavLink
                 className="intx-navlink"
@@ -478,7 +580,7 @@ export function IntxShell(
                   key={item.id}
                   className="intx-navlink"
                   label={item.name}
-                  description={item.kind === "code" ? "Built in" : item.role === "member" ? "Shared" : undefined}
+                  description={item.kind !== "code" && item.role === "member" ? "Shared" : undefined}
                   aria-busy={item.running || undefined}
                   leftSection={
                     item.running ? (
@@ -486,6 +588,14 @@ export function IntxShell(
                     ) : (
                       <IconLayout size={18} stroke={1.5} />
                     )
+                  }
+                  rightSection={
+                    item.kind === "code" ? (
+                      <span className="intx-nav-mark" title="Built in">
+                        <IconBuilding size={14} stroke={1.5} aria-hidden />
+                        <span className="intx-sr">Built in</span>
+                      </span>
+                    ) : undefined
                   }
                   active={item.id === appsProps.selectedAppId}
                   onClick={() => {
@@ -495,13 +605,18 @@ export function IntxShell(
                 />
               ))}
             </ScrollArea>
-          </Stack>
+          </NavbarBody>
         </AppShell.Navbar>
       ) : null}
 
       {toolsProps ? (
         <AppShell.Navbar className="intx-navbar" p={8}>
-          <Stack gap={4} h="100%">
+          <NavbarBody
+            sectionItems={sectionItems}
+            section={section}
+            account={accountLine}
+            onNavigate={closeNavIfMobile}
+          >
             {toolsProps.editing ? (
               <Menu position="bottom-start" width={260}>
                 <Menu.Target>
@@ -590,12 +705,12 @@ export function IntxShell(
               ) : null}
               {toolItems.map((tool) => {
                 const ToolIcon = tool.kind ? TOOL_KIND_ICON[tool.kind] : IconTool;
+                const status = tool.enabled ? "Enabled" : "Off";
                 return (
                   <NavLink
                     key={tool.key}
                     className="intx-navlink"
                     label={tool.name}
-                    description={tool.enabled ? "Enabled" : "Off"}
                     aria-busy={tool.running || undefined}
                     leftSection={
                       tool.running ? (
@@ -603,6 +718,15 @@ export function IntxShell(
                       ) : (
                         <ToolIcon size={18} stroke={1.5} />
                       )
+                    }
+                    rightSection={
+                      <span
+                        className={tool.enabled ? "intx-nav-dot intx-nav-dot--on" : "intx-nav-dot"}
+                        title={status}
+                      >
+                        <IconPointFilled size={12} aria-hidden />
+                        <span className="intx-sr">{status}</span>
+                      </span>
                     }
                     active={tool.key === toolsProps.selectedToolKey}
                     onClick={() => {
@@ -613,13 +737,19 @@ export function IntxShell(
                 );
               })}
             </ScrollArea>
-          </Stack>
+          </NavbarBody>
         </AppShell.Navbar>
       ) : null}
 
       {activitiesProps ? (
         <AppShell.Navbar className="intx-navbar" p={8}>
-          <Stack gap="xs" h="100%">
+          <NavbarBody
+            sectionItems={sectionItems}
+            section={section}
+            account={accountLine}
+            onNavigate={closeNavIfMobile}
+            gap="xs"
+          >
             <Select
               label="Owner"
               size="xs"
@@ -685,13 +815,18 @@ export function IntxShell(
                 />
               ))}
             </ScrollArea>
-          </Stack>
+          </NavbarBody>
         </AppShell.Navbar>
       ) : null}
 
       {settingsProps ? (
         <AppShell.Navbar className="intx-navbar" p={8}>
-          <Stack gap={4} h="100%">
+          <NavbarBody
+            sectionItems={sectionItems}
+            section={section}
+            account={accountLine}
+            onNavigate={closeNavIfMobile}
+          >
             <ScrollArea flex={1} type="auto" offsetScrollbars>
               {SETTINGS_NAV.map((item) => {
                 const Icon = item.icon;
@@ -780,7 +915,18 @@ export function IntxShell(
                 );
               })}
             </ScrollArea>
-          </Stack>
+          </NavbarBody>
+        </AppShell.Navbar>
+      ) : null}
+
+      {!showNav && sectionItems.length > 0 ? (
+        <AppShell.Navbar className="intx-navbar" p={8}>
+          <NavbarBody
+            sectionItems={sectionItems}
+            section={section}
+            account={accountLine}
+            onNavigate={closeNavIfMobile}
+          />
         </AppShell.Navbar>
       ) : null}
 

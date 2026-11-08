@@ -24,9 +24,6 @@ export function resolveTurnInput(
   if (trigger === "api" && !settings.apiEnabled) {
     return { error: "This agent does not accept API calls." };
   }
-  if (trigger === "function" && !settings.functionEnabled) {
-    return { error: "This function is turned off." };
-  }
   const trimmed = rawInput.trim();
   if (trigger === "chat" && (trimmed.length < 1 || trimmed.length > MAX_TRIGGER_INPUT)) {
     return { error: `Write a message of ${MAX_TRIGGER_INPUT} characters or fewer.` };

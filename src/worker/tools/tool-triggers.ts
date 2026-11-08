@@ -11,7 +11,6 @@ export type ToolTriggerInput = {
   apiEnabled: boolean;
   webhookEnabled: boolean;
   webhookUrl: string;
-  functionEnabled: boolean;
   mcpEnabled: boolean;
 };
 
@@ -38,7 +37,6 @@ export function emptyToolTriggers(): ToolTriggerSettings {
     apiTokenPrefix: "",
     webhookEnabled: false,
     webhookUrl: "",
-    functionEnabled: false,
     mcpEnabled: false,
   };
 }
@@ -53,7 +51,6 @@ export function isToolTriggerInput(value: unknown): value is ToolTriggerInput {
     typeof body.apiEnabled === "boolean" &&
     typeof body.webhookEnabled === "boolean" &&
     typeof body.webhookUrl === "string" &&
-    typeof body.functionEnabled === "boolean" &&
     typeof body.mcpEnabled === "boolean"
   );
 }
@@ -66,7 +63,6 @@ export function normalizeToolTriggerInput(input: ToolTriggerInput): ToolTriggerI
     apiEnabled: input.apiEnabled,
     webhookEnabled: input.webhookEnabled,
     webhookUrl: input.webhookUrl.trim(),
-    functionEnabled: input.functionEnabled,
     mcpEnabled: input.mcpEnabled,
   };
 }

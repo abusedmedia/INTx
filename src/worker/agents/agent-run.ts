@@ -4,19 +4,18 @@ import { acceptWidgetReply, readWidgetReply, textWidgetReply } from "../../widge
 import { allowedWidgetTypes } from "../../widgets/access.ts";
 import { readAgentStoreSchema, runAgentStore, startAgentTurn } from "./agent-stub";
 import { AGENT_STORE_LABELS, AGENT_STORE_TOOLS } from "./agent-store";
-import { buildAgentSystemPrompt } from "../chat/chat-prompt";
+import { buildAgentSystemPrompt, type AgentReplyMode } from "../chat/chat-prompt";
 import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config";
 import { loadAgentEntityConfig } from "../chat/entity-config-load";
 import { interfacePromptForMessages } from "../apps/apps-db";
-import { mayCallAgents } from "./agent-functions";
-import { AGENTS_KEY, runAgentsTool } from "./agents-tool";
+import { listSelectedAgentTools } from "./agent-callables";
 import type { ChatStep } from "../chat/chat-steps";
 import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "../llm/llm-complete";
 import type { RunProgress } from "../activities/run-progress";
 import { resolveFollowKey } from "../tools/followup-run";
 import { noteToolResult } from "../tools/tool-trigger-run";
-import { finishService, listToolsForAgent, pluginToLlmTool, runPlugin } from "../tools/tools";
-import { listFunctionTools, readTriggers, type FunctionTool } from "../triggers/triggers-db";
+import { listToolsForAgent, pluginToLlmTool, runPlugin } from "../tools/tools";
+import { readTriggers, type FunctionTool } from "../triggers/triggers-db";
 import { readRun } from "../activities/runs-db";
 import { widgetTypesForUser } from "../access/widget-access";
 import { inputFromToolArguments, webhookUrlError } from "../triggers/triggers";
@@ -64,6 +63,7 @@ export async function runTurn(
     provider: string;
     model: string;
     responseModel?: ResponseField[];
+    replyMode?: AgentReplyMode;
     messages: ConversationMessage[];
     visited: string[];
     chatUserId?: string;
@@ -72,9 +72,7 @@ export async function runTurn(
   },
 ): Promise<TurnResult> {
   const plugins = await listToolsForAgent(env, options.agentId);
-  const functions = mayCallAgents(plugins)
-    ? await listFunctionTools(env, options.ownerId, options.visited)
-    : [];
+  const functions = await listSelectedAgentTools(env, options.ownerId, options.agentId, options.visited);
   const tools = [
     ...AGENT_STORE_TOOLS,
     ...plugins.map(pluginToLlmTool),
@@ -91,9 +89,11 @@ export async function runTurn(
   ]);
 
   const responseModel = options.responseModel ?? [];
+  const replyMode: AgentReplyMode =
+    options.replyMode ?? (responseModel.length > 0 ? "json" : "widget");
   const agent = { provider: options.provider, model: options.model };
   const [namedInterfaces, widgetTypes] = await Promise.all([
-    options.chatUserId && responseModel.length === 0
+    options.chatUserId && replyMode === "widget"
       ? interfacePromptForMessages(env, options.chatUserId, options.messages)
       : Promise.resolve({ prompt: "", ids: [] as string[], inputs: new Map<string, ResponseField[]>() }),
     options.chatUserId ? widgetTypesForUser(env, options.chatUserId) : Promise.resolve(allowedWidgetTypes([])),
@@ -110,7 +110,6 @@ export async function runTurn(
         name: options.name,
         provider: options.provider,
         model: options.model,
-        responseModel,
       })
     : null;
   let messages: LlmTurnMessage[] = [
@@ -125,6 +124,7 @@ export async function runTurn(
           widgetTypes,
           storeSchema,
           Boolean(options.chatUserId),
+          replyMode,
         ),
         entityConfig,
       ),
@@ -177,18 +177,7 @@ export async function runTurn(
     const result = await ask(messages, tools);
     if (result.toolCalls.length === 0) {
       finishTurn(
-        responseModel.length > 0
-          ? await jsonAnswer(callModel, messages, responseModel, result.text, thoughts, note)
-          : await widgetAnswer(
-              callModel,
-              messages,
-              result.text,
-              thoughts,
-              appIds,
-              interfaceContext.inputs,
-              allowedTypes,
-              note,
-            ),
+        await finalAnswer(replyMode, callModel, messages, responseModel, result.text, thoughts, appIds, interfaceContext.inputs, allowedTypes, note),
       );
       break;
     }
@@ -238,14 +227,16 @@ export async function runTurn(
   }
 
   if (options.signal?.aborted) throw new DOMException("Stopped.", "AbortError");
-  if (!answer && responseModel.length > 0) {
+  if (!answer && replyMode === "json") {
     finishTurn(await jsonAnswer(callModel, messages, responseModel, "", thoughts, note));
   } else if (!answer) {
     const final = await ask(messages, tools);
     finishTurn(
-      await widgetAnswer(
+      await finalAnswer(
+        replyMode,
         callModel,
         messages,
+        responseModel,
         final.text,
         thoughts,
         appIds,
@@ -257,21 +248,49 @@ export async function runTurn(
   }
   if (!answer) {
     finishTurn(
-      responseModel.length > 0
-        ? "I could not produce a reply."
-        : textWidgetReply("I could not produce a reply.", MAX_OUTPUT),
+      replyMode === "widget"
+        ? textWidgetReply("I could not produce a reply.", MAX_OUTPUT)
+        : "I could not produce a reply.",
     );
   }
 
   return {
-    text: responseModel.length > 0 ? answer : answer.slice(0, MAX_OUTPUT),
+    text: replyMode === "widget" ? answer.slice(0, MAX_OUTPUT) : answer,
     steps,
     thought: thoughts.join("\n\n"),
   };
 }
 
+type ModelCall = (messages: LlmTurnMessage[], tools: LlmTool[], schema?: ResponseSchema) => Promise<LlmCompletion>;
+
+async function finalAnswer(
+  replyMode: AgentReplyMode,
+  callModel: ModelCall,
+  messages: LlmTurnMessage[],
+  fields: ResponseField[],
+  draft: string,
+  thoughts: string[],
+  appIds: ReadonlySet<string>,
+  inputFields: ReadonlyMap<string, ResponseField[]>,
+  allowedTypes: ReadonlySet<string>,
+  note: (partial?: string) => void,
+): Promise<string> {
+  if (replyMode === "json") {
+    return jsonAnswer(callModel, messages, fields, draft, thoughts, note);
+  }
+  if (replyMode === "text") {
+    return textAnswer(draft);
+  }
+  return widgetAnswer(callModel, messages, draft, thoughts, appIds, inputFields, allowedTypes, note);
+}
+
+function textAnswer(draft: string): string {
+  const text = draft.trim() || "I could not produce a reply.";
+  return text.slice(0, MAX_OUTPUT);
+}
+
 async function jsonAnswer(
-  callModel: (messages: LlmTurnMessage[], tools: LlmTool[], schema?: ResponseSchema) => Promise<LlmCompletion>,
+  callModel: ModelCall,
   messages: LlmTurnMessage[],
   fields: ResponseField[],
   draft: string,
@@ -295,8 +314,6 @@ async function jsonAnswer(
   if (!json) throw new ResponseModelError();
   return json;
 }
-
-type ModelCall = (messages: LlmTurnMessage[], tools: LlmTool[], schema?: ResponseSchema) => Promise<LlmCompletion>;
 
 async function widgetAnswer(
   callModel: ModelCall,
@@ -364,7 +381,6 @@ async function executeToolCall(
   const stored = await runAgentStore(env, ownerId, agentId, call.name, call.arguments);
   if (stored !== null) return stored;
   const plugin = plugins.find((item) => item.key === call.name);
-  if (plugin?.key === AGENTS_KEY) return finishService(env, AGENTS_KEY, await runAgentsTool(env, ownerId, call.arguments));
   if (plugin) {
     return noteToolResult(env, resolveFollowKey(plugin, plugin.key), "agent", call.arguments, () =>
       runPlugin(plugin, call.arguments, env),

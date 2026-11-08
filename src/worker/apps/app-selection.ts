@@ -11,15 +11,3 @@ export function readChoiceKeys(value: unknown): string[] | null {
   }
   return keys;
 }
-
-/** An interface that has never saved a choice includes every item it may call. */
-export function selectChecked<T>(
-  items: readonly T[],
-  configured: boolean,
-  selected: readonly string[],
-  idOf: (item: T) => string,
-): T[] {
-  if (!configured) return [...items];
-  const chosen = new Set(selected);
-  return items.filter((item) => chosen.has(idOf(item)));
-}

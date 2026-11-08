@@ -17,11 +17,10 @@ type TriggerRow = {
   api_token_prefix: string;
   webhook_enabled: number;
   webhook_url: string;
-  function_enabled: number;
 };
 
 const COLUMNS = `tool_key, schedule_enabled, schedule_cron, schedule_input, schedule_ran_at, api_enabled,
-  api_token_hash, api_token_prefix, webhook_enabled, webhook_url, function_enabled`;
+  api_token_hash, api_token_prefix, webhook_enabled, webhook_url`;
 
 export type ScheduledTool = {
   key: string;
@@ -44,7 +43,6 @@ export function toolTriggerSettings(row: TriggerRow | null, mcpEnabled: boolean)
     apiTokenPrefix: row.api_token_prefix,
     webhookEnabled: row.webhook_enabled === 1,
     webhookUrl: row.webhook_url,
-    functionEnabled: row.function_enabled === 1,
     mcpEnabled,
   };
 }
@@ -67,7 +65,7 @@ export async function writeToolTriggers(
     `INSERT INTO tool_triggers (
        tool_key, schedule_enabled, schedule_cron, schedule_input, api_enabled, api_token_hash,
        api_token_prefix, webhook_enabled, webhook_url, function_enabled
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
      ON CONFLICT(tool_key) DO UPDATE SET
        schedule_enabled = excluded.schedule_enabled,
        schedule_cron = excluded.schedule_cron,
@@ -77,7 +75,7 @@ export async function writeToolTriggers(
        api_token_prefix = excluded.api_token_prefix,
        webhook_enabled = excluded.webhook_enabled,
        webhook_url = excluded.webhook_url,
-       function_enabled = excluded.function_enabled`,
+       function_enabled = 0`,
   )
     .bind(
       key,
@@ -89,7 +87,6 @@ export async function writeToolTriggers(
       prefix,
       input.webhookEnabled ? 1 : 0,
       input.webhookUrl,
-      input.functionEnabled ? 1 : 0,
     )
     .run();
   return {
@@ -112,13 +109,6 @@ export async function rotateToolApiToken(
     .bind(tokenHash, apiTokenPrefix, key)
     .run();
   return { apiToken, apiTokenPrefix };
-}
-
-export async function listFunctionToolKeys(env: Env): Promise<Set<string>> {
-  const result = await env.DB.prepare(
-    "SELECT tool_key FROM tool_triggers WHERE function_enabled = 1",
-  ).all<{ tool_key: string }>();
-  return new Set(result.results.map((row) => row.tool_key));
 }
 
 export async function listScheduledTools(env: Env): Promise<ScheduledTool[]> {

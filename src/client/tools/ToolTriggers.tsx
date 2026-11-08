@@ -9,7 +9,6 @@ type Triggers = {
   apiTokenPrefix: string;
   webhookEnabled: boolean;
   webhookUrl: string;
-  functionEnabled: boolean;
   mcpEnabled: boolean;
 };
 
@@ -21,7 +20,6 @@ const EMPTY: Triggers = {
   apiTokenPrefix: "",
   webhookEnabled: false,
   webhookUrl: "",
-  functionEnabled: false,
   mcpEnabled: false,
 };
 
@@ -86,7 +84,6 @@ export function ToolTriggers({ toolKey, mcpServer }: { toolKey: string; mcpServe
           apiEnabled: triggers.apiEnabled,
           webhookEnabled: triggers.webhookEnabled,
           webhookUrl: triggers.webhookUrl,
-          functionEnabled: triggers.functionEnabled,
           mcpEnabled: triggers.mcpEnabled,
         }),
       });
@@ -242,14 +239,6 @@ export function ToolTriggers({ toolKey, mcpServer }: { toolKey: string; mcpServe
               checked={triggers.mcpEnabled}
               disabled={saving}
               onChange={(event) => patch({ mcpEnabled: event.currentTarget.checked })}
-            />
-
-            <Switch
-              label="Function"
-              description="Every agent can call this enabled tool, including when that agent has not checked it. An app still calls it only when that app has checked it."
-              checked={triggers.functionEnabled}
-              disabled={saving}
-              onChange={(event) => patch({ functionEnabled: event.currentTarget.checked })}
             />
           </>
         ) : null}

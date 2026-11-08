@@ -1,6 +1,5 @@
 import { AGENTS_KEY } from "../../tools/agents/tool.ts";
 import { deleteOwnedAgent, ensureAgentChat, startAgentTurn } from "./agent-stub";
-import { fieldsFromSchema } from "../../response-model.ts";
 import { createAgent, getAgentAccess, listAgentsForUser } from "./agents-db";
 import { readAgentsTool } from "./agents-tool-input";
 import { readAgentPrompt, resolveStoredAgentModel } from "./agent-settings";
@@ -46,7 +45,6 @@ export async function runAgentsTool(
       id: access.agent.id,
       name: access.agent.name,
       instructions: access.agent.instructions,
-      responseModel: fieldsFromSchema(access.agent.response_schema),
       role: access.role,
       running: await agentIsRunning(env, access.agent.id),
     });

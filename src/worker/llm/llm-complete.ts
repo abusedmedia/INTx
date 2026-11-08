@@ -1,5 +1,6 @@
 import { llmProviderSecret } from "../../llm-providers";
 import type { ResponseSchema } from "../../response-model.ts";
+import { withCurrentDateTime } from "../chat/system-datetime.ts";
 import { readLlmRuntime, type LlmRuntimeConfig } from "./llm-config";
 import { readAnthropicContent, readResponsesOutput, splitPartialThink } from "./llm-reasoning";
 import { readAnthropicBlocks, readCloudflareStream, readResponsesStream, streamSource } from "./llm-stream";
@@ -50,6 +51,7 @@ export async function completeLlm(
   const schema = options?.responseSchema;
   const onUpdate = options?.onUpdate;
   const signal = options?.signal;
+  const datedMessages = injectCurrentDateTime(messages);
   const config = await readLlmRuntime(env, agent ?? { provider: "", model: "" });
   if (config.provider !== "cloudflare" && !config.apiKey) {
     const secret = llmProviderSecret(config.provider);
@@ -57,12 +59,12 @@ export async function completeLlm(
   }
   const run = (responseSchema?: ResponseSchema) => {
     if (config.provider === "openai") {
-      return completeOpenAi(config, messages, tools, maxTokens, responseSchema, onUpdate, signal);
+      return completeOpenAi(config, datedMessages, tools, maxTokens, responseSchema, onUpdate, signal);
     }
     if (config.provider === "anthropic") {
-      return completeAnthropic(config, messages, tools, true, maxTokens, responseSchema, onUpdate, signal);
+      return completeAnthropic(config, datedMessages, tools, true, maxTokens, responseSchema, onUpdate, signal);
     }
-    return completeCloudflare(env, config.model, messages, tools, maxTokens, responseSchema, onUpdate, signal);
+    return completeCloudflare(env, config.model, datedMessages, tools, maxTokens, responseSchema, onUpdate, signal);
   };
   try {
     return await run(schema);
@@ -75,6 +77,13 @@ export async function completeLlm(
 function schemaUnsupported(error: unknown): boolean {
   const message = error instanceof Error ? error.message : "";
   return /json_schema|response_format|output_config|structured output|json mode/i.test(message);
+}
+
+function injectCurrentDateTime(messages: LlmTurnMessage[], now = new Date()): LlmTurnMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "system") return message;
+    return { ...message, content: withCurrentDateTime(message.content, now) };
+  });
 }
 
 async function completeCloudflare(

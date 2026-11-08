@@ -1,9 +1,10 @@
-import { fieldsFromSchema, ResponseModelError } from "../../response-model.ts";
+import { ResponseModelError, type ResponseField } from "../../response-model.ts";
 import { getAgentById } from "./agents-db";
 import { runTurn, deliverWebhook, type AgentRunTrigger } from "./agent-run";
 import type { StoreSql } from "./agent-store";
 import { appendChatMessage, listChatMessages, modelMessages } from "../chat/chat";
 import { writeChatRow } from "../chat/chat-store";
+import type { AgentReplyMode } from "../chat/chat-prompt";
 import { createProgressWriter } from "../activities/run-progress";
 import { finishRun, insertRun, readRun, writeRunProgress } from "../activities/runs-db";
 import { readTriggers } from "../triggers/triggers-db";
@@ -104,6 +105,10 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
   const agent = await getAgentById(env, run.agentId);
   if (!agent) return { ok: false, error: "Agent not found." };
 
+  const triggers = await readTriggers(env, run.agentId);
+  const reply = replyForTrigger(run.trigger, triggers.apiResponseModel);
+  if ("error" in reply) return { ok: false, error: reply.error };
+
   const history =
     run.trigger === "chat" || run.trigger === "schedule"
       ? modelMessages(await listChatMessages(env, run.agentId))
@@ -120,7 +125,8 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       instructions: agent.instructions,
       provider: agent.provider,
       model: agent.model,
-      responseModel: fieldsFromSchema(agent.response_schema),
+      replyMode: reply.replyMode,
+      responseModel: reply.responseModel,
       messages,
       visited: run.visited,
       chatUserId: run.trigger === "chat" ? run.launcherUserId || undefined : undefined,
@@ -236,4 +242,18 @@ function storedLauncherId(value: string | undefined): string {
 
 function isWebhookTrigger(trigger: string): trigger is AgentRunTrigger {
   return trigger === "chat" || trigger === "schedule" || trigger === "api" || trigger === "function";
+}
+
+function replyForTrigger(
+  trigger: string,
+  apiResponseModel: ResponseField[],
+): { replyMode: AgentReplyMode; responseModel: ResponseField[] } | { error: string } {
+  if (trigger === "api") {
+    if (apiResponseModel.length < 1) {
+      return { error: "This agent API has no JSON reply schema." };
+    }
+    return { replyMode: "json", responseModel: apiResponseModel };
+  }
+  if (trigger === "mcp") return { replyMode: "text", responseModel: [] };
+  return { replyMode: "widget", responseModel: [] };
 }

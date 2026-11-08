@@ -52,18 +52,18 @@ describe("entity config shapes", () => {
 
   it("lists selected agent tools in full and disabled tools by name", () => {
     const tools: AgentToolView[] = [
-      { key: "a", name: "Alpha", description: "Does A.", selected: true, locked: false },
-      { key: "b", name: "Beta", description: "Does B.", selected: false, locked: false },
-      { key: "c", name: "Clock", description: "Forced.", selected: true, locked: true },
+      { key: "a", name: "Alpha", description: "Does A.", selected: true },
+      { key: "b", name: "Beta", description: "Does B.", selected: false },
+      { key: "c", name: "Clock", description: "Time.", selected: true },
     ];
     const config = agentEntityConfig(
-      { name: "Notes", provider: "workers-ai", model: "llama", responseModel: [] },
+      { name: "Notes", provider: "workers-ai", model: "llama" },
       tools,
       emptyTriggerSettings(),
     );
     assert.deepEqual(config.tools.selected, [
-      { name: "Alpha", description: "Does A.", locked: false },
-      { name: "Clock", description: "Forced.", locked: true },
+      { name: "Alpha", description: "Does A." },
+      { name: "Clock", description: "Time." },
     ]);
     assert.deepEqual(config.tools.disabled, ["Beta"]);
   });

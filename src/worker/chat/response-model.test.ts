@@ -116,16 +116,11 @@ test("accepts only the object, in field order", () => {
   assert.equal(acceptReply("The weather is mild.", weather), null);
 });
 
-test("a caller can see the JSON reply", () => {
-  const stored = schemaText(weather);
+test("a caller sees the widget or plain-text reply shape", () => {
   assert.equal(
-    agentCatalogLine({ id: "agent-1", name: " Weather ", response_schema: stored }),
-    "agent-1 (Weather). JSON reply: city_one (string), temperature_one (number), city_two (string), temperature_two (number), comment (string).",
-  );
-  assert.equal(
-    agentCatalogLine({ id: "agent-1", name: "Weather", response_schema: "" }),
+    agentCatalogLine({ id: "agent-1", name: " Weather " }),
     'agent-1 (Weather). Reply: {"type":"text","content":"markdown"}.',
   );
-  assert.match(withReplyShape("Compare two cities.", weather), /Returns a JSON object with city_one \(string\)/);
-  assert.match(withReplyShape("Compare two cities.", []), /\{"type":"text","content":"\.\.\."\}/);
+  assert.match(withReplyShape("Compare two cities."), /\{"type":"text","content":"\.\.\."\}/);
+  assert.match(withReplyShape("Compare two cities.", "text"), /Returns plain text\./);
 });

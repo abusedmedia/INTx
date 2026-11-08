@@ -1,8 +1,8 @@
 import { z, type ZodType } from "zod";
-import { fieldsFromSchema, withReplyShape } from "../../response-model.ts";
+import { withReplyShape } from "../../response-model.ts";
 import { toolMcpClosed } from "../../tools/select.ts";
 import type { ToolParameters } from "../../tools/types.ts";
-import { DEFAULT_FUNCTION_PARAMETERS, readFunctionParameters, type FunctionParameters } from "../triggers/triggers.ts";
+import { DEFAULT_FUNCTION_PARAMETERS, type FunctionParameters } from "../triggers/triggers.ts";
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -10,11 +10,6 @@ export type McpAgentRow = {
   id: string;
   name: string;
   instructions: string;
-  response_schema: string;
-  function_enabled: number;
-  function_name: string;
-  function_description: string;
-  function_parameters: string;
 };
 
 export type McpCall = { kind: "tool"; key: string } | { kind: "agent"; agentId: string };
@@ -31,11 +26,6 @@ export type McpAgentSource = {
   id: string;
   name: string;
   instructions: string;
-  responseSchema: string;
-  functionEnabled: boolean;
-  functionName: string;
-  functionDescription: string;
-  functionParameters: string;
 };
 
 export type McpToolView = {
@@ -67,14 +57,12 @@ export function buildMcpCatalog(tools: McpToolSource[], agents: McpAgentSource[]
   }
   const sorted = [...agents].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   for (const agent of sorted) {
-    const preferred =
-      agent.functionEnabled && TOOL_NAME.test(agent.functionName) ? agent.functionName : slug(agent.name);
-    const name = uniqueName(preferred, agent.id, taken);
+    const name = uniqueName(slug(agent.name), agent.id, taken);
     views.push({
       name,
       title: agent.name.replace(/\s+/g, " ").trim().slice(0, 80) || "Agent",
       description: agentDescription(agent),
-      parameters: agentParameters(agent),
+      parameters: DEFAULT_FUNCTION_PARAMETERS,
       call: { kind: "agent", agentId: agent.id },
     });
   }
@@ -93,19 +81,9 @@ export function zodParameters(parameters: FunctionParameters): ZodType {
 }
 
 function agentDescription(agent: McpAgentSource): string {
-  const written =
-    agent.functionEnabled && agent.functionDescription.trim()
-      ? agent.functionDescription
-      : agent.instructions.trim() || `Ask ${agent.name}.`;
+  const written = agent.instructions.trim() || `Ask ${agent.name}.`;
   const base = written.replace(/\s+/g, " ").trim().slice(0, 500);
-  return withReplyShape(base, fieldsFromSchema(agent.responseSchema));
-}
-
-function agentParameters(agent: McpAgentSource): FunctionParameters {
-  if (!agent.functionEnabled) return DEFAULT_FUNCTION_PARAMETERS;
-  const parsed = readFunctionParameters(agent.functionParameters);
-  if ("error" in parsed) return DEFAULT_FUNCTION_PARAMETERS;
-  return parsed.parameters;
+  return withReplyShape(base, "text");
 }
 
 function slug(name: string): string {

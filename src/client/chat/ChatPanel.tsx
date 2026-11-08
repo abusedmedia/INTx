@@ -13,10 +13,22 @@ import {
   SegmentedControl,
   Stack,
   Text,
+  TextInput,
   UnstyledButton,
 } from "@mantine/core";
-import { IconCheck, IconChevronRight, IconCopy, IconGitFork, IconMicrophone, IconPencil, IconTool, IconX } from "@tabler/icons-react";
+import {
+  IconBrain,
+  IconCheck,
+  IconChevronRight,
+  IconCopy,
+  IconGitFork,
+  IconMicrophone,
+  IconPencil,
+  IconTool,
+  IconX,
+} from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   applyNovaTranscript,
   emptyLiveDictation,
@@ -40,6 +52,7 @@ import type { MentionItem } from "./mentions";
 import { clipboardImages, pasteImageError } from "./paste-image";
 import { dictateStreamUrl, startLivePcm, type LivePcmSession } from "./live-pcm";
 import { absoluteTime, relativeTime } from "./relative-time";
+import { askAboutSelection, readSelectionAsk, selectionAskAnchor } from "./selection-ask";
 
 type DictateMode = "whisper" | "live";
 
@@ -139,6 +152,8 @@ export function ChatPanel({
   const [liveDictationOffered, setLiveDictationOffered] = useState(false);
   const [dictateMode, setDictateMode] = useState<DictateMode>(() => readStoredDictateMode());
   const [confirmingClear, setConfirmingClear] = useState(false);
+  const [ask, setAsk] = useState<{ text: string; left: number; top: number } | null>(null);
+  const [askPrompt, setAskPrompt] = useState("");
   const [clearing, setClearing] = useState(false);
   const [loadingOlderLocal, setLoadingOlderLocal] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -155,13 +170,17 @@ export function ChatPanel({
   const sendDictationRef = useRef(sendDictation);
   const busyRef = useRef(busy);
   const recordingRef = useRef(false);
+  const dictatingRef = useRef(false);
   const clearingRef = useRef(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const askTextRef = useRef("");
   const pastedRef = useRef<PastedImage[]>([]);
   pastedRef.current = pasted;
   draftRef.current = draft;
   sendDictationRef.current = sendDictation;
   busyRef.current = busy;
   recordingRef.current = recording;
+  dictatingRef.current = dictating;
   const usingLive = liveDictationOffered && dictateMode === "live";
   const waiting = busy && messages[messages.length - 1]?.role !== "assistant";
   const live = waiting ? activity : null;
@@ -238,6 +257,61 @@ export function ChatPanel({
   }, [busy, messages.length]);
 
   useEffect(() => {
+    function closeAsk() {
+      if (!askTextRef.current) return;
+      askTextRef.current = "";
+      setAsk(null);
+      setAskPrompt("");
+    }
+    function onPointerUp(event: PointerEvent) {
+      if (event.pointerType === "touch") return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-selection-ask-popup]")) return;
+      const root = panelRef.current;
+      const found = root ? readSelectionAsk(root, window.getSelection()) : null;
+      if (!found || busyRef.current || recordingRef.current || dictatingRef.current) {
+        closeAsk();
+        return;
+      }
+      const anchor = selectionAskAnchor(found.rect, { width: window.innerWidth, height: window.innerHeight });
+      if (askTextRef.current !== found.text) setAskPrompt("");
+      askTextRef.current = found.text;
+      setAsk({ text: found.text, ...anchor });
+    }
+    document.addEventListener("pointerup", onPointerUp);
+    return () => document.removeEventListener("pointerup", onPointerUp);
+  }, []);
+
+  useEffect(() => {
+    if (!busy && !recording && !dictating) return;
+    if (!askTextRef.current) return;
+    askTextRef.current = "";
+    setAsk(null);
+    setAskPrompt("");
+  }, [busy, recording, dictating]);
+
+  useEffect(() => {
+    if (!ask) return;
+    function closeAsk() {
+      askTextRef.current = "";
+      setAsk(null);
+      setAskPrompt("");
+    }
+    const viewport = viewportRef.current;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") closeAsk();
+    }
+    viewport?.addEventListener("scroll", closeAsk, { passive: true });
+    window.addEventListener("resize", closeAsk);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      viewport?.removeEventListener("scroll", closeAsk);
+      window.removeEventListener("resize", closeAsk);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ask]);
+
+  useEffect(() => {
     if (!editingId || savingEdit) return;
     if (!messages.some((message) => message.id === editingId)) {
       setEditingId(null);
@@ -261,6 +335,20 @@ export function ChatPanel({
     } catch {
       setDraft(trimmed);
     }
+  }
+
+  function closeAsk() {
+    askTextRef.current = "";
+    setAsk(null);
+    setAskPrompt("");
+  }
+
+  async function submitAsk(event: FormEvent) {
+    event.preventDefault();
+    const content = askAboutSelection(askPrompt, ask?.text ?? "");
+    if (!content || busyRef.current || recordingRef.current || dictatingRef.current) return;
+    closeAsk();
+    await sendContent(content);
   }
 
   function stopLiveCapture() {
@@ -589,7 +677,7 @@ export function ChatPanel({
   const showPicture = Boolean(emptyPicture) && !loading && messages.length === 0;
 
   return (
-    <Box className="intx-chat-panel">
+    <Box className="intx-chat-panel" ref={panelRef}>
       {showPicture ? <EmptyBody picture={emptyPicture ?? "agent"} sentence={emptyLabel} /> : null}
       {showPicture ? null : (
       <ScrollArea flex={1} p="lg" type="auto" viewportRef={viewportRef}>
@@ -634,6 +722,13 @@ export function ChatPanel({
                   withBorder
                   bg={message.role === "user" ? "var(--mantine-primary-color-0)" : "white"}
                   style={message.role === "user" ? { borderColor: "var(--mantine-primary-color-2)" } : undefined}
+                  {...(selectionAskable(message) && !editing ? { "data-selection-ask": "" } : {})}
+                  onClick={(event) => {
+                    if (!selectionAskable(message) || editing) return;
+                    const selected = window.getSelection();
+                    if (!selected || selected.isCollapsed) return;
+                    if (event.target instanceof Element && event.target.closest("a")) event.preventDefault();
+                  }}
                 >
                   {editing ? (
                     <form
@@ -855,6 +950,15 @@ export function ChatPanel({
           </Group>
         </Stack>
       </Paper>
+      {ask ? (
+        <SelectionAskPopup
+          ask={ask}
+          prompt={askPrompt}
+          onPrompt={setAskPrompt}
+          onClose={closeAsk}
+          onSubmit={(event) => void submitAsk(event)}
+        />
+      ) : null}
     </Box>
   );
 }
@@ -961,6 +1065,12 @@ function isAppReply(message: ChatMessage): boolean {
   return message.role === "assistant" && readWidgetReply(message.content)?.type === "app";
 }
 
+function selectionAskable(message: ChatMessage): boolean {
+  if (message.role !== "assistant") return false;
+  const type = readWidgetReply(message.content)?.type;
+  return type !== "app" && type !== SELECTION_WIDGET && type !== SELECT_WIDGET;
+}
+
 function MessageBody({
   message,
   apps,
@@ -1020,15 +1130,26 @@ function LiveTurn({ activity }: { activity: ChatActivity }) {
 }
 
 function ChatThought({ thought }: { thought: string }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const text = thought.trim();
   if (!text) return null;
   return (
-    <Paper p="xs" radius="md" withBorder bg="var(--mantine-color-gray-0)">
-      <UnstyledButton onClick={() => setOpen((current) => !current)} aria-expanded={open}>
-        <Text size="xs" fw={600}>
-          Reasoning
-        </Text>
+    <Paper px={6} py={2} radius="md" withBorder bg="var(--mantine-color-gray-0)">
+      <UnstyledButton onClick={() => setOpen((current) => !current)} aria-expanded={open} w="100%">
+        <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+          <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+            <IconBrain size={12} stroke={1.5} aria-hidden style={{ flexShrink: 0 }} />
+            <Text size="xs" fw={600}>
+              Reasoning
+            </Text>
+          </Group>
+          <IconChevronRight
+            size={12}
+            stroke={1.5}
+            aria-hidden
+            style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
+          />
+        </Group>
       </UnstyledButton>
       <Collapse expanded={open}>
         <Text size="xs" c="dimmed" mt={4} style={{ whiteSpace: "pre-wrap" }}>
@@ -1047,7 +1168,7 @@ function ChatSteps({ steps }: { steps: ChatStep[] }) {
       {steps.map((step, index) => {
         const open = opened[index] ?? false;
         return (
-          <Paper key={`${step.name}-${index}`} p="xs" radius="md" withBorder bg="var(--mantine-color-gray-0)">
+          <Paper key={`${step.name}-${index}`} px={6} py={2} radius="md" withBorder bg="var(--mantine-color-gray-0)">
             <UnstyledButton
               onClick={() => setOpened((current) => ({ ...current, [index]: !open }))}
               aria-expanded={open}
@@ -1087,5 +1208,54 @@ function ChatSteps({ steps }: { steps: ChatStep[] }) {
         );
       })}
     </Stack>
+  );
+}
+
+function SelectionAskPopup({
+  ask,
+  prompt,
+  onPrompt,
+  onClose,
+  onSubmit,
+}: {
+  ask: { text: string; left: number; top: number };
+  prompt: string;
+  onPrompt: (value: string) => void;
+  onClose: () => void;
+  onSubmit: (event: FormEvent) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.focus({ preventScroll: true });
+  }, [ask.text]);
+  const quote = ask.text.replace(/\s+/g, " ");
+  return createPortal(
+    <Box
+      component="form"
+      className="intx-selection-ask"
+      data-selection-ask-popup=""
+      style={{ top: ask.top, left: ask.left }}
+      onSubmit={onSubmit}
+      onMouseDown={(event) => {
+        if (event.target instanceof Element && event.target.closest("input")) return;
+        event.preventDefault();
+      }}
+    >
+      <Text className="intx-selection-ask-quote" size="xs" c="dimmed">{`"${quote}"`}</Text>
+      <TextInput
+        ref={inputRef}
+        size="xs"
+        placeholder="Ask about this"
+        aria-label="Ask about the selection"
+        value={prompt}
+        onChange={(event) => onPrompt(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          onClose();
+        }}
+      />
+    </Box>,
+    document.body,
   );
 }

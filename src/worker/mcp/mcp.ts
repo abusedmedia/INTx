@@ -214,11 +214,6 @@ function agentSource(row: McpAgentRow) {
     id: row.id,
     name: row.name,
     instructions: row.instructions,
-    responseSchema: row.response_schema,
-    functionEnabled: row.function_enabled === 1,
-    functionName: row.function_name,
-    functionDescription: row.function_description,
-    functionParameters: row.function_parameters,
   };
 }
 

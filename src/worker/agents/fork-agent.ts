@@ -3,7 +3,12 @@ import { deleteOwnedAgent, ensureAgentChat } from "./agent-stub";
 import { insertChatMessages, listChatMessagePage, listChatMessages, type ChatMessage } from "../chat/chat";
 import { forkAgentName, messagesThrough } from "./fork-chat";
 import { toolAgentClosed } from "../../tools/select.ts";
-import { readAgentToolSelection, writeAgentToolSelection } from "../tools/tools-db";
+import {
+  readAgentAgentSelection,
+  readAgentToolSelection,
+  writeAgentAgentSelection,
+  writeAgentToolSelection,
+} from "../tools/tools-db";
 
 export type ForkedAgent =
   | { agent: AgentRow; messages: ChatMessage[]; hasMore: boolean }
@@ -30,7 +35,6 @@ export async function forkAgentChat(
     source.instructions,
     source.provider,
     source.model,
-    source.response_schema,
   );
 
   try {
@@ -41,6 +45,14 @@ export async function forkAgentChat(
         env,
         created.id,
         selection.keys.filter((key) => !toolAgentClosed(key)),
+      );
+    }
+    const agents = await readAgentAgentSelection(env, agentId);
+    if (agents.configured) {
+      await writeAgentAgentSelection(
+        env,
+        created.id,
+        agents.ids.filter((id) => id !== created.id),
       );
     }
     await insertChatMessages(env, created.id, kept);

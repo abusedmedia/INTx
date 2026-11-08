@@ -19,18 +19,15 @@ function input(patch: Partial<TriggerInput> = {}): TriggerInput {
     scheduleCron: "",
     scheduleInput: "",
     apiEnabled: false,
+    apiResponseModel: [],
     webhookEnabled: false,
     webhookUrl: "",
-    functionEnabled: false,
-    functionName: "",
-    functionDescription: "",
-    functionParameters: "",
     mcpEnabled: false,
     ...patch,
   });
 }
 
-test("accepts a schedule, webhook, and function together", () => {
+test("accepts a schedule, webhook, and MCP together", () => {
   const error = triggerError(
     input({
       scheduleEnabled: true,
@@ -38,9 +35,7 @@ test("accepts a schedule, webhook, and function together", () => {
       scheduleInput: "Summarize yesterday.",
       webhookEnabled: true,
       webhookUrl: "https://example.com/hooks/agent",
-      functionEnabled: true,
-      functionName: "summarize",
-      functionDescription: "Summarizes the notes it is given.",
+      mcpEnabled: true,
     }),
   );
   assert.equal(error, null);
@@ -60,9 +55,20 @@ test("rejects a webhook that is not http or https", () => {
   );
 });
 
-test("rejects a function without a description", () => {
-  const error = triggerError(input({ functionEnabled: true, functionName: "lookup", functionDescription: "" }));
-  assert.equal(error, "Describe what the function does.");
+test("requires a JSON reply schema when the API is on", () => {
+  assert.equal(
+    triggerError(input({ apiEnabled: true, apiResponseModel: [] })),
+    "Paste a JSON schema for the API reply.",
+  );
+  assert.equal(
+    triggerError(
+      input({
+        apiEnabled: true,
+        apiResponseModel: [{ name: "summary", type: "string", description: "Brief summary" }],
+      }),
+    ),
+    null,
+  );
 });
 
 test("reads an empty parameter list as one string input", () => {

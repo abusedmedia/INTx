@@ -17,13 +17,12 @@ function input(patch: Partial<ToolTriggerInput> = {}): ToolTriggerInput {
     apiEnabled: false,
     webhookEnabled: false,
     webhookUrl: "",
-    functionEnabled: false,
     mcpEnabled: false,
     ...patch,
   };
 }
 
-test("accepts a schedule, webhook, and function together", () => {
+test("accepts a schedule, webhook, and MCP together", () => {
   assert.equal(
     toolTriggerError(
       input({
@@ -32,7 +31,6 @@ test("accepts a schedule, webhook, and function together", () => {
         scheduleInput: '{"limit":1}',
         webhookEnabled: true,
         webhookUrl: "https://example.com/hooks/tool",
-        functionEnabled: true,
         mcpEnabled: true,
       }),
       false,

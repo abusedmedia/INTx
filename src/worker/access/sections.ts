@@ -47,7 +47,7 @@ export function editableSections(admin: boolean, rows: readonly MembershipEditin
 export function editSection(method: string, path: string): MainSection | null {
   if (method === "PATCH" && /^\/api\/agents\/[^/]+$/.test(path)) return "agents";
   if (method === "DELETE" && /^\/api\/agents\/[^/]+$/.test(path)) return "agents";
-  if (method === "PUT" && /^\/api\/agents\/[^/]+\/(?:tools|triggers)$/.test(path)) return "agents";
+  if (method === "PUT" && /^\/api\/agents\/[^/]+\/(?:tools|agents|triggers)$/.test(path)) return "agents";
   if (method === "POST" && /^\/api\/agents\/[^/]+\/api-token$/.test(path)) return "agents";
 
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/apps\/[^/]+$/.test(path)) return "apps";
@@ -78,6 +78,7 @@ export function sectionForPath(method: string, path: string): MainSection | null
   if (isAgentRunRequest(method, path) || isToolRunRequest(method, path)) return null;
   if (path === "/api/apps" || path.startsWith("/api/apps/")) return "apps";
   if (path === "/api/agents" || path.startsWith("/api/agents/")) return "agents";
+
   if (path === "/api/activities" || path.startsWith("/api/activities/")) return "activities";
   if (path === "/api/admin/tools" || path.startsWith("/api/admin/tools/")) return "tools";
   if (path === "/api/tables" || path.startsWith("/api/tables/")) return "settings";

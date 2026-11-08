@@ -25,19 +25,17 @@ import {
 } from "../../llm-providers";
 import type { AgentTriggerFlags } from "../../agent-triggers";
 import { readResponseSchemaText, schemaOf, type ResponseField } from "../../response-model";
+import { AgentPromptComposer } from "./AgentPromptComposer";
 
 type Triggers = {
   scheduleEnabled: boolean;
   scheduleCron: string;
   scheduleInput: string;
   apiEnabled: boolean;
+  apiResponseModel: ResponseField[];
   apiTokenPrefix: string;
   webhookEnabled: boolean;
   webhookUrl: string;
-  functionEnabled: boolean;
-  functionName: string;
-  functionDescription: string;
-  functionParameters: string;
   mcpEnabled: boolean;
 };
 
@@ -47,7 +45,6 @@ type AgentRecord = {
   instructions: string;
   provider: string;
   model: string;
-  responseModel: ResponseField[];
 };
 
 export type AgentSettingsPatch = {
@@ -55,7 +52,6 @@ export type AgentSettingsPatch = {
   instructions: string;
   provider?: string;
   model?: string;
-  responseModel: ResponseField[];
 };
 
 type AgentSettingsProps = {
@@ -85,13 +81,10 @@ const EMPTY_TRIGGERS: Triggers = {
   scheduleCron: "",
   scheduleInput: "",
   apiEnabled: false,
+  apiResponseModel: [],
   apiTokenPrefix: "",
   webhookEnabled: false,
   webhookUrl: "",
-  functionEnabled: false,
-  functionName: "",
-  functionDescription: "",
-  functionParameters: "",
   mcpEnabled: false,
 };
 
@@ -113,8 +106,6 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
   const [name, setName] = useState(agent.name);
   const [instructions, setInstructions] = useState(agent.instructions);
   const [selection, setSelection] = useState(() => savedModelKey(agent));
-  const [jsonReply, setJsonReply] = useState(() => agent.responseModel.length > 0);
-  const [schemaDraft, setSchemaDraft] = useState(() => schemaDraftFrom(agent.responseModel));
   const [catalog, setCatalog] = useState<LlmModelRef[] | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -125,21 +116,16 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
   const trimmedName = name.trim();
   const trimmedInstructions = instructions.trim();
   const currentKey = savedModelKey(agent);
-  const savedSchema = schemaDraftFrom(agent.responseModel);
   const dirty =
     trimmedName !== agent.name ||
     trimmedInstructions !== agent.instructions ||
-    selection !== currentKey ||
-    jsonReply !== (agent.responseModel.length > 0) ||
-    (jsonReply ? schemaDraft.trim() : "") !== savedSchema;
+    selection !== currentKey;
 
   useEffect(() => {
     setName(agent.name);
     setInstructions(agent.instructions);
     setSelection(savedModelKey(agent));
-    setJsonReply(agent.responseModel.length > 0);
-    setSchemaDraft(schemaDraftFrom(agent.responseModel));
-  }, [agent.name, agent.instructions, agent.provider, agent.model, savedSchema]);
+  }, [agent.name, agent.instructions, agent.provider, agent.model]);
 
   useEffect(() => {
     let cancelled = false;
@@ -175,19 +161,6 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
       setError("Write instructions for the agent.");
       return;
     }
-    let responseModel: ResponseField[] = [];
-    if (jsonReply) {
-      const read = readResponseSchemaText(schemaDraft);
-      if ("error" in read) {
-        setError(read.error);
-        return;
-      }
-      if (read.fields.length < 1) {
-        setError("Paste a JSON schema for the reply.");
-        return;
-      }
-      responseModel = read.fields;
-    }
     setSaving(true);
     setError(null);
     try {
@@ -197,9 +170,7 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
         name: trimmedName,
         instructions: trimmedInstructions,
         ...(offered ? { provider: offered.provider, model: offered.model } : {}),
-        responseModel,
       });
-      setSchemaDraft(schemaDraftFrom(responseModel));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save agent settings.");
     } finally {
@@ -232,17 +203,11 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
             disabled={busy}
             maxLength={80}
           />
-          <Textarea
-            label="Instructions"
-            description="System prompt injected at the start of every model call for this agent."
-            autosize
-            minRows={6}
-            maxRows={12}
-            value={instructions}
-            onChange={(event) => setInstructions(event.currentTarget.value)}
-            placeholder="System prompt for this agent…"
+          <AgentPromptComposer
+            name={name}
+            instructions={instructions}
+            onInstructionsChange={setInstructions}
             disabled={busy}
-            styles={{ input: { backgroundColor: "var(--mantine-color-gray-0)" } }}
           />
 
           {catalog ? (
@@ -278,32 +243,6 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
             <Text size="xs" c="dimmed">
               The saved model is no longer available. Choose another one to replace it.
             </Text>
-          ) : null}
-
-          <Switch
-            label="JSON reply"
-            description="The final reply is one JSON object. Chat, a schedule, the API, a function, a webhook, and an app all receive that object. The agent can still call tools first."
-            checked={jsonReply}
-            disabled={busy}
-            onChange={(event) => {
-              const on = event.currentTarget.checked;
-              setJsonReply(on);
-              if (on && !schemaDraft.trim()) setSchemaDraft(SCHEMA_PLACEHOLDER);
-            }}
-          />
-          {jsonReply ? (
-            <Textarea
-              label="Schema"
-              description="One object schema. Each property is string, number, or boolean. required lists the fields, up to 16."
-              placeholder={SCHEMA_PLACEHOLDER}
-              autosize
-              minRows={8}
-              maxRows={20}
-              value={schemaDraft}
-              disabled={busy}
-              onChange={(event) => setSchemaDraft(event.currentTarget.value)}
-              styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-            />
           ) : null}
 
           {error ? (
@@ -351,7 +290,6 @@ function triggerFlags(triggers: Triggers): AgentTriggerFlags {
     scheduleEnabled: triggers.scheduleEnabled,
     apiEnabled: triggers.apiEnabled,
     webhookEnabled: triggers.webhookEnabled,
-    functionEnabled: triggers.functionEnabled,
     mcpEnabled: triggers.mcpEnabled,
   };
 }
@@ -364,6 +302,7 @@ export function AgentTriggers({
   onSaved?: (triggers: AgentTriggerFlags) => void;
 }) {
   const [triggers, setTriggers] = useState<Triggers>(EMPTY_TRIGGERS);
+  const [schemaDraft, setSchemaDraft] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [rotating, setRotating] = useState(false);
@@ -378,8 +317,14 @@ export function AgentTriggers({
         const body = await readJson<{ triggers: Triggers }>(response);
         if (!response.ok) throw new Error(body.error ?? "Agent triggers could not be loaded.");
         if (cancelled) return;
-        setTriggers(body.triggers);
-        setSavedApi(body.triggers.apiEnabled);
+        const next = {
+          ...EMPTY_TRIGGERS,
+          ...body.triggers,
+          apiResponseModel: body.triggers.apiResponseModel ?? [],
+        };
+        setTriggers(next);
+        setSchemaDraft(schemaDraftFrom(next.apiResponseModel));
+        setSavedApi(next.apiEnabled);
         setReady(true);
       })
       .catch((err: unknown) => {
@@ -396,6 +341,19 @@ export function AgentTriggers({
 
   async function save() {
     if (saving || !ready) return;
+    let apiResponseModel: ResponseField[] = [];
+    if (triggers.apiEnabled || schemaDraft.trim()) {
+      const read = readResponseSchemaText(schemaDraft);
+      if ("error" in read) {
+        setError(read.error);
+        return;
+      }
+      if (triggers.apiEnabled && read.fields.length < 1) {
+        setError("Paste a JSON schema for the API reply.");
+        return;
+      }
+      apiResponseModel = read.fields;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -407,19 +365,22 @@ export function AgentTriggers({
           scheduleCron: triggers.scheduleCron,
           scheduleInput: triggers.scheduleInput,
           apiEnabled: triggers.apiEnabled,
+          apiResponseModel,
           webhookEnabled: triggers.webhookEnabled,
           webhookUrl: triggers.webhookUrl,
-          functionEnabled: triggers.functionEnabled,
-          functionName: triggers.functionName,
-          functionDescription: triggers.functionDescription,
-          functionParameters: triggers.functionParameters,
           mcpEnabled: triggers.mcpEnabled,
         }),
       });
       const body = await readJson<{ triggers: Triggers }>(response);
       if (body.triggers) {
-        setTriggers(body.triggers);
-        setSavedApi(body.triggers.apiEnabled);
+        const next = {
+          ...EMPTY_TRIGGERS,
+          ...body.triggers,
+          apiResponseModel: body.triggers.apiResponseModel ?? [],
+        };
+        setTriggers(next);
+        setSchemaDraft(schemaDraftFrom(next.apiResponseModel));
+        setSavedApi(next.apiEnabled);
       }
       if (body.apiToken) setIssuedToken(body.apiToken);
       if (!response.ok) throw new Error(body.error ?? "Could not save triggers.");
@@ -489,10 +450,14 @@ export function AgentTriggers({
 
             <Switch
               label="API"
-              description="A bearer token can start this agent and read the reply."
+              description="A bearer token can start this agent. The reply is always the JSON object below."
               checked={triggers.apiEnabled}
               disabled={saving}
-              onChange={(event) => patchTriggers({ apiEnabled: event.currentTarget.checked })}
+              onChange={(event) => {
+                const on = event.currentTarget.checked;
+                patchTriggers({ apiEnabled: on });
+                if (on && !schemaDraft.trim()) setSchemaDraft(SCHEMA_PLACEHOLDER);
+              }}
             />
             {triggers.apiEnabled ? (
               <Stack gap="xs" pl="sm">
@@ -502,8 +467,20 @@ export function AgentTriggers({
                 <Text size="xs" c="dimmed">
                   Header Authorization: Bearer &lt;token&gt;. Body {`{"input":"..."}`}. The response is the run id,
                   and the turn finishes if the caller disconnects. Read it with GET /api/agents/{agentId}/runs/&lt;runId&gt;
-                  and the same token.
+                  and the same token. The run output is the JSON object from this schema.
                 </Text>
+                <Textarea
+                  label="JSON reply"
+                  description="Required. One object schema. Each property is string, number, or boolean. required lists the fields, up to 16."
+                  placeholder={SCHEMA_PLACEHOLDER}
+                  autosize
+                  minRows={8}
+                  maxRows={20}
+                  value={schemaDraft}
+                  disabled={saving}
+                  onChange={(event) => setSchemaDraft(event.currentTarget.value)}
+                  styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                />
                 {triggers.apiTokenPrefix ? (
                   <Text size="sm" c="dimmed">
                     Current token starts with {triggers.apiTokenPrefix}.
@@ -533,7 +510,7 @@ export function AgentTriggers({
 
             <Switch
               label="Webhook"
-              description="After chat, a schedule, an API call, or a function call finishes, INTx POSTs the input and output here."
+              description="After chat, a schedule, an API call, an app call, or an MCP call finishes, INTx POSTs the input and output here."
               checked={triggers.webhookEnabled}
               disabled={saving}
               onChange={(event) => patchTriggers({ webhookEnabled: event.currentTarget.checked })}
@@ -551,53 +528,11 @@ export function AgentTriggers({
 
             <Switch
               label="MCP"
-              description="An external client can call this agent. Off until you turn it on."
+              description="An external client can call this agent. The reply is plain text, not a chat widget. Off until you turn it on."
               checked={triggers.mcpEnabled}
               disabled={saving}
               onChange={(event) => patchTriggers({ mcpEnabled: event.currentTarget.checked })}
             />
-
-            <Switch
-              label="Function"
-              description="Expose this agent as a tool. Other agents you own can call it when they have INTx Agents checked."
-              checked={triggers.functionEnabled}
-              disabled={saving}
-              onChange={(event) => patchTriggers({ functionEnabled: event.currentTarget.checked })}
-            />
-            {triggers.functionEnabled ? (
-              <Stack gap="xs" pl="sm">
-                <TextInput
-                  label="Name"
-                  description="Lowercase letters, numbers, and underscores."
-                  placeholder="lookup_notes"
-                  value={triggers.functionName}
-                  disabled={saving}
-                  onChange={(event) => patchTriggers({ functionName: event.currentTarget.value })}
-                />
-                <Textarea
-                  label="Description"
-                  description="Tells the caller when to use this tool."
-                  autosize
-                  minRows={2}
-                  maxRows={6}
-                  value={triggers.functionDescription}
-                  disabled={saving}
-                  onChange={(event) => patchTriggers({ functionDescription: event.currentTarget.value })}
-                />
-                <Textarea
-                  label="Parameters"
-                  description="Optional JSON. Leave empty to accept one string field named input."
-                  placeholder='{"properties":{"input":{"type":"string"}},"required":["input"]}'
-                  autosize
-                  minRows={3}
-                  maxRows={8}
-                  value={triggers.functionParameters}
-                  disabled={saving}
-                  onChange={(event) => patchTriggers({ functionParameters: event.currentTarget.value })}
-                  styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-                />
-              </Stack>
-            ) : null}
           </>
         ) : null}
         {error ? (

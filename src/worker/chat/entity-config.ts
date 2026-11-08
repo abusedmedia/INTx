@@ -1,4 +1,3 @@
-import { fieldsFromSchema, type ResponseField } from "../../response-model.ts";
 import type { ToolSettingValue } from "../../tools/types.ts";
 import type { AgentToolView, ToolAdminView } from "../tools/tools.ts";
 import type { ToolTriggerSettings } from "../tools/tool-triggers.ts";
@@ -66,7 +65,6 @@ export function toolEntityConfig(tool: ToolAdminView, triggers: ToolTriggerSetti
             apiTokenPrefix: "",
             webhookEnabled: false,
             webhookUrl: "",
-            functionEnabled: false,
             mcpEnabled: tool.mcpEnabled,
           },
         ),
@@ -77,9 +75,8 @@ export type AgentEntityConfig = {
   name: string;
   provider: string;
   model: string;
-  jsonReply: ResponseField[] | null;
   tools: {
-    selected: { name: string; description: string; locked: boolean }[];
+    selected: { name: string; description: string }[];
     disabled: string[];
   };
   triggers: ReturnType<typeof publicAgentTriggers>;
@@ -90,19 +87,15 @@ export function agentEntityConfig(
     name: string;
     provider: string;
     model: string;
-    responseModel?: ResponseField[];
-    response_schema?: string;
   },
   tools: AgentToolView[],
   triggers: TriggerSettings,
 ): AgentEntityConfig {
-  const responseModel =
-    agent.responseModel ?? (agent.response_schema !== undefined ? fieldsFromSchema(agent.response_schema) : []);
   const selected: AgentEntityConfig["tools"]["selected"] = [];
   const disabled: string[] = [];
   for (const tool of tools) {
     if (tool.selected) {
-      selected.push({ name: tool.name, description: tool.description, locked: tool.locked });
+      selected.push({ name: tool.name, description: tool.description });
     } else {
       disabled.push(tool.name);
     }
@@ -111,7 +104,6 @@ export function agentEntityConfig(
     name: agent.name,
     provider: agent.provider,
     model: agent.model,
-    jsonReply: responseModel.length > 0 ? responseModel : null,
     tools: { selected, disabled },
     triggers: publicAgentTriggers(triggers),
   };
@@ -154,7 +146,6 @@ export function publicToolTriggers(triggers: ToolTriggerSettings) {
       enabled: triggers.webhookEnabled,
       url: triggers.webhookUrl,
     },
-    function: { enabled: triggers.functionEnabled },
     mcp: { enabled: triggers.mcpEnabled },
   };
 }
@@ -169,16 +160,11 @@ export function publicAgentTriggers(triggers: TriggerSettings) {
     api: {
       enabled: triggers.apiEnabled,
       tokenPrefix: triggers.apiTokenPrefix,
+      jsonReply: triggers.apiResponseModel.length > 0 ? triggers.apiResponseModel : null,
     },
     webhook: {
       enabled: triggers.webhookEnabled,
       url: triggers.webhookUrl,
-    },
-    function: {
-      enabled: triggers.functionEnabled,
-      name: triggers.functionName,
-      description: triggers.functionDescription,
-      parameters: triggers.functionParameters,
     },
     mcp: { enabled: triggers.mcpEnabled },
   };

@@ -1,3 +1,4 @@
+import { readResponseModel, type ResponseField } from "../../response-model.ts";
 import { isCron } from "./cron.ts";
 
 export const MAX_TRIGGER_INPUT = 4000;
@@ -7,12 +8,9 @@ export type TriggerInput = {
   scheduleCron: string;
   scheduleInput: string;
   apiEnabled: boolean;
+  apiResponseModel: ResponseField[];
   webhookEnabled: boolean;
   webhookUrl: string;
-  functionEnabled: boolean;
-  functionName: string;
-  functionDescription: string;
-  functionParameters: string;
   mcpEnabled: boolean;
 };
 
@@ -34,7 +32,6 @@ export const DEFAULT_FUNCTION_PARAMETERS: FunctionParameters = {
   required: ["input"],
 };
 
-const FUNCTION_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export function emptyTriggerSettings(): TriggerSettings {
@@ -43,13 +40,10 @@ export function emptyTriggerSettings(): TriggerSettings {
     scheduleCron: "",
     scheduleInput: "",
     apiEnabled: false,
+    apiResponseModel: [],
     apiTokenPrefix: "",
     webhookEnabled: false,
     webhookUrl: "",
-    functionEnabled: false,
-    functionName: "",
-    functionDescription: "",
-    functionParameters: "",
     mcpEnabled: false,
   };
 }
@@ -62,12 +56,9 @@ export function isTriggerInput(value: unknown): value is TriggerInput {
     typeof body.scheduleCron === "string" &&
     typeof body.scheduleInput === "string" &&
     typeof body.apiEnabled === "boolean" &&
+    Array.isArray(body.apiResponseModel) &&
     typeof body.webhookEnabled === "boolean" &&
     typeof body.webhookUrl === "string" &&
-    typeof body.functionEnabled === "boolean" &&
-    typeof body.functionName === "string" &&
-    typeof body.functionDescription === "string" &&
-    typeof body.functionParameters === "string" &&
     typeof body.mcpEnabled === "boolean"
   );
 }
@@ -78,48 +69,46 @@ export function normalizeTriggerInput(input: TriggerInput): TriggerInput {
     scheduleCron: input.scheduleCron.trim(),
     scheduleInput: input.scheduleInput.trim(),
     apiEnabled: input.apiEnabled,
+    apiResponseModel: Array.isArray(input.apiResponseModel) ? input.apiResponseModel : [],
     webhookEnabled: input.webhookEnabled,
     webhookUrl: input.webhookUrl.trim(),
-    functionEnabled: input.functionEnabled,
-    functionName: input.functionName.trim(),
-    functionDescription: input.functionDescription.trim(),
-    functionParameters: input.functionParameters.trim(),
     mcpEnabled: input.mcpEnabled,
   };
 }
 
-export function triggerError(input: TriggerInput): string | null {
-  if (input.scheduleCron.length > 80) return "Use a five-field cron expression in UTC.";
-  if (input.scheduleInput.length > MAX_TRIGGER_INPUT) {
-    return `Keep the schedule input within ${MAX_TRIGGER_INPUT} characters.`;
+/** Validates triggers and returns the API reply fields to store. */
+export function readTriggerInput(
+  input: TriggerInput,
+): { input: TriggerInput; apiResponseModel: ResponseField[] } | { error: string } {
+  const normalized = normalizeTriggerInput(input);
+  if (normalized.scheduleCron.length > 80) return { error: "Use a five-field cron expression in UTC." };
+  if (normalized.scheduleInput.length > MAX_TRIGGER_INPUT) {
+    return { error: `Keep the schedule input within ${MAX_TRIGGER_INPUT} characters.` };
   }
-  if (input.webhookUrl.length > 2000) return "Keep the webhook URL within 2000 characters.";
-  if (input.functionName.length > 64) {
-    return "Name the function with lowercase letters, numbers, and underscores.";
-  }
-  if (input.functionDescription.length > 500) {
-    return "Keep the function description within 500 characters.";
-  }
-  if (input.functionParameters.length > 4000) {
-    return "Keep the function parameters within 4000 characters.";
+  if (normalized.webhookUrl.length > 2000) return { error: "Keep the webhook URL within 2000 characters." };
+
+  const read = readResponseModel(normalized.apiResponseModel);
+  if ("error" in read) return { error: read.error };
+  if (normalized.apiEnabled && read.fields.length < 1) {
+    return { error: "Paste a JSON schema for the API reply." };
   }
 
-  if (input.scheduleEnabled && !isCron(input.scheduleCron)) {
-    return "Use a five-field cron expression in UTC.";
+  if (normalized.scheduleEnabled && !isCron(normalized.scheduleCron)) {
+    return { error: "Use a five-field cron expression in UTC." };
   }
-  if (input.webhookEnabled) {
-    const urlError = webhookUrlError(input.webhookUrl);
-    if (urlError) return urlError;
+  if (normalized.webhookEnabled) {
+    const urlError = webhookUrlError(normalized.webhookUrl);
+    if (urlError) return { error: urlError };
   }
-  if (input.functionEnabled) {
-    if (!FUNCTION_NAME.test(input.functionName)) {
-      return "Name the function with lowercase letters, numbers, and underscores.";
-    }
-    if (input.functionDescription.length < 1) return "Describe what the function does.";
-    const parameters = readFunctionParameters(input.functionParameters);
-    if ("error" in parameters) return parameters.error;
-  }
-  return null;
+  return {
+    input: { ...normalized, apiResponseModel: read.fields },
+    apiResponseModel: read.fields,
+  };
+}
+
+export function triggerError(input: TriggerInput): string | null {
+  const read = readTriggerInput(input);
+  return "error" in read ? read.error : null;
 }
 
 export function webhookUrlError(value: string): string | null {

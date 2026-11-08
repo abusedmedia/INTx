@@ -1,11 +1,11 @@
-import { AGENTS_KEY } from "../../tools/agents/tool.ts";
-
-/** Function-exposed agents are offered only when INTx Agents is on this turn. */
-export function mayCallAgents(plugins: readonly { key: string }[]): boolean {
-  return plugins.some((plugin) => plugin.key === AGENTS_KEY);
-}
-
-/** An app calls other agents only when INTx Agents is one of its tools. */
-export function offeredAgents<T>(tools: readonly { key: string }[], agents: readonly T[]): T[] {
-  return mayCallAgents(tools) ? [...agents] : [];
+/** Selected agents are offered from the Agents checklist, not from a tool gate. */
+export function selectConfiguredAgents<T>(
+  agents: readonly T[],
+  configured: boolean,
+  selectedIds: readonly string[],
+  idOf: (agent: T) => string,
+): T[] {
+  if (!configured) return [];
+  const chosen = new Set(selectedIds);
+  return agents.filter((agent) => chosen.has(idOf(agent)));
 }

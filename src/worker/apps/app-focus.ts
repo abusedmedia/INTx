@@ -1,7 +1,11 @@
 import { getCodeApp } from "../../apps/index.ts";
-import { mayCallAgents, offeredAgents } from "../agents/agent-functions";
+import { selectConfiguredAgents } from "../agents/agent-functions";
 import { listAgentsForUser, type VisibleAgent } from "../agents/agents-db";
-import { selectChecked } from "./app-selection";
+import { getToolPlugin } from "../../tools/index.ts";
+import { INTERFACE_STORE_KEY } from "../../tools/interface-store/tool.ts";
+import { isToolEnabled, selectAgentTools, toolPickerClosed } from "../../tools/select.ts";
+import type { ToolPlugin } from "../../tools/types.ts";
+import { expandMcpServers, loadToolCatalog } from "../tools/tools";
 import {
   openInterface,
   readCodeAppFocus,
@@ -12,10 +16,6 @@ import {
   writeAppAgents,
   writeAppTools,
 } from "./apps-db";
-import { isToolEnabled, selectAgentTools } from "../../tools/select.ts";
-import type { ToolPlugin } from "../../tools/types.ts";
-import { listFunctionTools, type FunctionTool } from "../triggers/triggers-db";
-import { expandMcpServers, loadToolCatalog } from "../tools/tools";
 
 export type InterfaceToolChoice = {
   key: string;
@@ -35,7 +35,7 @@ export async function interfaceFocus(
   env: Env,
   userId: string,
   appId: string,
-): Promise<{ tools: ToolPlugin[]; agents: VisibleAgent[]; functions: FunctionTool[]; ownerId: string } | null> {
+): Promise<{ tools: ToolPlugin[]; agents: VisibleAgent[]; ownerId: string } | null> {
   const opened = await openInterface(env, userId, appId);
   if (!opened || !("record" in opened)) return null;
   const [catalog, agents, focus] = await Promise.all([
@@ -43,17 +43,26 @@ export async function interfaceFocus(
     listAgentsForUser(env, userId),
     opened.kind === "code" ? readCodeAppFocus(env, appId) : readAppFocus(env, appId),
   ]);
-  const tools = await expandMcpServers(
-    env,
-    selectAgentTools(catalog.tools, catalog.enabled, focus?.toolsConfigured ?? false, focus?.toolKeys ?? []),
-    catalog,
+  const selected = selectAgentTools(
+    catalog.tools,
+    catalog.enabled,
+    focus?.toolsConfigured ?? false,
+    focus?.toolKeys ?? [],
   );
-  const callable = offeredAgents(
-    tools,
-    selectChecked(agents, focus?.agentsConfigured ?? false, focus?.agentIds ?? [], (agent) => agent.id),
+  const tools = await expandMcpServers(env, withImplicitStore(selected), catalog);
+  const callable = selectConfiguredAgents(
+    agents,
+    focus?.agentsConfigured ?? false,
+    focus?.agentIds ?? [],
+    (agent) => agent.id,
   );
-  const functions = mayCallAgents(tools) ? await listFunctionTools(env, opened.ownerId, []) : [];
-  return { tools, agents: callable, functions, ownerId: opened.ownerId };
+  return { tools, agents: callable, ownerId: opened.ownerId };
+}
+
+function withImplicitStore(tools: ToolPlugin[]): ToolPlugin[] {
+  if (tools.some((tool) => tool.key === INTERFACE_STORE_KEY)) return tools;
+  const store = getToolPlugin(INTERFACE_STORE_KEY);
+  return store ? [...tools, store] : tools;
 }
 
 async function focusFor(
@@ -79,7 +88,7 @@ export async function interfaceToolChoices(env: Env, userId: string, appId: stri
     ),
   );
   return catalog.tools
-    .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key))
+    .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
     .map((plugin) => ({
       key: plugin.key,
       name: plugin.name,
@@ -98,7 +107,9 @@ export async function saveInterfaceToolChoices(
   if (!found) return null;
   const catalog = await loadToolCatalog(env);
   const allowed = new Set(
-    catalog.tools.filter((plugin) => isToolEnabled(catalog.enabled, plugin.key)).map((plugin) => plugin.key),
+    catalog.tools
+      .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
+      .map((plugin) => plugin.key),
   );
   const chosen: string[] = [];
   for (const key of keys) {
@@ -121,9 +132,12 @@ export async function interfaceAgentChoices(
     found.code ? readCodeAppFocus(env, appId) : readAppFocus(env, appId),
   ]);
   const selected = new Set(
-    selectChecked(agents, focus?.agentsConfigured ?? false, focus?.agentIds ?? [], (agent) => agent.id).map(
+    selectConfiguredAgents(
+      agents,
+      focus?.agentsConfigured ?? false,
+      focus?.agentIds ?? [],
       (agent) => agent.id,
-    ),
+    ).map((agent) => agent.id),
   );
   return agents.map((agent) => ({
     id: agent.id,

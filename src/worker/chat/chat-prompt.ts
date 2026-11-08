@@ -5,6 +5,12 @@ import { storePrompt } from "../agents/agent-store.ts";
 const FALLBACK_INSTRUCTIONS = "You are a helpful assistant. Answer clearly and concisely.";
 const MAX_TOOL_DESCRIPTION = 500;
 
+export type AgentReplyMode = "widget" | "json" | "text";
+
+export function plainTextReplyPrompt(): string {
+  return "Your final reply is plain text and nothing else. Do not wrap it in JSON.";
+}
+
 export function buildAgentSystemPrompt(
   instructions: string,
   tools: AiTextGenerationToolLegacyInput[],
@@ -13,6 +19,7 @@ export function buildAgentSystemPrompt(
   widgetTypes?: readonly string[],
   storeSchema?: string | null,
   choices = true,
+  replyMode: AgentReplyMode = responseModel.length > 0 ? "json" : "widget",
 ): string {
   const parts = [instructions.trim() || FALLBACK_INSTRUCTIONS];
   const listed = tools.flatMap((tool) => toolLine(tool));
@@ -24,19 +31,21 @@ export function buildAgentSystemPrompt(
       "Call a tool when it helps answer the user.",
     );
   }
-  const reply = responseModelPrompt(responseModel);
-  const interfaceBlock = reply ? "" : interfaces.trim();
+  const mode = replyMode;
+  const interfaceBlock = mode === "widget" ? interfaces.trim() : "";
   if (interfaceBlock) parts.push("", interfaceBlock);
   if (storeSchema !== undefined) parts.push("", storePrompt(storeSchema));
-  parts.push(
-    "",
-    reply ||
-      widgetPrompt({
-        named: Boolean(interfaceBlock),
-        ...(widgetTypes ? { types: widgetTypes } : {}),
-        choices,
-      }),
-  );
+  const reply =
+    mode === "json"
+      ? responseModelPrompt(responseModel)
+      : mode === "text"
+        ? plainTextReplyPrompt()
+        : widgetPrompt({
+            named: Boolean(interfaceBlock),
+            ...(widgetTypes ? { types: widgetTypes } : {}),
+            choices,
+          });
+  parts.push("", reply);
   return parts.join("\n");
 }
 

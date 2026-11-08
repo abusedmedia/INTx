@@ -2,7 +2,6 @@ export type AgentTriggerFlags = {
   scheduleEnabled: boolean;
   apiEnabled: boolean;
   webhookEnabled: boolean;
-  functionEnabled: boolean;
   mcpEnabled: boolean;
 };
 
@@ -10,7 +9,6 @@ export const EMPTY_AGENT_TRIGGERS: AgentTriggerFlags = {
   scheduleEnabled: false,
   apiEnabled: false,
   webhookEnabled: false,
-  functionEnabled: false,
   mcpEnabled: false,
 };
 
@@ -19,7 +17,6 @@ const MARKS = [
   ["apiEnabled", "API"],
   ["webhookEnabled", "Webhook"],
   ["mcpEnabled", "MCP"],
-  ["functionEnabled", "Function"],
 ] as const;
 
 export type AgentTriggerMark = (typeof MARKS)[number][0];
@@ -33,7 +30,6 @@ export function agentTriggerFlags(
     schedule_enabled?: number | null;
     api_enabled?: number | null;
     webhook_enabled?: number | null;
-    function_enabled?: number | null;
     mcp_enabled?: number | null;
   } | null,
 ): AgentTriggerFlags {
@@ -41,7 +37,6 @@ export function agentTriggerFlags(
     scheduleEnabled: row?.schedule_enabled === 1,
     apiEnabled: row?.api_enabled === 1,
     webhookEnabled: row?.webhook_enabled === 1,
-    functionEnabled: row?.function_enabled === 1,
     mcpEnabled: row?.mcp_enabled === 1,
   };
 }

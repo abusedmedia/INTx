@@ -6,7 +6,7 @@ import {
   readStoredSettings,
 } from "../../tools/instance-settings.ts";
 import type { ToolPlugin, ToolSetting, ToolSettingValue } from "../../tools/types.ts";
-import { listCraftedTools, listEnabledFunctionNames } from "./crafted-db.ts";
+import { listCraftedTools } from "./crafted-db.ts";
 import { generateToolId, normalizeCraftedDescription, normalizeCraftedName } from "./crafted-source.ts";
 import {
   deleteToolInstanceRow,
@@ -148,6 +148,5 @@ async function takenKeys(env: Env): Promise<Set<string>> {
   const taken = new Set<string>(listToolPlugins().map((plugin) => plugin.key));
   for (const row of await listToolInstances(env)) taken.add(row.key);
   for (const tool of await listCraftedTools(env)) taken.add(tool.key);
-  for (const name of await listEnabledFunctionNames(env)) taken.add(name);
   return taken;
 }

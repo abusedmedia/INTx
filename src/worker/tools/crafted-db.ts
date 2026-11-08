@@ -225,13 +225,6 @@ export async function deleteCraftedToolRow(env: Env, key: string): Promise<boole
   return true;
 }
 
-export async function listEnabledFunctionNames(env: Env): Promise<string[]> {
-  const result = await env.DB.prepare(
-    "SELECT function_name FROM agent_triggers WHERE function_enabled = 1 AND function_name != ''",
-  ).all<{ function_name: string }>();
-  return result.results.map((row) => row.function_name);
-}
-
 function craftedFromRow(row: CraftedRow): CraftedToolRecord | null {
   const parameters = acceptParameters(parseJson(row.parameters));
   if ("error" in parameters) return null;

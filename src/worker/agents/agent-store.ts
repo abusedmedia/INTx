@@ -1,3 +1,6 @@
+const RESERVED_PREFIX_HINT = "cf_, _cf_, sqlite_, __, or pragma";
+const RESERVED_CALL = `Do not name a table that starts with ${RESERVED_PREFIX_HINT}. That call fails.`;
+
 const STATEMENT_LIMIT = 12_000;
 const PARAM_LIMIT = 100;
 const VALUE_LIMIT = 100_000;
@@ -55,7 +58,7 @@ export const AGENT_STORE_TOOLS: AiTextGenerationToolLegacyInput[] = [
   {
     name: STORE_SCHEMA,
     description:
-      "Call when this agent needs a new table or a change to its tables. One CREATE TABLE, CREATE INDEX, ALTER TABLE, DROP TABLE, or DROP INDEX statement. Returns the schema after the change.",
+      `Call when this agent needs a new table or a change to its tables. One CREATE TABLE, CREATE INDEX, ALTER TABLE, DROP TABLE, or DROP INDEX statement. Returns the schema after the change. ${RESERVED_CALL}`,
     parameters: {
       type: "object",
       properties: { statement: statementParameter },
@@ -65,7 +68,7 @@ export const AGENT_STORE_TOOLS: AiTextGenerationToolLegacyInput[] = [
   {
     name: STORE_WRITE,
     description:
-      "Call when rows in this agent's database should be inserted, updated, or deleted. One INSERT, UPDATE, DELETE, or REPLACE statement. Use ? placeholders and pass the values in params. Returns the rows the statement produced and the schema.",
+      `Call when rows in this agent's database should be inserted, updated, or deleted. One INSERT, UPDATE, DELETE, or REPLACE statement. Use ? placeholders and pass the values in params. Returns the rows the statement produced and the schema. ${RESERVED_CALL}`,
     parameters: {
       type: "object",
       properties: { statement: statementParameter, params: valueParameter },
@@ -75,7 +78,7 @@ export const AGENT_STORE_TOOLS: AiTextGenerationToolLegacyInput[] = [
   {
     name: STORE_QUERY,
     description:
-      "Call when the answer depends on rows in this agent's database. One SELECT statement. Use ? placeholders and pass the values in params. Returns the rows and the schema.",
+      `Call when the answer depends on rows in this agent's database. One SELECT statement. Use ? placeholders and pass the values in params. Returns the rows and the schema. ${RESERVED_CALL}`,
     parameters: {
       type: "object",
       properties: { statement: statementParameter, params: valueParameter },
@@ -101,7 +104,7 @@ export function storePrompt(schema: string | null): string {
     "Private database on this agent. agent_schema creates or changes tables. agent_write changes rows. agent_query reads rows.",
     "One statement per call. Use ? and params for values.",
     "Only tables you create here. Chat and platform tables are reserved and cannot be read, changed, or dropped.",
-    `A name cannot start with ${RESERVED_PREFIX_HINT}.`,
+    RESERVED_CALL,
     "Adding a column leaves existing rows empty until you write them. Dropping a column removes those values.",
   ].join(" ");
   if (schema === null) return `${lead}\nThe private database could not be read.`;
@@ -291,8 +294,6 @@ function mainVerb(tokens: Token[]): string | null {
   }
   return null;
 }
-
-const RESERVED_PREFIX_HINT = "cf_, _cf_, sqlite_, __, or pragma";
 
 export function reservedIdent(name: string): boolean {
   const lower = name.toLowerCase();

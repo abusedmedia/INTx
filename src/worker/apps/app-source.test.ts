@@ -201,7 +201,7 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /one input fence/);
   assert.match(prompt, /Leave the fence out to keep the current model/);
   assert.match(prompt, /That text is a widget object, and the text widget's content is markdown/);
-  assert.match(prompt, /When the agent lists a JSON reply, that text is the JSON object instead/);
+  assert.match(prompt, /That text is a widget object/);
   assert.match(prompt, /Persist only by calling a tool from the list below/);
   assert.match(prompt, /they have not said who can read it/);
   assert.match(prompt, /the reply is a selection widget and no component/);

@@ -19,7 +19,7 @@ export function WelcomePage({ name }: { name: string }) {
             {who ? `Welcome, ${who}` : "Welcome"}
           </Title>
           <Text c="dimmed" ta="center" size="lg">
-            The sections you can open are in the header.
+            The sections you can open are in the header, and in the menu on a small screen.
           </Text>
           <Text c="dimmed" ta="center" size="sm" maw={420}>
             Claude, ChatGPT, and Cursor connect at this deployment's /mcp address. They send you to Google, you
