@@ -34,6 +34,9 @@ import { SELECT_WIDGET } from "../../widgets/select/widget";
 import { readSelectionModel } from "../../widgets/selection/model";
 import { SelectionWidget } from "../../widgets/selection/SelectionWidget";
 import { SELECTION_WIDGET } from "../../widgets/selection/widget";
+import { readTasksModel } from "../../widgets/tasks/model";
+import { TasksWidget } from "../../widgets/tasks/TasksWidget";
+import { TASKS_WIDGET } from "../../widgets/tasks/widget";
 import { TextWidget } from "../../widgets/text/TextWidget";
 
 type User = { email: string; name: string };
@@ -768,6 +771,8 @@ function ActivityReplyView({ text }: { text: string }) {
   if (selection) return <SelectionWidget model={selection} disabled />;
   const select = reply?.type === SELECT_WIDGET ? readSelectModel(reply.content) : null;
   if (select) return <SelectWidget model={select} disabled />;
+  const tasks = reply?.type === TASKS_WIDGET ? readTasksModel(reply.content) : null;
+  if (tasks) return <TasksWidget model={tasks} disabled />;
   const widget = reply ? renderChatWidget(reply) : null;
   if (widget) return widget;
   if (!isJsonObjectText(text)) return <TextWidget content={text} />;

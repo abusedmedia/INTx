@@ -6,6 +6,7 @@ import { INTERFACE_STORE_KEY } from "../../tools/interface-store/tool.ts";
 import { isToolEnabled, selectAgentTools, toolPickerClosed } from "../../tools/select.ts";
 import type { ToolPlugin } from "../../tools/types.ts";
 import { expandMcpServers, loadToolCatalog } from "../tools/tools";
+import { readTriggers } from "../triggers/triggers-db";
 import {
   openInterface,
   readCodeAppFocus,
@@ -16,6 +17,8 @@ import {
   writeAppAgents,
   writeAppTools,
 } from "./apps-db";
+
+export type FocusAgent = VisibleAgent & { apiResponseSchema: string };
 
 export type InterfaceToolChoice = {
   key: string;
@@ -35,7 +38,7 @@ export async function interfaceFocus(
   env: Env,
   userId: string,
   appId: string,
-): Promise<{ tools: ToolPlugin[]; agents: VisibleAgent[]; ownerId: string } | null> {
+): Promise<{ tools: ToolPlugin[]; agents: FocusAgent[]; ownerId: string } | null> {
   const opened = await openInterface(env, userId, appId);
   if (!opened || !("record" in opened)) return null;
   const [catalog, agents, focus] = await Promise.all([
@@ -56,7 +59,18 @@ export async function interfaceFocus(
     focus?.agentIds ?? [],
     (agent) => agent.id,
   );
-  return { tools, agents: callable, ownerId: opened.ownerId };
+  const triggerRows = await Promise.all(callable.map((agent) => readTriggers(env, agent.id)));
+  return {
+    tools,
+    agents: callable.map((agent, index) => {
+      const triggers = triggerRows[index]!;
+      return {
+        ...agent,
+        apiResponseSchema: triggers.apiEnabled ? triggers.apiResponseSchema : "",
+      };
+    }),
+    ownerId: opened.ownerId,
+  };
 }
 
 function withImplicitStore(tools: ToolPlugin[]): ToolPlugin[] {

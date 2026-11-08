@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  acceptFreeReply,
   acceptReply,
   agentCatalogLine,
   fieldsFromSchema,
+  jsonSchemaPrompt,
+  readApiResponseSchemaText,
   readResponseModel,
   readResponseSchemaText,
   responseModelPrompt,
@@ -80,16 +83,30 @@ test("reads a JSON schema text for the reply", () => {
   });
 });
 
-test("the system prompt names each field", () => {
-  const prompt = responseModelPrompt(weather);
-  assert.match(prompt, /one JSON object and nothing else/);
-  assert.match(prompt, /- city_one \(string\): First city/);
-  assert.match(prompt, /- temperature_two \(number\)/);
-  assert.doesNotMatch(prompt, /temperature_two \(number\):/);
-  assert.equal(responseModelPrompt([]), "");
+test("accepts a free API JSON schema object", () => {
+  assert.deepEqual(readApiResponseSchemaText(""), { empty: true });
+  const nested = {
+    type: "object",
+    properties: {
+      items: { type: "array", items: { type: "object", properties: { id: { type: "string" } } } },
+    },
+  };
+  const read = readApiResponseSchemaText(JSON.stringify(nested));
+  assert.deepEqual(read, { schema: nested });
+  assert.equal("error" in readApiResponseSchemaText("[]"), true);
+  assert.equal("error" in readApiResponseSchemaText("{"), true);
 });
 
-test("accepts only the object, in field order", () => {
+test("the system prompt includes the free schema", () => {
+  const prompt = responseModelPrompt(weather);
+  assert.match(prompt, /one JSON value and nothing else/);
+  assert.match(prompt, /Match this JSON Schema/);
+  assert.match(prompt, /city_one/);
+  assert.equal(responseModelPrompt([]), "");
+  assert.match(jsonSchemaPrompt({ type: "array", items: { type: "string" } }), /"type":"array"/);
+});
+
+test("accepts only the object, in field order, for app input models", () => {
   const text = acceptReply(
     '```json\n{"comment":"Mild","temperature_two":11,"extra":true,"city_two":"Lyon","city_one":"Paris","temperature_one":18}\n```',
     weather,
@@ -116,11 +133,26 @@ test("accepts only the object, in field order", () => {
   assert.equal(acceptReply("The weather is mild.", weather), null);
 });
 
-test("a caller sees the widget or plain-text reply shape", () => {
+test("a free JSON reply accepts any JSON value", () => {
+  assert.equal(acceptFreeReply('{"a":[1,2],"b":{"c":true}}'), '{\n  "a": [\n    1,\n    2\n  ],\n  "b": {\n    "c": true\n  }\n}');
+  assert.equal(acceptFreeReply("```json\n[1,2]\n```"), "[\n  1,\n  2\n]");
+  assert.equal(acceptFreeReply("not json"), null);
+});
+
+test("a caller sees the widget, plain-text, or JSON reply shape", () => {
   assert.equal(
     agentCatalogLine({ id: "agent-1", name: " Weather " }),
     'agent-1 (Weather). Reply: {"type":"text","content":"markdown"}.',
   );
+  assert.match(
+    agentCatalogLine({
+      id: "agent-1",
+      name: "Weather",
+      apiResponseSchema: JSON.stringify({ type: "object", properties: { ok: { type: "boolean" } } }),
+    }),
+    /JSON reply:/,
+  );
   assert.match(withReplyShape("Compare two cities."), /\{"type":"text","content":"\.\.\."\}/);
   assert.match(withReplyShape("Compare two cities.", "text"), /Returns plain text\./);
+  assert.match(withReplyShape("Compare two cities.", "json"), /API reply schema/);
 });

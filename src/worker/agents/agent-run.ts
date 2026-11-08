@@ -1,4 +1,9 @@
-import { acceptReply, ResponseModelError, schemaOf, type ResponseField, type ResponseSchema } from "../../response-model.ts";
+import {
+  acceptFreeReply,
+  ResponseModelError,
+  type ResponseField,
+  type ResponseSchema,
+} from "../../response-model.ts";
 import { INTERFACE_WIDGET } from "../../widgets/interface/widget.ts";
 import { acceptWidgetReply, readWidgetReply, textWidgetReply } from "../../widgets/registry.ts";
 import { allowedWidgetTypes } from "../../widgets/access.ts";
@@ -62,7 +67,7 @@ export async function runTurn(
     instructions: string;
     provider: string;
     model: string;
-    responseModel?: ResponseField[];
+    jsonSchema?: ResponseSchema | null;
     replyMode?: AgentReplyMode;
     messages: ConversationMessage[];
     visited: string[];
@@ -88,9 +93,8 @@ export async function runTurn(
     ...AGENT_STORE_LABELS,
   ]);
 
-  const responseModel = options.responseModel ?? [];
-  const replyMode: AgentReplyMode =
-    options.replyMode ?? (responseModel.length > 0 ? "json" : "widget");
+  const jsonSchema = options.jsonSchema ?? null;
+  const replyMode: AgentReplyMode = options.replyMode ?? (jsonSchema ? "json" : "widget");
   const agent = { provider: options.provider, model: options.model };
   const [namedInterfaces, widgetTypes] = await Promise.all([
     options.chatUserId && replyMode === "widget"
@@ -119,7 +123,7 @@ export async function runTurn(
         buildAgentSystemPrompt(
           options.instructions,
           tools,
-          responseModel,
+          jsonSchema,
           interfaceContext.prompt,
           widgetTypes,
           storeSchema,
@@ -177,7 +181,18 @@ export async function runTurn(
     const result = await ask(messages, tools);
     if (result.toolCalls.length === 0) {
       finishTurn(
-        await finalAnswer(replyMode, callModel, messages, responseModel, result.text, thoughts, appIds, interfaceContext.inputs, allowedTypes, note),
+        await finalAnswer(
+          replyMode,
+          callModel,
+          messages,
+          jsonSchema,
+          result.text,
+          thoughts,
+          appIds,
+          interfaceContext.inputs,
+          allowedTypes,
+          note,
+        ),
       );
       break;
     }
@@ -227,8 +242,8 @@ export async function runTurn(
   }
 
   if (options.signal?.aborted) throw new DOMException("Stopped.", "AbortError");
-  if (!answer && replyMode === "json") {
-    finishTurn(await jsonAnswer(callModel, messages, responseModel, "", thoughts, note));
+  if (!answer && replyMode === "json" && jsonSchema) {
+    finishTurn(await jsonAnswer(callModel, messages, jsonSchema, "", thoughts, note));
   } else if (!answer) {
     const final = await ask(messages, tools);
     finishTurn(
@@ -236,7 +251,7 @@ export async function runTurn(
         replyMode,
         callModel,
         messages,
-        responseModel,
+        jsonSchema,
         final.text,
         thoughts,
         appIds,
@@ -267,7 +282,7 @@ async function finalAnswer(
   replyMode: AgentReplyMode,
   callModel: ModelCall,
   messages: LlmTurnMessage[],
-  fields: ResponseField[],
+  schema: ResponseSchema | null,
   draft: string,
   thoughts: string[],
   appIds: ReadonlySet<string>,
@@ -275,8 +290,8 @@ async function finalAnswer(
   allowedTypes: ReadonlySet<string>,
   note: (partial?: string) => void,
 ): Promise<string> {
-  if (replyMode === "json") {
-    return jsonAnswer(callModel, messages, fields, draft, thoughts, note);
+  if (replyMode === "json" && schema) {
+    return jsonAnswer(callModel, messages, schema, draft, thoughts, note);
   }
   if (replyMode === "text") {
     return textAnswer(draft);
@@ -292,25 +307,25 @@ function textAnswer(draft: string): string {
 async function jsonAnswer(
   callModel: ModelCall,
   messages: LlmTurnMessage[],
-  fields: ResponseField[],
+  schema: ResponseSchema,
   draft: string,
   thoughts: string[],
   note: (partial?: string) => void,
 ): Promise<string> {
-  const accepted = acceptJson(draft, fields);
+  const accepted = acceptJson(draft);
   if (accepted) return accepted;
   const continued: LlmTurnMessage[] = draft.trim()
     ? [
         ...messages,
         { role: "assistant", content: draft },
-        { role: "user", content: "Reply with only the JSON object." },
+        { role: "user", content: "Reply with only the JSON value." },
       ]
     : messages;
   note();
-  const forced = await callModel(continued, [], schemaOf(fields));
+  const forced = await callModel(continued, [], schema);
   if (forced.thought.trim()) thoughts.push(forced.thought.trim());
   note();
-  const json = acceptJson(forced.text, fields);
+  const json = acceptJson(forced.text);
   if (!json) throw new ResponseModelError();
   return json;
 }
@@ -362,8 +377,8 @@ function boundWidget(
   return textWidgetReply(reply.content, MAX_OUTPUT);
 }
 
-function acceptJson(text: string, fields: ResponseField[]): string | null {
-  const json = acceptReply(text, fields);
+function acceptJson(text: string): string | null {
+  const json = acceptFreeReply(text);
   if (!json) return null;
   if (json.length > MAX_OUTPUT) throw new ResponseModelError("The JSON reply is too long.");
   return json;

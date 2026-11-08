@@ -38,9 +38,25 @@ function readAgentCall(body: { agentId?: unknown; input?: unknown }): InterfaceC
   if (typeof body.agentId !== "string" || !/^[A-Za-z0-9-]{1,80}$/.test(body.agentId)) {
     return { error: "Agent not found." };
   }
-  const input = typeof body.input === "string" ? body.input.trim() : "";
-  if (input.length < 1 || input.length > MAX_AGENT_INPUT) {
+  const input = agentInputText(body.input);
+  if (input === null) return { error: "The agent input must be a string." };
+  if (input.length > MAX_AGENT_INPUT) {
     return { error: "Write an input of 4000 characters or fewer." };
   }
   return { kind: INTX_CALL_AGENT, agentId: body.agentId, input };
+}
+
+/** String input as written. An object is JSON text so a mistaken callAgent(id, {}) still runs. */
+function agentInputText(value: unknown): string | null {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "object") {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }

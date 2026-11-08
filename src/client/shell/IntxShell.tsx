@@ -50,7 +50,7 @@ import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
 import type { AppSection } from "../sections";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
-import { sidebarItems, sidebarStatus } from "./sidebar-list";
+import { sidebarFlat, sidebarGroups, sidebarStatus, type SidebarGroup } from "./sidebar-list";
 
 export type ShellAgent = {
   id: string;
@@ -169,6 +169,21 @@ type ToolItem = {
   running?: boolean;
   kind: ToolListKind | null;
 };
+
+const TOOL_KIND_GROUPS: {
+  id: ToolListKind | "other";
+  label: string;
+  match: (tool: ToolItem) => boolean;
+}[] = [
+  { id: "code", label: "Code", match: (tool) => tool.kind === "code" },
+  { id: "api", label: "APIs", match: (tool) => tool.kind === "api" },
+  { id: "pg", label: "Postgres", match: (tool) => tool.kind === "pg" },
+  { id: "mcp", label: "MCPs", match: (tool) => tool.kind === "mcp" },
+  { id: "dropbox", label: "Dropbox", match: (tool) => tool.kind === "dropbox" },
+  { id: "trello", label: "Trello", match: (tool) => tool.kind === "trello" },
+  { id: "drive", label: "Google Drive", match: (tool) => tool.kind === "drive" },
+  { id: "other", label: "Other", match: (tool) => tool.kind === null },
+];
 
 type ToolsShellProps = {
   section: "tools";
@@ -304,6 +319,10 @@ function NameFilter({ value, onChange }: { value: string; onChange: (value: stri
   );
 }
 
+function countSidebarItems(groups: readonly SidebarGroup<{ name: string; createdAt: string }>[]): number {
+  return groups.reduce((total, group) => total + group.items.length, 0);
+}
+
 const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconPalette }[] = [
   { id: "theme", label: "Theme", icon: IconPalette },
   { id: "groups", label: "Groups", icon: IconUsers },
@@ -353,14 +372,17 @@ export function IntxShell(
     if (isMobile) closeMobile();
   }
   const [nameQuery, setNameQuery] = useState("");
-  const agentItems = agentsProps ? sidebarItems(agentsProps.agents, nameQuery) : [];
-  const interfaceItems = appsProps ? sidebarItems(appsProps.apps, nameQuery) : [];
-  const toolItems = toolsProps ? sidebarItems(toolsProps.tools, nameQuery) : [];
+  const agentGroups = agentsProps ? sidebarFlat(agentsProps.agents, nameQuery) : [];
+  const interfaceGroups = appsProps ? sidebarFlat(appsProps.apps, nameQuery) : [];
+  const toolGroups = toolsProps ? sidebarGroups(toolsProps.tools, nameQuery, TOOL_KIND_GROUPS) : [];
+  const agentShown = countSidebarItems(agentGroups);
+  const interfaceShown = countSidebarItems(interfaceGroups);
+  const toolShown = countSidebarItems(toolGroups);
   const agentNote = agentsProps
     ? sidebarStatus(
         agentsProps.loadingAgents,
         agentsProps.agents.length,
-        agentItems.length,
+        agentShown,
         agentsProps.editing ? "No agents yet. Create one to start chatting." : "No agents yet.",
       )
     : null;
@@ -368,12 +390,12 @@ export function IntxShell(
     ? sidebarStatus(
         appsProps.loadingInterfaces,
         appsProps.apps.length,
-        interfaceItems.length,
+        interfaceShown,
         appsProps.editing ? "No apps yet. Create one to start." : "No apps yet.",
       )
     : null;
   const toolNote = toolsProps
-    ? sidebarStatus(toolsProps.loadingTools, toolsProps.tools.length, toolItems.length, "No tools yet.")
+    ? sidebarStatus(toolsProps.loadingTools, toolsProps.tools.length, toolShown, "No tools yet.")
     : null;
 
   return (
@@ -513,32 +535,45 @@ export function IntxShell(
                 {agentNote}
               </Text>
             ) : null}
-            {agentItems.map((agent) => (
-              <NavLink
-                key={agent.id}
-                className="intx-navlink"
-                label={agent.name}
-                description={agent.role === "member" ? "Shared" : undefined}
-                aria-busy={agent.running || undefined}
-                leftSection={
-                  agent.running ? (
-                    <Loader size={18} aria-label={`${agent.name} is running`} />
-                  ) : (
-                    <IconRobot size={18} stroke={1.5} />
-                  )
-                }
-                rightSection={
-                  enabledAgentTriggers(agent.triggers).length > 0 ? (
-                    <AgentTriggerMarks triggers={agent.triggers} />
-                  ) : undefined
-                }
-                active={agent.id === agentsProps.selectedAgentId}
-                onClick={() => {
-                  closeNavIfMobile();
-                  agentsProps.onSelectAgent(agent.id);
-                }}
-              />
-            ))}
+            {agentGroups.map((group) => {
+              const links = group.items.map((agent) => (
+                <NavLink
+                  key={agent.id}
+                  className="intx-navlink"
+                  label={agent.name}
+                  description={agent.role === "member" ? "Shared" : undefined}
+                  aria-busy={agent.running || undefined}
+                  leftSection={
+                    agent.running ? (
+                      <Loader size={18} aria-label={`${agent.name} is running`} />
+                    ) : (
+                      <IconRobot size={18} stroke={1.5} />
+                    )
+                  }
+                  rightSection={
+                    enabledAgentTriggers(agent.triggers).length > 0 ? (
+                      <AgentTriggerMarks triggers={agent.triggers} />
+                    ) : undefined
+                  }
+                  active={agent.id === agentsProps.selectedAgentId}
+                  onClick={() => {
+                    closeNavIfMobile();
+                    agentsProps.onSelectAgent(agent.id);
+                  }}
+                />
+              ));
+              if (!group.label) return <Box key={group.id || "agents"}>{links}</Box>;
+              return (
+                <NavLink
+                  key={group.id}
+                  className="intx-navlink"
+                  label={group.label}
+                  leftSection={<IconRobot size={18} stroke={1.5} />}
+                >
+                  {links}
+                </NavLink>
+              );
+            })}
           </ScrollArea>
         </NavbarBody>
       </AppShell.Navbar>
@@ -575,35 +610,48 @@ export function IntxShell(
                   {interfaceNote}
                 </Text>
               ) : null}
-              {interfaceItems.map((item) => (
-                <NavLink
-                  key={item.id}
-                  className="intx-navlink"
-                  label={item.name}
-                  description={item.kind !== "code" && item.role === "member" ? "Shared" : undefined}
-                  aria-busy={item.running || undefined}
-                  leftSection={
-                    item.running ? (
-                      <Loader size={18} aria-label={`${item.name} is running`} />
-                    ) : (
-                      <IconLayout size={18} stroke={1.5} />
-                    )
-                  }
-                  rightSection={
-                    item.kind === "code" ? (
-                      <span className="intx-nav-mark" title="Built in">
-                        <IconBuilding size={14} stroke={1.5} aria-hidden />
-                        <span className="intx-sr">Built in</span>
-                      </span>
-                    ) : undefined
-                  }
-                  active={item.id === appsProps.selectedAppId}
-                  onClick={() => {
-                    closeNavIfMobile();
-                    appsProps.onSelectInterface(item.id);
-                  }}
-                />
-              ))}
+              {interfaceGroups.map((group) => {
+                const links = group.items.map((item) => (
+                  <NavLink
+                    key={item.id}
+                    className="intx-navlink"
+                    label={item.name}
+                    description={item.kind !== "code" && item.role === "member" ? "Shared" : undefined}
+                    aria-busy={item.running || undefined}
+                    leftSection={
+                      item.running ? (
+                        <Loader size={18} aria-label={`${item.name} is running`} />
+                      ) : (
+                        <IconLayout size={18} stroke={1.5} />
+                      )
+                    }
+                    rightSection={
+                      item.kind === "code" ? (
+                        <span className="intx-nav-mark" title="Built in">
+                          <IconBuilding size={14} stroke={1.5} aria-hidden />
+                          <span className="intx-sr">Built in</span>
+                        </span>
+                      ) : undefined
+                    }
+                    active={item.id === appsProps.selectedAppId}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      appsProps.onSelectInterface(item.id);
+                    }}
+                  />
+                ));
+                if (!group.label) return <Box key={group.id || "apps"}>{links}</Box>;
+                return (
+                  <NavLink
+                    key={group.id}
+                    className="intx-navlink"
+                    label={group.label}
+                    leftSection={<IconLayout size={18} stroke={1.5} />}
+                  >
+                    {links}
+                  </NavLink>
+                );
+              })}
             </ScrollArea>
           </NavbarBody>
         </AppShell.Navbar>
@@ -703,37 +751,54 @@ export function IntxShell(
                   {toolNote}
                 </Text>
               ) : null}
-              {toolItems.map((tool) => {
-                const ToolIcon = tool.kind ? TOOL_KIND_ICON[tool.kind] : IconTool;
-                const status = tool.enabled ? "Enabled" : "Off";
+              {toolGroups.map((group) => {
+                const GroupIcon =
+                  group.id in TOOL_KIND_ICON ? TOOL_KIND_ICON[group.id as ToolListKind] : IconTool;
+                const links = group.items.map((tool) => {
+                  const ToolIcon = tool.kind ? TOOL_KIND_ICON[tool.kind] : IconTool;
+                  const status = tool.enabled ? "Enabled" : "Off";
+                  return (
+                    <NavLink
+                      key={tool.key}
+                      className="intx-navlink"
+                      label={tool.name}
+                      aria-busy={tool.running || undefined}
+                      leftSection={
+                        tool.running ? (
+                          <Loader size={18} aria-label={`${tool.name} is running`} />
+                        ) : (
+                          <ToolIcon size={18} stroke={1.5} />
+                        )
+                      }
+                      rightSection={
+                        <span
+                          className={tool.enabled ? "intx-nav-dot intx-nav-dot--on" : "intx-nav-dot"}
+                          title={status}
+                        >
+                          <IconPointFilled size={12} aria-hidden />
+                          <span className="intx-sr">{status}</span>
+                        </span>
+                      }
+                      active={tool.key === toolsProps.selectedToolKey}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeNavIfMobile();
+                        toolsProps.onSelectTool(tool.key);
+                      }}
+                    />
+                  );
+                });
+                if (!group.label) return <Box key={group.id || "tools"}>{links}</Box>;
                 return (
                   <NavLink
-                    key={tool.key}
+                    key={group.id}
                     className="intx-navlink"
-                    label={tool.name}
-                    aria-busy={tool.running || undefined}
-                    leftSection={
-                      tool.running ? (
-                        <Loader size={18} aria-label={`${tool.name} is running`} />
-                      ) : (
-                        <ToolIcon size={18} stroke={1.5} />
-                      )
-                    }
-                    rightSection={
-                      <span
-                        className={tool.enabled ? "intx-nav-dot intx-nav-dot--on" : "intx-nav-dot"}
-                        title={status}
-                      >
-                        <IconPointFilled size={12} aria-hidden />
-                        <span className="intx-sr">{status}</span>
-                      </span>
-                    }
-                    active={tool.key === toolsProps.selectedToolKey}
-                    onClick={() => {
-                      closeNavIfMobile();
-                      toolsProps.onSelectTool(tool.key);
-                    }}
-                  />
+                    label={group.label}
+                    leftSection={<GroupIcon size={18} stroke={1.5} />}
+                  >
+                    {links}
+                  </NavLink>
                 );
               })}
             </ScrollArea>

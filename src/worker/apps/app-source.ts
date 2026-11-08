@@ -62,7 +62,7 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     "Do not add the app name, a title, or a description on the page unless the person asks for one.",
     "intx is already available. Do not import it.",
     "Call a tool from the list below with intx.callTool(name, args). args is an object. The promise resolves to a string. When that string is JSON, call JSON.parse before reading a field. Do not use a property on the string itself.",
-    "Call an agent from the list below with intx.callAgent(agentId, input). The promise resolves to the agent's reply. That text is a widget object, and the text widget's content is markdown.",
+    "Call an agent from the list below with intx.callAgent(agentId, input). input is a string (what the agent should do). The promise resolves to a string. When that string is JSON matching the agent's API reply schema, call JSON.parse before reading a field. Do not use a property on the string itself. The agent must have API on with a JSON schema. No API token is used from the app.",
     "intx.input is the object sent with this page, or null. Read it when the page should start from those values. Each field name is a property.",
     choiceWidgetPrompt(),
     "Use that widget reply only when the person must choose. Any other reply is the component described above.",

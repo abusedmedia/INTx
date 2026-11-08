@@ -1,4 +1,4 @@
-import { readResponseModel, type ResponseField } from "../../response-model.ts";
+import { readApiResponseSchemaText } from "../../response-model.ts";
 import { isCron } from "./cron.ts";
 
 export const MAX_TRIGGER_INPUT = 4000;
@@ -8,7 +8,7 @@ export type TriggerInput = {
   scheduleCron: string;
   scheduleInput: string;
   apiEnabled: boolean;
-  apiResponseModel: ResponseField[];
+  apiResponseSchema: string;
   webhookEnabled: boolean;
   webhookUrl: string;
   mcpEnabled: boolean;
@@ -40,7 +40,7 @@ export function emptyTriggerSettings(): TriggerSettings {
     scheduleCron: "",
     scheduleInput: "",
     apiEnabled: false,
-    apiResponseModel: [],
+    apiResponseSchema: "",
     apiTokenPrefix: "",
     webhookEnabled: false,
     webhookUrl: "",
@@ -56,7 +56,7 @@ export function isTriggerInput(value: unknown): value is TriggerInput {
     typeof body.scheduleCron === "string" &&
     typeof body.scheduleInput === "string" &&
     typeof body.apiEnabled === "boolean" &&
-    Array.isArray(body.apiResponseModel) &&
+    typeof body.apiResponseSchema === "string" &&
     typeof body.webhookEnabled === "boolean" &&
     typeof body.webhookUrl === "string" &&
     typeof body.mcpEnabled === "boolean"
@@ -69,17 +69,17 @@ export function normalizeTriggerInput(input: TriggerInput): TriggerInput {
     scheduleCron: input.scheduleCron.trim(),
     scheduleInput: input.scheduleInput.trim(),
     apiEnabled: input.apiEnabled,
-    apiResponseModel: Array.isArray(input.apiResponseModel) ? input.apiResponseModel : [],
+    apiResponseSchema: typeof input.apiResponseSchema === "string" ? input.apiResponseSchema.trim() : "",
     webhookEnabled: input.webhookEnabled,
     webhookUrl: input.webhookUrl.trim(),
     mcpEnabled: input.mcpEnabled,
   };
 }
 
-/** Validates triggers and returns the API reply fields to store. */
+/** Validates triggers and returns the API reply schema text to store. */
 export function readTriggerInput(
   input: TriggerInput,
-): { input: TriggerInput; apiResponseModel: ResponseField[] } | { error: string } {
+): { input: TriggerInput; apiResponseSchema: string } | { error: string } {
   const normalized = normalizeTriggerInput(input);
   if (normalized.scheduleCron.length > 80) return { error: "Use a five-field cron expression in UTC." };
   if (normalized.scheduleInput.length > MAX_TRIGGER_INPUT) {
@@ -87,11 +87,12 @@ export function readTriggerInput(
   }
   if (normalized.webhookUrl.length > 2000) return { error: "Keep the webhook URL within 2000 characters." };
 
-  const read = readResponseModel(normalized.apiResponseModel);
+  const read = readApiResponseSchemaText(normalized.apiResponseSchema);
   if ("error" in read) return { error: read.error };
-  if (normalized.apiEnabled && read.fields.length < 1) {
+  if (normalized.apiEnabled && "empty" in read) {
     return { error: "Paste a JSON schema for the API reply." };
   }
+  const apiResponseSchema = "schema" in read ? JSON.stringify(read.schema, null, 2) : "";
 
   if (normalized.scheduleEnabled && !isCron(normalized.scheduleCron)) {
     return { error: "Use a five-field cron expression in UTC." };
@@ -101,8 +102,8 @@ export function readTriggerInput(
     if (urlError) return { error: urlError };
   }
   return {
-    input: { ...normalized, apiResponseModel: read.fields },
-    apiResponseModel: read.fields,
+    input: { ...normalized, apiResponseSchema },
+    apiResponseSchema,
   };
 }
 

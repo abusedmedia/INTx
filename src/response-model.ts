@@ -15,12 +15,10 @@ export type ResponseField = {
   description: string;
 };
 
-export type ResponseSchema = {
-  type: "object";
-  properties: Record<string, { type: ResponseFieldType; description?: string }>;
-  required: string[];
-  additionalProperties: false;
-};
+/** Any JSON Schema object passed to a model for a structured reply. */
+export type ResponseSchema = Record<string, unknown>;
+
+export const MAX_API_RESPONSE_SCHEMA = 32_000;
 
 export class ResponseModelError extends Error {
   constructor(message = "The reply did not match the JSON model.") {
@@ -57,7 +55,7 @@ export function readResponseModel(value: unknown): { fields: ResponseField[] } |
 }
 
 export function schemaOf(fields: ResponseField[]): ResponseSchema {
-  const properties: ResponseSchema["properties"] = {};
+  const properties: Record<string, { type: ResponseFieldType; description?: string }> = {};
   for (const field of fields) {
     properties[field.name] = field.description
       ? { type: field.type, description: field.description }
@@ -144,33 +142,70 @@ export function readResponseSchema(value: unknown): { fields: ResponseField[] } 
 
 export function responseModelPrompt(fields: ResponseField[]): string {
   if (fields.length === 0) return "";
+  return jsonSchemaPrompt(schemaOf(fields));
+}
+
+/** Empty text clears the API reply schema. Non-empty text must be one JSON object. */
+export function readApiResponseSchemaText(text: string): { schema: ResponseSchema } | { empty: true } | { error: string } {
+  const trimmed = text.trim();
+  if (!trimmed) return { empty: true };
+  if (trimmed.length > MAX_API_RESPONSE_SCHEMA) {
+    return { error: `Keep the JSON schema within ${MAX_API_RESPONSE_SCHEMA} characters.` };
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch {
+    return { error: "The JSON schema must be valid JSON." };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { error: "The JSON schema must be a JSON object." };
+  }
+  return { schema: value as ResponseSchema };
+}
+
+export function parseApiResponseSchema(text: string | null | undefined): ResponseSchema | null {
+  const read = readApiResponseSchemaText(text ?? "");
+  return "schema" in read ? read.schema : null;
+}
+
+export function jsonSchemaPrompt(schema: ResponseSchema): string {
   return [
-    "Your final reply is one JSON object and nothing else. Do not wrap it in markdown.",
-    "Use these fields and no others:",
-    ...fields.map((field) => {
-      const description = field.description.trim();
-      return description ? `- ${field.name} (${field.type}): ${description}` : `- ${field.name} (${field.type})`;
-    }),
+    "Your final reply is one JSON value and nothing else. Do not wrap it in markdown.",
+    "Match this JSON Schema:",
+    JSON.stringify(schema),
   ].join("\n");
 }
 
-export function agentCatalogLine(agent: { id: string; name: string }): string {
+export function agentCatalogLine(agent: {
+  id: string;
+  name: string;
+  apiResponseSchema?: string;
+}): string {
   const name = agent.name.replace(/\s+/g, " ").trim().slice(0, 80);
+  const schema = parseApiResponseSchema(agent.apiResponseSchema);
+  if (schema) {
+    const listed = JSON.stringify(schema);
+    const clipped = listed.length > 180 ? `${listed.slice(0, 177)}...` : listed;
+    return `${agent.id} (${name}). JSON reply: ${clipped}.`;
+  }
   return `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`;
 }
 
-export function withReplyShape(description: string, kind: "widget" | "text" = "widget"): string {
+export function withReplyShape(description: string, kind: "widget" | "text" | "json" = "widget"): string {
   const note =
     kind === "text"
       ? "Returns plain text."
-      : 'Returns {"type":"text","content":"..."} with markdown in content.';
+      : kind === "json"
+        ? "Returns JSON matching this agent's API reply schema."
+        : 'Returns {"type":"text","content":"..."} with markdown in content.';
   const suffix = ` ${note}`;
   const room = TOOL_DESCRIPTION_LIMIT - suffix.length;
   if (room < 1) return note.slice(0, TOOL_DESCRIPTION_LIMIT);
   return `${description.slice(0, room).trimEnd()}${suffix}`;
 }
 
-/** The object when it has each field, in order, and no others. */
+/** The object when it has each field, in order, and no others. Used for app input models. */
 export function matchResponseObject(
   value: unknown,
   fields: ResponseField[],
@@ -192,23 +227,28 @@ export function matchResponseObject(
 /** Canonical JSON when the text is that object, including a markdown fence. */
 export function acceptReply(text: string, fields: ResponseField[]): string | null {
   if (fields.length === 0) return null;
-  const value = parseObject(text);
-  if (!value) return null;
+  const value = parseJsonValue(text);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const matched = matchResponseObject(value, fields);
   if (!matched) return null;
   return JSON.stringify(matched, null, 2);
 }
 
-function parseObject(text: string): Record<string, unknown> | null {
+/** Any JSON value from the model, including a markdown fence. Shape is not enforced. */
+export function acceptFreeReply(text: string): string | null {
+  const value = parseJsonValue(text);
+  if (value === undefined) return null;
+  return JSON.stringify(value, null, 2);
+}
+
+function parseJsonValue(text: string): unknown {
   const trimmed = text.trim();
   const fenced = FENCE.exec(trimmed);
   const source = fenced?.[1]?.trim() ?? trimmed;
   try {
-    const parsed = JSON.parse(source) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return parsed as Record<string, unknown>;
+    return JSON.parse(source) as unknown;
   } catch {
-    return null;
+    return undefined;
   }
 }
 

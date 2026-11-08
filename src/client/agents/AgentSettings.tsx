@@ -24,7 +24,7 @@ import {
   type LlmModelRef,
 } from "../../llm-providers";
 import type { AgentTriggerFlags } from "../../agent-triggers";
-import { readResponseSchemaText, schemaOf, type ResponseField } from "../../response-model";
+import { readApiResponseSchemaText } from "../../response-model";
 import { AgentPromptComposer } from "./AgentPromptComposer";
 
 type Triggers = {
@@ -32,7 +32,7 @@ type Triggers = {
   scheduleCron: string;
   scheduleInput: string;
   apiEnabled: boolean;
-  apiResponseModel: ResponseField[];
+  apiResponseSchema: string;
   apiTokenPrefix: string;
   webhookEnabled: boolean;
   webhookUrl: string;
@@ -67,21 +67,15 @@ const SCHEMA_PLACEHOLDER = `{
     "temperature_one": { "type": "number", "description": "Temperature of the first city" },
     "comment": { "type": "string", "description": "One comment" }
   },
-  "required": ["city_one", "temperature_one", "comment"],
-  "additionalProperties": false
+  "required": ["city_one", "temperature_one", "comment"]
 }`;
-
-function schemaDraftFrom(fields: ResponseField[]): string {
-  if (fields.length === 0) return "";
-  return JSON.stringify(schemaOf(fields), null, 2);
-}
 
 const EMPTY_TRIGGERS: Triggers = {
   scheduleEnabled: false,
   scheduleCron: "",
   scheduleInput: "",
   apiEnabled: false,
-  apiResponseModel: [],
+  apiResponseSchema: "",
   apiTokenPrefix: "",
   webhookEnabled: false,
   webhookUrl: "",
@@ -320,10 +314,10 @@ export function AgentTriggers({
         const next = {
           ...EMPTY_TRIGGERS,
           ...body.triggers,
-          apiResponseModel: body.triggers.apiResponseModel ?? [],
+          apiResponseSchema: body.triggers.apiResponseSchema ?? "",
         };
         setTriggers(next);
-        setSchemaDraft(schemaDraftFrom(next.apiResponseModel));
+        setSchemaDraft(next.apiResponseSchema);
         setSavedApi(next.apiEnabled);
         setReady(true);
       })
@@ -341,18 +335,18 @@ export function AgentTriggers({
 
   async function save() {
     if (saving || !ready) return;
-    let apiResponseModel: ResponseField[] = [];
+    let apiResponseSchema = "";
     if (triggers.apiEnabled || schemaDraft.trim()) {
-      const read = readResponseSchemaText(schemaDraft);
+      const read = readApiResponseSchemaText(schemaDraft);
       if ("error" in read) {
         setError(read.error);
         return;
       }
-      if (triggers.apiEnabled && read.fields.length < 1) {
+      if (triggers.apiEnabled && "empty" in read) {
         setError("Paste a JSON schema for the API reply.");
         return;
       }
-      apiResponseModel = read.fields;
+      apiResponseSchema = "schema" in read ? JSON.stringify(read.schema, null, 2) : "";
     }
     setSaving(true);
     setError(null);
@@ -365,7 +359,7 @@ export function AgentTriggers({
           scheduleCron: triggers.scheduleCron,
           scheduleInput: triggers.scheduleInput,
           apiEnabled: triggers.apiEnabled,
-          apiResponseModel,
+          apiResponseSchema,
           webhookEnabled: triggers.webhookEnabled,
           webhookUrl: triggers.webhookUrl,
           mcpEnabled: triggers.mcpEnabled,
@@ -376,10 +370,10 @@ export function AgentTriggers({
         const next = {
           ...EMPTY_TRIGGERS,
           ...body.triggers,
-          apiResponseModel: body.triggers.apiResponseModel ?? [],
+          apiResponseSchema: body.triggers.apiResponseSchema ?? "",
         };
         setTriggers(next);
-        setSchemaDraft(schemaDraftFrom(next.apiResponseModel));
+        setSchemaDraft(next.apiResponseSchema);
         setSavedApi(next.apiEnabled);
       }
       if (body.apiToken) setIssuedToken(body.apiToken);
@@ -450,7 +444,7 @@ export function AgentTriggers({
 
             <Switch
               label="API"
-              description="A bearer token can start this agent. The reply is always the JSON object below."
+              description="External callers use a bearer token. Apps call the same agent by id with this JSON reply, without a token."
               checked={triggers.apiEnabled}
               disabled={saving}
               onChange={(event) => {
@@ -467,11 +461,12 @@ export function AgentTriggers({
                 <Text size="xs" c="dimmed">
                   Header Authorization: Bearer &lt;token&gt;. Body {`{"input":"..."}`}. The response is the run id,
                   and the turn finishes if the caller disconnects. Read it with GET /api/agents/{agentId}/runs/&lt;runId&gt;
-                  and the same token. The run output is the JSON object from this schema.
+                  and the same token. An app with this agent checked calls it the same way without a token. The run
+                  output is JSON matching this schema.
                 </Text>
                 <Textarea
                   label="JSON reply"
-                  description="Required. One object schema. Each property is string, number, or boolean. required lists the fields, up to 16."
+                  description="Required. Any JSON Schema object. The model reply is JSON that should match it."
                   placeholder={SCHEMA_PLACEHOLDER}
                   autosize
                   minRows={8}

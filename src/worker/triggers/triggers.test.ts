@@ -19,7 +19,7 @@ function input(patch: Partial<TriggerInput> = {}): TriggerInput {
     scheduleCron: "",
     scheduleInput: "",
     apiEnabled: false,
-    apiResponseModel: [],
+    apiResponseSchema: "",
     webhookEnabled: false,
     webhookUrl: "",
     mcpEnabled: false,
@@ -57,14 +57,33 @@ test("rejects a webhook that is not http or https", () => {
 
 test("requires a JSON reply schema when the API is on", () => {
   assert.equal(
-    triggerError(input({ apiEnabled: true, apiResponseModel: [] })),
+    triggerError(input({ apiEnabled: true, apiResponseSchema: "" })),
     "Paste a JSON schema for the API reply.",
   );
   assert.equal(
     triggerError(
       input({
         apiEnabled: true,
-        apiResponseModel: [{ name: "summary", type: "string", description: "Brief summary" }],
+        apiResponseSchema: JSON.stringify({
+          type: "object",
+          properties: { summary: { type: "string" } },
+          required: ["summary"],
+        }),
+      }),
+    ),
+    null,
+  );
+  assert.equal(
+    triggerError(
+      input({
+        apiEnabled: true,
+        apiResponseSchema: JSON.stringify({
+          type: "object",
+          properties: {
+            items: { type: "array", items: { type: "string" } },
+            meta: { type: "object", additionalProperties: true },
+          },
+        }),
       }),
     ),
     null,

@@ -1,4 +1,4 @@
-import { responseModelPrompt, type ResponseField } from "../../response-model.ts";
+import { jsonSchemaPrompt, type ResponseSchema } from "../../response-model.ts";
 import { widgetPrompt } from "../../widgets/registry.ts";
 import { storePrompt } from "../agents/agent-store.ts";
 
@@ -14,12 +14,12 @@ export function plainTextReplyPrompt(): string {
 export function buildAgentSystemPrompt(
   instructions: string,
   tools: AiTextGenerationToolLegacyInput[],
-  responseModel: ResponseField[] = [],
+  jsonSchema: ResponseSchema | null = null,
   interfaces = "",
   widgetTypes?: readonly string[],
   storeSchema?: string | null,
   choices = true,
-  replyMode: AgentReplyMode = responseModel.length > 0 ? "json" : "widget",
+  replyMode: AgentReplyMode = jsonSchema ? "json" : "widget",
 ): string {
   const parts = [instructions.trim() || FALLBACK_INSTRUCTIONS];
   const listed = tools.flatMap((tool) => toolLine(tool));
@@ -36,8 +36,8 @@ export function buildAgentSystemPrompt(
   if (interfaceBlock) parts.push("", interfaceBlock);
   if (storeSchema !== undefined) parts.push("", storePrompt(storeSchema));
   const reply =
-    mode === "json"
-      ? responseModelPrompt(responseModel)
+    mode === "json" && jsonSchema
+      ? jsonSchemaPrompt(jsonSchema)
       : mode === "text"
         ? plainTextReplyPrompt()
         : widgetPrompt({

@@ -1,4 +1,3 @@
-import { fieldsFromSchema, schemaText } from "../../response-model.ts";
 import { randomToken } from "../auth/crypto";
 import {
   emptyTriggerSettings,
@@ -39,7 +38,7 @@ function mapSettings(row: TriggerRow | null): TriggerSettings {
     scheduleCron: row.schedule_cron,
     scheduleInput: row.schedule_input,
     apiEnabled: row.api_enabled === 1,
-    apiResponseModel: fieldsFromSchema(row.api_response_schema ?? ""),
+    apiResponseSchema: row.api_response_schema ?? "",
     apiTokenPrefix: row.api_token_prefix,
     webhookEnabled: row.webhook_enabled === 1,
     webhookUrl: row.webhook_url,
@@ -103,7 +102,7 @@ export async function writeTriggers(
       input.apiEnabled ? 1 : 0,
       hash,
       prefix,
-      schemaText(input.apiResponseModel),
+      input.apiResponseSchema,
       input.webhookEnabled ? 1 : 0,
       input.webhookUrl,
       input.mcpEnabled ? 1 : 0,

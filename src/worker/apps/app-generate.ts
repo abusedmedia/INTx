@@ -14,7 +14,7 @@ import { loadAppEntityConfig } from "../chat/entity-config-load";
 import { completeText } from "../llm/llm-complete";
 import { resolveStoredAppModel } from "../llm/llm-config";
 import type { ToolPlugin } from "../../tools/types.ts";
-import type { VisibleAgent } from "../agents/agents-db";
+import type { FocusAgent } from "./app-focus";
 
 const MAX_HISTORY = 24;
 const MAX_CONTENT = 8000;
@@ -153,13 +153,19 @@ function keptPage(
   };
 }
 
-function promptCatalog(tools: ToolPlugin[], agents: VisibleAgent[]): InterfacePromptCatalog {
+function promptCatalog(tools: ToolPlugin[], agents: FocusAgent[]): InterfacePromptCatalog {
   const lines = tools.map((plugin) =>
     toolCatalogLine(plugin.key, plugin.name, plugin.description, plugin.parameters.properties),
   );
   const catalog: InterfacePromptCatalog = {
     tools: lines.slice(0, MAX_CATALOG),
-    agents: agents.slice(0, MAX_CATALOG).map((agent) => agentCatalogLine(agent)),
+    agents: agents.slice(0, MAX_CATALOG).map((agent) =>
+      agentCatalogLine({
+        id: agent.id,
+        name: agent.name,
+        apiResponseSchema: agent.apiResponseSchema,
+      }),
+    ),
   };
   if (lines.length > MAX_CATALOG) catalog.tools.push("More tools are selected for this app. Call them by key.");
   if (agents.length > MAX_CATALOG) catalog.agents.push("More agents are selected for this app. Call them by id.");

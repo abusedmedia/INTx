@@ -10,8 +10,8 @@ const MAX_CONTENT = 8000;
 const MAX_STEPS = 100_000;
 const MAX_ID = 200;
 
-/** How many messages the chat opens with, and each Load older page. */
-export const CHAT_PAGE_SIZE = 20;
+/** How many messages the chat opens with. Load older pages grow from this size on the client. */
+export const CHAT_PAGE_SIZE = 10;
 const CHAT_PAGE_MAX = 100;
 
 export type AgentChatRow = {

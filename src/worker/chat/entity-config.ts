@@ -160,7 +160,7 @@ export function publicAgentTriggers(triggers: TriggerSettings) {
     api: {
       enabled: triggers.apiEnabled,
       tokenPrefix: triggers.apiTokenPrefix,
-      jsonReply: triggers.apiResponseModel.length > 0 ? triggers.apiResponseModel : null,
+      jsonReply: triggers.apiResponseSchema.trim() || null,
     },
     webhook: {
       enabled: triggers.webhookEnabled,

@@ -47,6 +47,15 @@ test("reads an agent call when the id and the input fit", () => {
     agentId: "abc-123",
     input: "Summarize",
   });
+  assert.deepEqual(readAppCall({ kind: "agent", agentId: "abc-123", input: " " }), {
+    kind: "agent",
+    agentId: "abc-123",
+    input: "",
+  });
+  assert.deepEqual(readAppCall({ kind: "agent", agentId: "abc-123", input: { q: "SpaceX" } }), {
+    kind: "agent",
+    agentId: "abc-123",
+    input: '{"q":"SpaceX"}',
+  });
   assert.equal("error" in readAppCall({ kind: "agent", agentId: "has space", input: "Hi" }), true);
-  assert.equal("error" in readAppCall({ kind: "agent", agentId: "abc", input: " " }), true);
 });

@@ -175,6 +175,8 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /string "null" when nothing is saved/);
   assert.match(prompt, /Compare the raw string to "null"/);
   assert.match(prompt, /intx\.callAgent/);
+  assert.match(prompt, /input is a string/);
+  assert.match(prompt, /call JSON\.parse before reading a field/);
   assert.match(prompt, /intx\.input is the object sent with this page, or null/);
   assert.match(prompt, /the reply is a selection widget or a select widget and nothing else/);
   assert.ok(prompt.includes(choiceWidgetPrompt()));
@@ -200,8 +202,7 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /The next message is the label of each chosen option/);
   assert.match(prompt, /one input fence/);
   assert.match(prompt, /Leave the fence out to keep the current model/);
-  assert.match(prompt, /That text is a widget object, and the text widget's content is markdown/);
-  assert.match(prompt, /That text is a widget object/);
+  assert.match(prompt, /agent's API reply schema/);
   assert.match(prompt, /Persist only by calling a tool from the list below/);
   assert.match(prompt, /they have not said who can read it/);
   assert.match(prompt, /the reply is a selection widget and no component/);

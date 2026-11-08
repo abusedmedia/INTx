@@ -314,7 +314,7 @@ async function completeOpenAiChat(
         ? {
             response_format: {
               type: "json_schema",
-              json_schema: { name: "agent_reply", strict: true, schema },
+              json_schema: { name: "agent_reply", strict: false, schema },
             },
           }
         : {}),

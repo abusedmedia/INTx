@@ -49,18 +49,18 @@ describe("buildAgentSystemPrompt", () => {
     const prompt = buildAgentSystemPrompt(
       "Be brief.",
       [],
-      [],
+      null,
       "Apps named in this conversation.\n- @Invoice id: abc",
     );
     assert.match(prompt, /^Be brief\.\n\nApps named in this conversation\.\n- @Invoice id: abc\n\nYour final reply/);
     assert.match(prompt, /type "app"/);
   });
 
-  it("leaves a named app out of a saved JSON reply", () => {
+  it("leaves a named app out of a JSON reply", () => {
     const prompt = buildAgentSystemPrompt(
       "Be brief.",
       [],
-      [{ name: "city", type: "string", description: "City" }],
+      { type: "object", properties: { city: { type: "string" } } },
       "Apps named in this conversation.",
     );
     assert.doesNotMatch(prompt, /Apps named/);
@@ -68,29 +68,36 @@ describe("buildAgentSystemPrompt", () => {
   });
 
   it("includes the agent's tables before the reply", () => {
-    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", undefined, "CREATE TABLE notes (id TEXT);");
+    const prompt = buildAgentSystemPrompt("Be brief.", [], null, "", undefined, "CREATE TABLE notes (id TEXT);");
     assert.match(prompt, /Private database on this agent/);
     assert.match(prompt, /CREATE TABLE notes \(id TEXT\);/);
     assert.match(prompt, /CREATE TABLE notes \(id TEXT\);\n\nYour final reply/);
   });
 
   it("says when the agent has no tables and when the database could not be read", () => {
-    assert.match(buildAgentSystemPrompt("Be brief.", [], [], "", undefined, ""), /This agent has no tables yet/);
+    assert.match(buildAgentSystemPrompt("Be brief.", [], null, "", undefined, ""), /This agent has no tables yet/);
     assert.match(
-      buildAgentSystemPrompt("Be brief.", [], [], "", undefined, null),
+      buildAgentSystemPrompt("Be brief.", [], null, "", undefined, null),
       /The private database could not be read/,
     );
     assert.doesNotMatch(buildAgentSystemPrompt("Be brief.", []), /Private database/);
   });
 
   it("leaves selection and select out of a turn no person started", () => {
-    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", ["text"], null, false);
+    const prompt = buildAgentSystemPrompt("Be brief.", [], null, "", ["text"], null, false);
     assert.match(prompt, /type "text"/);
     assert.doesNotMatch(prompt, /"selection"/);
     assert.doesNotMatch(prompt, /"select"/);
   });
 
-  it("asks for the JSON object after the tools", () => {
+  it("asks for JSON matching a free schema after the tools", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        city_one: { type: "string", description: "First city" },
+        items: { type: "array", items: { type: "number" } },
+      },
+    };
     const prompt = buildAgentSystemPrompt(
       "Compare the weather.",
       [
@@ -100,22 +107,18 @@ describe("buildAgentSystemPrompt", () => {
           parameters: { type: "object", properties: {}, required: [] },
         },
       ],
-      [
-        { name: "city_one", type: "string", description: "First city" },
-        { name: "temperature_one", type: "number", description: "Temperature of the first city" },
-      ],
+      schema,
     );
-    assert.match(prompt, /Call a tool when it helps answer the user\.\n\nYour final reply is one JSON object/);
-    assert.match(prompt, /Use these fields and no others/);
+    assert.match(prompt, /Call a tool when it helps answer the user\.\n\nYour final reply is one JSON value/);
+    assert.match(prompt, /Match this JSON Schema/);
+    assert.match(prompt, /"items"/);
     assert.doesNotMatch(prompt, /\{"type":"text"/);
-    assert.match(prompt, /- city_one \(string\): First city/);
-    assert.match(prompt, /- temperature_one \(number\): Temperature of the first city/);
   });
 
   it("asks for plain text on an MCP turn", () => {
-    const prompt = buildAgentSystemPrompt("Be brief.", [], [], "", undefined, null, false, "text");
+    const prompt = buildAgentSystemPrompt("Be brief.", [], null, "", undefined, null, false, "text");
     assert.match(prompt, /Your final reply is plain text/);
     assert.doesNotMatch(prompt, /\{"type":"text"/);
-    assert.doesNotMatch(prompt, /one JSON object/);
+    assert.doesNotMatch(prompt, /one JSON/);
   });
 });

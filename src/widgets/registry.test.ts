@@ -52,6 +52,32 @@ test("a select widget is stored for the chat", () => {
   assert.equal(readWidgetReply(long)?.type, "select");
 });
 
+test("a tasks widget is stored and named in the shared widget prompt", () => {
+  const json = JSON.stringify({
+    type: "tasks",
+    content: {
+      prompt: "Today",
+      items: [
+        { id: "milk", label: "Buy milk", checked: false },
+        { id: "bank", label: "Call bank", checked: true },
+      ],
+    },
+  });
+  assert.deepEqual(JSON.parse(acceptWidgetReply(json) ?? "null"), JSON.parse(json));
+  assert.equal(replyPlainText(json), "Today\n[ ] Buy milk\n[x] Call bank");
+  assert.deepEqual(readWidgetReply(json)?.type, "tasks");
+  assert.match(widgetPrompt(), /type "tasks"/);
+  assert.match(widgetPrompt(), /Update appears/);
+  assert.equal(
+    acceptWidgetReply(json, undefined, undefined, new Set(["text"])),
+    null,
+  );
+  assert.deepEqual(
+    JSON.parse(acceptWidgetReply(json, undefined, undefined, new Set(["text", "tasks"])) ?? "null"),
+    JSON.parse(json),
+  );
+});
+
 test("the prompt requires a widget object and names the text widget", () => {
   const prompt = widgetPrompt();
   assert.match(prompt, /one JSON object and nothing else/);

@@ -1,4 +1,4 @@
-import { ResponseModelError, type ResponseField } from "../../response-model.ts";
+import { parseApiResponseSchema, ResponseModelError, type ResponseSchema } from "../../response-model.ts";
 import { getAgentById } from "./agents-db";
 import { runTurn, deliverWebhook, type AgentRunTrigger } from "./agent-run";
 import type { StoreSql } from "./agent-store";
@@ -8,7 +8,7 @@ import type { AgentReplyMode } from "../chat/chat-prompt";
 import { createProgressWriter } from "../activities/run-progress";
 import { finishRun, insertRun, readRun, writeRunProgress } from "../activities/runs-db";
 import { readTriggers } from "../triggers/triggers-db";
-import { MAX_TRIGGER_INPUT } from "../triggers/triggers";
+import { MAX_TRIGGER_INPUT, type TriggerSettings } from "../triggers/triggers";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "../chat/chat-steps";
 import {
   resolveTurnInput,
@@ -106,7 +106,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
   if (!agent) return { ok: false, error: "Agent not found." };
 
   const triggers = await readTriggers(env, run.agentId);
-  const reply = replyForTrigger(run.trigger, triggers.apiResponseModel);
+  const reply = replyForTrigger(run.trigger, triggers);
   if ("error" in reply) return { ok: false, error: reply.error };
 
   const history =
@@ -126,7 +126,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       provider: agent.provider,
       model: agent.model,
       replyMode: reply.replyMode,
-      responseModel: reply.responseModel,
+      jsonSchema: reply.jsonSchema,
       messages,
       visited: run.visited,
       chatUserId: run.trigger === "chat" ? run.launcherUserId || undefined : undefined,
@@ -246,14 +246,23 @@ function isWebhookTrigger(trigger: string): trigger is AgentRunTrigger {
 
 function replyForTrigger(
   trigger: string,
-  apiResponseModel: ResponseField[],
-): { replyMode: AgentReplyMode; responseModel: ResponseField[] } | { error: string } {
-  if (trigger === "api") {
-    if (apiResponseModel.length < 1) {
-      return { error: "This agent API has no JSON reply schema." };
+  triggers: TriggerSettings,
+): { replyMode: AgentReplyMode; jsonSchema: ResponseSchema | null } | { error: string } {
+  if (trigger === "api" || trigger === "app") {
+    if (trigger === "app" && !triggers.apiEnabled) {
+      return { error: "Turn on the API and set a JSON reply schema before an app can call this agent." };
     }
-    return { replyMode: "json", responseModel: apiResponseModel };
+    const schema = parseApiResponseSchema(triggers.apiResponseSchema);
+    if (!schema) {
+      return {
+        error:
+          trigger === "app"
+            ? "Turn on the API and set a JSON reply schema before an app can call this agent."
+            : "This agent API has no JSON reply schema.",
+      };
+    }
+    return { replyMode: "json", jsonSchema: schema };
   }
-  if (trigger === "mcp") return { replyMode: "text", responseModel: [] };
-  return { replyMode: "widget", responseModel: [] };
+  if (trigger === "mcp") return { replyMode: "text", jsonSchema: null };
+  return { replyMode: "widget", jsonSchema: null };
 }

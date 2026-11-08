@@ -145,7 +145,13 @@ runtime.intx = {
     return callParent({ kind: INTX_CALL_TOOL, name, args: args ?? {} });
   },
   callAgent(agentId, input) {
-    return callParent({ kind: INTX_CALL_AGENT, agentId, input });
+    const text =
+      typeof input === "string"
+        ? input
+        : input === undefined || input === null
+          ? ""
+          : JSON.stringify(input);
+    return callParent({ kind: INTX_CALL_AGENT, agentId, input: text });
   },
   Selection: SelectionWidget,
   Select: SelectWidget,

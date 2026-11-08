@@ -1,7 +1,17 @@
 import type { ChatMessage } from "./ChatPanel";
 
 /** Matches the worker chat page size. Kept here so the client does not import Worker modules. */
-export const CHAT_PAGE_SIZE = 20;
+export const CHAT_PAGE_SIZE = 10;
+/** Extra messages added to each successive Load older request. */
+export const CHAT_OLDER_PAGE_STEP = 5;
+/** Matches the worker page cap. */
+export const CHAT_PAGE_MAX = 100;
+
+/** How many older messages to fetch on the nth Load older click (0-based). */
+export function olderChatPageSize(loadIndex: number): number {
+  const n = Math.max(0, Math.floor(loadIndex));
+  return Math.min(CHAT_PAGE_MAX, CHAT_PAGE_SIZE + n * CHAT_OLDER_PAGE_STEP);
+}
 
 /** Keeps older loaded messages and replaces the overlapping tail with the latest page. */
 export function mergeChatTail(existing: ChatMessage[], page: ChatMessage[]): ChatMessage[] {

@@ -37,9 +37,9 @@ test("keeps a tool grant that is no longer enabled", () => {
 });
 
 test("keeps text off the stored widget grant and rejects an unknown widget", () => {
-  assert.deepEqual(storedWidgetGrants(["text", "app"]), ["app"]);
-  assert.equal(widgetGrantError(["text", "app"], ["text", "app"]), null);
-  assert.equal(widgetGrantError(["chart"], ["text", "app"]), "Choose widgets from this deployment.");
+  assert.deepEqual(storedWidgetGrants(["text", "app", "tasks"]), ["app", "tasks"]);
+  assert.equal(widgetGrantError(["text", "app", "tasks"], ["text", "app", "tasks"]), null);
+  assert.equal(widgetGrantError(["chart"], ["text", "app", "tasks"]), "Choose widgets from this deployment.");
 });
 
 test("rejects a tool the deployment does not offer", () => {

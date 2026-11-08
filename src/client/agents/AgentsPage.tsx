@@ -9,6 +9,7 @@ import {
   chatTailChanged,
   mergeChatHasMore,
   mergeChatTail,
+  olderChatPageSize,
   prependChatPage,
 } from "../chat/chat-page";
 import { AppPickList, type AppPick } from "../apps/AppPickList";
@@ -353,6 +354,7 @@ export function AgentsPage({
   const submitRequest = useRef<Promise<unknown> | null>(null);
   const messagesRef = useRef(messagesByAgent);
   const hasMoreRef = useRef(hasMoreByAgent);
+  const olderLoadsRef = useRef<Record<string, number>>({});
   selectedIdRef.current = selectedId;
   messagesRef.current = messagesByAgent;
   hasMoreRef.current = hasMoreByAgent;
@@ -375,6 +377,13 @@ export function AgentsPage({
         : mode === "merge"
           ? mergeChatHasMore(previous, page.messages, pageHasMore, previousHasMore)
           : pageHasMore;
+    if (mode === "replace") olderLoadsRef.current = { ...olderLoadsRef.current, [agentId]: 0 };
+    if (mode === "prepend") {
+      olderLoadsRef.current = {
+        ...olderLoadsRef.current,
+        [agentId]: (olderLoadsRef.current[agentId] ?? 0) + 1,
+      };
+    }
     messagesRef.current = { ...messagesRef.current, [agentId]: next };
     hasMoreRef.current = { ...hasMoreRef.current, [agentId]: nextHasMore };
     setMessagesByAgent((current) => ({ ...current, [agentId]: next }));
@@ -551,10 +560,11 @@ export function AgentsPage({
     const existing = messagesRef.current[agentId] ?? [];
     const oldest = existing[0];
     if (!oldest || hasMoreRef.current[agentId] !== true) return;
+    const limit = olderChatPageSize(olderLoadsRef.current[agentId] ?? 0);
     setLoadingOlder(true);
     try {
       const body = await api<{ messages: ChatMessage[]; hasMore?: boolean }>(
-        `/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}&before=${encodeURIComponent(oldest.id)}`,
+        `/api/agents/${agentId}/messages?limit=${limit}&before=${encodeURIComponent(oldest.id)}`,
       );
       applyMessagePage(agentId, body, "prepend");
     } finally {

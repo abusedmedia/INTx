@@ -45,6 +45,9 @@ import { SELECT_WIDGET } from "../../widgets/select/widget";
 import { readSelectionModel, selectionValuesForText, type SelectionModel } from "../../widgets/selection/model";
 import { SelectionWidget } from "../../widgets/selection/SelectionWidget";
 import { SELECTION_WIDGET } from "../../widgets/selection/widget";
+import { readTasksModel, tasksCheckedFromText } from "../../widgets/tasks/model";
+import { TasksWidget } from "../../widgets/tasks/TasksWidget";
+import { TASKS_WIDGET } from "../../widgets/tasks/widget";
 import { TextWidget } from "../../widgets/text/TextWidget";
 import { AppReply } from "./AppReply";
 import { ChatMessageText, MentionTextarea } from "./MentionTextarea";
@@ -1068,7 +1071,7 @@ function isAppReply(message: ChatMessage): boolean {
 function selectionAskable(message: ChatMessage): boolean {
   if (message.role !== "assistant") return false;
   const type = readWidgetReply(message.content)?.type;
-  return type !== "app" && type !== SELECTION_WIDGET && type !== SELECT_WIDGET;
+  return type !== "app" && type !== SELECTION_WIDGET && type !== SELECT_WIDGET && type !== TASKS_WIDGET;
 }
 
 function MessageBody({
@@ -1101,6 +1104,17 @@ function MessageBody({
     if (selection) return renderChoice(SelectionWidget, selection);
     const select = reply?.type === SELECT_WIDGET ? readSelectModel(reply.content) : null;
     if (select) return renderChoice(SelectWidget, select);
+    const tasks = reply?.type === TASKS_WIDGET ? readTasksModel(reply.content) : null;
+    if (tasks) {
+      return (
+        <TasksWidget
+          model={tasks}
+          disabled={disabled || answered !== undefined}
+          value={answered === undefined ? undefined : tasksCheckedFromText(tasks, answered)}
+          onSubmit={answered === undefined ? onSelect : undefined}
+        />
+      );
+    }
     const widget = reply ? renderChatWidget(reply) : null;
     if (widget) return widget;
     if (!isJsonObjectText(message.content)) return <TextWidget content={message.content} />;

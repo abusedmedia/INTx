@@ -225,7 +225,6 @@ export function AppsPage({
       setMessagesById((current) => ({ ...current, [saved.id]: [] }));
       setVersionsById((current) => ({ ...current, [saved.id]: [] }));
       selectInterface(saved.id);
-      setStageView("source");
     } catch (err) {
       setError(messageOf(err));
     } finally {

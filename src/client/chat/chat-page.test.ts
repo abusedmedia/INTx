@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  CHAT_PAGE_MAX,
+  CHAT_PAGE_SIZE,
   chatTailChanged,
   mergeChatHasMore,
   mergeChatTail,
+  olderChatPageSize,
   prependChatPage,
 } from "./chat-page.ts";
 import type { ChatMessage } from "./ChatPanel.tsx";
@@ -11,6 +14,19 @@ import type { ChatMessage } from "./ChatPanel.tsx";
 function msg(id: string, createdAt: string, content = id): ChatMessage {
   return { id, role: "user", content, createdAt, steps: [], thought: "" };
 }
+
+describe("older chat page size", () => {
+  it("starts at the landing size and grows by five each click", () => {
+    assert.equal(olderChatPageSize(0), CHAT_PAGE_SIZE);
+    assert.equal(olderChatPageSize(1), 15);
+    assert.equal(olderChatPageSize(2), 20);
+    assert.equal(olderChatPageSize(3), 25);
+  });
+
+  it("caps at the page max", () => {
+    assert.equal(olderChatPageSize(1000), CHAT_PAGE_MAX);
+  });
+});
 
 describe("chat page merge", () => {
   it("replaces an overlapping tail and keeps older loaded messages", () => {
