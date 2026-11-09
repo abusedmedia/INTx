@@ -14,6 +14,7 @@ import {
   listChatRows,
   type AgentChatRow,
 } from "./agent-chat.ts";
+import { insertDocuments, listDocumentMetaForMessages } from "./agent-documents.ts";
 import { readOwnedSchema, runOwnedStatement, type StoreSql } from "./agent-store.ts";
 
 function memorySql(): StoreSql & { close(): void } {
@@ -127,6 +128,8 @@ describe("agent chat", () => {
         row("u2", "user", "Second", "2026-10-27T09:00:02.000Z"),
         row("a2", "assistant", "Later", "2026-10-27T09:00:03.000Z"),
       ]);
+      insertDocuments(sql, "u2", [{ title: "Paste", body: "long text" }]);
+      assert.equal(listDocumentMetaForMessages(sql, ["u2"]).get("u2")?.length, 1);
       assert.deepEqual(dropChatFrom(sql, "a1"), { error: "Choose a message to edit." });
       assert.deepEqual(dropChatFrom(sql, "missing"), { error: "Choose a message to edit." });
       assert.deepEqual(dropChatFrom(sql, "u2"), { ok: true });
@@ -134,12 +137,26 @@ describe("agent chat", () => {
         listChatRows(sql).map((message) => message.id),
         ["u1", "a1"],
       );
+      assert.equal(listDocumentMetaForMessages(sql, ["u2"]).size, 0);
       assert.equal(chatImportDone(sql), true);
       importChatRows(sql, [row("u2", "user", "Second", "2026-10-27T09:00:02.000Z")]);
       assert.deepEqual(
         listChatRows(sql).map((message) => message.id),
         ["u1", "a1"],
       );
+    } finally {
+      sql.close();
+    }
+  });
+
+  it("clears attached documents with the chat", () => {
+    const sql = memorySql();
+    try {
+      insertChatRows(sql, [row("u1", "user", "First", "2026-10-27T09:00:00.000Z")]);
+      insertDocuments(sql, "u1", [{ title: "Paste", body: "long text" }]);
+      clearChatRows(sql);
+      assert.deepEqual(listChatRows(sql), []);
+      assert.equal(listDocumentMetaForMessages(sql, ["u1"]).size, 0);
     } finally {
       sql.close();
     }

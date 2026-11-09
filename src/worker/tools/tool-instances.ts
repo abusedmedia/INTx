@@ -1,3 +1,5 @@
+import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
+import { canonicalUrl } from "../../tools/mcp/oauth.ts";
 import { getToolPlugin, listToolPlugins } from "../../tools/index.ts";
 import {
   defaultSettingValues,
@@ -18,6 +20,7 @@ import {
   writeToolInstance,
   type ToolInstanceRecord,
 } from "./tool-instances-db.ts";
+import { clearMcpClientAuth } from "./mcp-client-oauth.ts";
 
 export type InstanceSwitch = { found: false } | { found: true; error: string | null };
 
@@ -95,6 +98,9 @@ export async function saveToolInstance(
     settings: JSON.stringify(settings.values),
   });
   if (!updated) return { error: "That tool is not on this deployment." };
+  if (current.pluginKey === MCP_PLUGIN_KEY && canonicalUrl(settingUrl(current.settings)) !== canonicalUrl(settingUrl(settings.values))) {
+    await clearMcpClientAuth(env, key);
+  }
   return { key };
 }
 
@@ -142,6 +148,19 @@ async function instanceReady(row: ToolInstanceRecord): Promise<string | null> {
   const settings = normalizeInstanceSettings(template, parsed, "enable");
   if ("error" in settings) return settings.error;
   return null;
+}
+
+function settingUrl(value: unknown): string {
+  if (typeof value === "string") {
+    try {
+      return settingUrl(JSON.parse(value));
+    } catch {
+      return "";
+    }
+  }
+  if (!value || typeof value !== "object") return "";
+  const url = (value as { url?: unknown }).url;
+  return typeof url === "string" ? url : "";
 }
 
 async function takenKeys(env: Env): Promise<Set<string>> {

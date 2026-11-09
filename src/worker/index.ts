@@ -30,6 +30,7 @@ import {
   CHAT_PAGE_SIZE,
   clearChatMessages,
   listChatMessagePage,
+  readChatDocument,
   stopChatTurn,
 } from "./chat/chat";
 import { editMessageId } from "./chat/edit-message";
@@ -101,10 +102,12 @@ import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./apps/app-sto
 import { editSection, sectionForPath } from "./access/sections";
 import { isToolKey } from "../tools/select.ts";
 import { mountMcpRoutes } from "./mcp/mcp";
+import { beginMcpOauth, disconnectMcpOauth, mountMcpClientOauth } from "./tools/mcp-client-oauth";
 import { bearerToken, isTriggerInput, MAX_TRIGGER_INPUT, tokenHashMatches } from "./triggers/triggers";
 
 const app = new Hono<AppEnv>();
 mountMcpRoutes(app);
+mountMcpClientOauth(app);
 
 app.get("/auth/login", (c) => startGoogleLogin(c));
 app.get("/auth/callback", (c) => handleGoogleCallback(c));
@@ -576,16 +579,32 @@ app.post("/api/agents/:agentId/messages", async (c) => {
   const access = await getAgentAccess(c.env, user.id, agentId);
   if (!access) return c.json({ error: "Agent not found." }, 404);
 
-  const body = await c.req.json<{ content?: string; messageId?: unknown }>();
+  const body = await c.req.json<{ content?: string; messageId?: unknown; documents?: unknown }>();
   const edit = editMessageId(body.messageId);
   if (edit && typeof edit !== "string") return c.json({ error: edit.error }, 400);
-  const accepted = await acceptChatTurn(c.env, user.id, agentId, body.content ?? "", edit ?? undefined);
+  const accepted = await acceptChatTurn(
+    c.env,
+    user.id,
+    agentId,
+    body.content ?? "",
+    edit ?? undefined,
+    body.documents,
+  );
   if ("error" in accepted) return c.json({ error: accepted.error }, accepted.status);
   if (c.req.raw.signal.aborted) {
     await stopChatTurn(c.env, user.id, agentId);
     return c.json({ error: "Stopped." }, 400);
   }
   return c.json({ messages: accepted.messages, hasMore: accepted.hasMore, running: true }, 202);
+});
+
+app.get("/api/agents/:agentId/documents/:documentId", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const documentId = c.req.param("documentId");
+  const document = await readChatDocument(c.env, user.id, agentId, documentId);
+  if ("error" in document) return c.json({ error: document.error }, document.status);
+  return c.json({ document });
 });
 
 app.post("/api/agents/:agentId/stop", async (c) => {
@@ -764,9 +783,31 @@ app.get("/api/admin/tools/:key/mcp", async (c) => {
   const listed = await readMcpServerTools(c.env, key);
   if ("error" in listed) {
     const status = listed.error === "That tool is not an MCP server." ? 404 : 400;
-    return c.json({ error: listed.error }, status);
+    return c.json({ error: listed.error, oauth: listed.oauth }, status);
   }
   return c.json(listed);
+});
+
+app.post("/api/admin/tools/:key/oauth", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const started = await beginMcpOauth(c.env, c.get("user").id, key, c.req.url);
+  if ("error" in started) {
+    const status = started.error === "That tool is not an MCP server." || started.error === "That tool is not on this deployment." ? 404 : 400;
+    return c.json({ error: started.error }, status);
+  }
+  return c.json({ url: started.url });
+});
+
+app.delete("/api/admin/tools/:key/oauth", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const cleared = await disconnectMcpOauth(c.env, key);
+  if ("error" in cleared) {
+    const status = cleared.error === "That tool is not an MCP server." || cleared.error === "That tool is not on this deployment." ? 404 : 400;
+    return c.json({ error: cleared.error }, status);
+  }
+  return c.json(cleared);
 });
 
 app.post("/api/admin/tools/:key/messages", async (c) => {

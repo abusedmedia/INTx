@@ -1,8 +1,11 @@
+import { MCP_CONNECT, MCP_TOKEN_REFUSED } from "./key.ts";
+import { resourceMetadataUrl } from "./oauth.ts";
 import { compareText, remoteToolName, type RemoteTool } from "./offer.ts";
 import { bearerHeader } from "./settings.ts";
 
 const VERSIONS = ["2025-06-18", "2025-03-26"];
-const MAX_BODY = 100_000;
+const MAX_ARGUMENTS = 100_000;
+const MAX_RESPONSE = 2_000_000;
 const MAX_RESULT = 20_000;
 const MAX_PAGES = 4;
 export const MAX_MCP_TOOLS = 40;
@@ -70,7 +73,7 @@ export async function mcpCallTool(
   } catch {
     return JSON.stringify({ error: "The arguments are too long." });
   }
-  if (encoded.length > MAX_BODY) return JSON.stringify({ error: "The arguments are too long." });
+  if (encoded.length > MAX_ARGUMENTS) return JSON.stringify({ error: "The arguments are too long." });
   const opened = await openSession(auth, fetchImpl);
   if ("error" in opened) return JSON.stringify({ error: opened.error });
   const called = await rpc(opened, "tools/call", { name: remote, arguments: payload });
@@ -157,11 +160,14 @@ async function post(
     return { error: "The MCP server redirected. Use its https URL." };
   }
   if (response.status === 401 || response.status === 403) {
-    return { error: session.token ? "The MCP server refused the token." : "The MCP server refused the request." };
+    if (response.status === 401 && !session.token && resourceMetadataUrl(response.headers.get("www-authenticate"))) {
+      return { error: MCP_CONNECT };
+    }
+    return { error: session.token ? MCP_TOKEN_REFUSED : "The MCP server refused the request." };
   }
   if (response.status === 202 || response.status === 204) return { message: null };
-  const text = await response.text();
-  if (text.length > MAX_BODY) return { error: "The MCP server response is too large." };
+  const text = await readResponseText(response, MAX_RESPONSE);
+  if (typeof text !== "string") return text;
   const message = text.trim() ? readMessage(text, response.headers.get("content-type")) : null;
   if (!response.ok) {
     const detail = message?.error ? publicError(errorMessage(message.error), session.token) : "";
@@ -313,6 +319,33 @@ function errorMessage(error: unknown): string {
 
 function sameId(value: unknown, id: number): boolean {
   return value === id || value === String(id);
+}
+
+async function readResponseText(response: Response, max: number): Promise<string | { error: string }> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const text = await response.text();
+    if (text.length > max) return { error: "The MCP server response is too large." };
+    return text;
+  }
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (text.length <= max) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      text += decoder.decode(chunk.value, { stream: true });
+      if (text.length > max) {
+        await reader.cancel();
+        return { error: "The MCP server response is too large." };
+      }
+    }
+  } catch {
+    return { error: "The MCP server could not be reached." };
+  }
+  text += decoder.decode();
+  if (text.length > max) return { error: "The MCP server response is too large." };
+  return text;
 }
 
 function isRedirect(status: number): boolean {

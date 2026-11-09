@@ -79,6 +79,8 @@ export async function writeToolInstance(
       env.DB.prepare("UPDATE tool_followups SET key = ? WHERE key = ?").bind(next.key, key),
       env.DB.prepare("UPDATE crafted_tool_messages SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
       env.DB.prepare("UPDATE tool_triggers SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
+      env.DB.prepare("UPDATE mcp_client_grants SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
+      env.DB.prepare("UPDATE mcp_client_oauth SET tool_key = ? WHERE tool_key = ?").bind(next.key, key),
       env.DB.prepare(
         "UPDATE tool_instances SET key = ?, name = ?, description = ?, settings = ?, updated_at = ? WHERE key = ?",
       ).bind(next.key, next.name, next.description, next.settings, now, key),
@@ -115,6 +117,8 @@ export async function deleteToolInstanceRow(env: Env, key: string): Promise<bool
     env.DB.prepare("DELETE FROM tool_followups WHERE key = ?").bind(key),
     env.DB.prepare("DELETE FROM crafted_tool_messages WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM tool_triggers WHERE tool_key = ?").bind(key),
+    env.DB.prepare("DELETE FROM mcp_client_grants WHERE tool_key = ?").bind(key),
+    env.DB.prepare("DELETE FROM mcp_client_oauth WHERE tool_key = ?").bind(key),
     env.DB.prepare("DELETE FROM tool_instances WHERE key = ?").bind(key),
   ]);
   return true;

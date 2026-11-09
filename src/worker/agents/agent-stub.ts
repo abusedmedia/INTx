@@ -1,4 +1,5 @@
 import { getAgentByName } from "agents";
+import { documentReadCall } from "./agent-documents.ts";
 import { agentObjectName } from "./agent-name";
 import { storeCall } from "./agent-store";
 import { deleteAgentForOwner, getAgentForOwner } from "./agents-db";
@@ -37,6 +38,21 @@ export async function runAgentStore(
   if ("error" in call) return JSON.stringify({ error: call.error });
   const stub = await agentStub(env, ownerId, agentId);
   return stub.runStore(call.kind, call.statement, call.params);
+}
+
+/** Null when the call is not document_read. */
+export async function runAgentDocumentRead(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<string | null> {
+  const call = documentReadCall(name, args);
+  if (call === null) return null;
+  if ("error" in call) return JSON.stringify({ error: call.error });
+  const stub = await agentStub(env, ownerId, agentId);
+  return stub.readDocumentSlice(call.id, call.offset);
 }
 
 export async function ensureAgentChat(env: Env, ownerId: string, agentId: string): Promise<void> {

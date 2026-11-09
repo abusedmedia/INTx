@@ -8,6 +8,7 @@ import {
   Collapse,
   Group,
   Loader,
+  Modal,
   Paper,
   ScrollArea,
   SegmentedControl,
@@ -21,6 +22,7 @@ import {
   IconCheck,
   IconChevronRight,
   IconCopy,
+  IconFileText,
   IconGitFork,
   IconMicrophone,
   IconPencil,
@@ -29,6 +31,7 @@ import {
 } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
+import type { ChatDocumentMeta } from "../../worker/agents/agent-documents";
 import {
   applyNovaTranscript,
   emptyLiveDictation,
@@ -52,6 +55,11 @@ import { TextWidget } from "../../widgets/text/TextWidget";
 import { AppReply } from "./AppReply";
 import { ChatMessageText, MentionTextarea } from "./MentionTextarea";
 import type { MentionItem } from "./mentions";
+import {
+  formatDocumentCharacters,
+  pasteDocumentDecision,
+  type DraftDocument,
+} from "./paste-document";
 import { clipboardImages, pasteImageError } from "./paste-image";
 import { dictateStreamUrl, startLivePcm, type LivePcmSession } from "./live-pcm";
 import { absoluteTime, relativeTime } from "./relative-time";
@@ -100,6 +108,19 @@ export type ChatMessage = {
   createdAt: string;
   steps?: ChatStep[];
   thought?: string;
+  documents?: ChatDocumentMeta[];
+};
+
+export type ChatDocumentDraft = {
+  title: string;
+  body: string;
+};
+
+type OpenedDocument = {
+  id: string;
+  title: string;
+  body: string;
+  characters: number;
 };
 
 type ChatPanelProps = {
@@ -110,12 +131,14 @@ type ChatPanelProps = {
   hasMore?: boolean;
   loadingOlder?: boolean;
   onLoadOlder?: () => Promise<void>;
-  onSend: (content: string) => Promise<void>;
+  onSend: (content: string, documents?: ChatDocumentDraft[]) => Promise<void>;
   onEdit?: (messageId: string, content: string) => Promise<void>;
   onStop?: () => Promise<void>;
   onFork?: (messageId: string) => Promise<void>;
   onClear?: () => Promise<void>;
   onError: (message: string | null) => void;
+  onLoadDocument?: (documentId: string) => Promise<OpenedDocument>;
+  documentsEnabled?: boolean;
   placeholder?: string;
   emptyLabel?: string;
   emptyPicture?: "agent" | "interface";
@@ -136,6 +159,8 @@ export function ChatPanel({
   onFork,
   onClear,
   onError,
+  onLoadDocument,
+  documentsEnabled = false,
   placeholder = "Ask something… Type @ for an app",
   emptyLabel = "Send a message to start the conversation.",
   emptyPicture,
@@ -148,6 +173,9 @@ export function ChatPanel({
   const [savingEdit, setSavingEdit] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [pasted, setPasted] = useState<PastedImage[]>([]);
+  const [draftDocuments, setDraftDocuments] = useState<DraftDocument[]>([]);
+  const [openedDocument, setOpenedDocument] = useState<OpenedDocument | null>(null);
+  const [openingDocument, setOpeningDocument] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [recording, setRecording] = useState(false);
   const [dictating, setDictating] = useState(false);
@@ -170,6 +198,7 @@ export function ChatPanel({
   const liveBaseRef = useRef("");
   const liveBuffersRef = useRef(emptyLiveDictation());
   const draftRef = useRef(draft);
+  const draftDocumentsRef = useRef<DraftDocument[]>([]);
   const sendDictationRef = useRef(sendDictation);
   const busyRef = useRef(busy);
   const recordingRef = useRef(false);
@@ -179,6 +208,7 @@ export function ChatPanel({
   const askTextRef = useRef("");
   const pastedRef = useRef<PastedImage[]>([]);
   pastedRef.current = pasted;
+  draftDocumentsRef.current = draftDocuments;
   draftRef.current = draft;
   sendDictationRef.current = sendDictation;
   busyRef.current = busy;
@@ -188,6 +218,7 @@ export function ChatPanel({
   const waiting = busy && messages[messages.length - 1]?.role !== "assistant";
   const live = waiting ? activity : null;
   const olderLoading = loadingOlder || loadingOlderLocal;
+  const canSend = Boolean(draft.trim() || draftDocuments.length > 0);
 
   useEffect(() => {
     const keep = keepScrollRef.current;
@@ -329,14 +360,34 @@ export function ChatPanel({
     [],
   );
 
-  async function sendContent(content: string) {
+  async function sendContent(content: string, documents: DraftDocument[] = draftDocumentsRef.current) {
     const trimmed = content.trim();
-    if (!trimmed || busyRef.current) return;
+    const attached = documents.map(({ title, body }) => ({ title, body }));
+    if ((!trimmed && attached.length < 1) || busyRef.current) return;
     setDraft("");
+    setDraftDocuments([]);
     try {
-      await onSend(trimmed);
+      await onSend(trimmed, attached.length > 0 ? attached : undefined);
     } catch {
       setDraft(trimmed);
+      setDraftDocuments(documents);
+    }
+  }
+
+  function forgetDocument(id: string) {
+    setDraftDocuments((current) => current.filter((document) => document.id !== id));
+  }
+
+  async function openDocument(documentId: string) {
+    if (!onLoadDocument || openingDocument) return;
+    setOpeningDocument(true);
+    onError(null);
+    try {
+      setOpenedDocument(await onLoadDocument(documentId));
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "The document could not be opened.");
+    } finally {
+      setOpeningDocument(false);
     }
   }
 
@@ -582,23 +633,39 @@ export function ChatPanel({
 
   function onPaste(event: ClipboardEvent<HTMLFormElement>) {
     const files = clipboardImages(event.clipboardData);
-    if (files.length === 0) return;
-    event.preventDefault();
-    if (busy || dictating || recording) return;
-    const accepted: File[] = [];
-    let problem: string | null = null;
-    for (const file of files) {
-      const next = pasteImageError(file);
-      if (next) problem ??= next;
-      else accepted.push(file);
+    if (files.length > 0) {
+      event.preventDefault();
+      if (busy || dictating || recording) return;
+      const accepted: File[] = [];
+      let problem: string | null = null;
+      for (const file of files) {
+        const next = pasteImageError(file);
+        if (next) problem ??= next;
+        else accepted.push(file);
+      }
+      onError(problem);
+      for (const file of accepted) rememberImage(file);
+      return;
     }
-    onError(problem);
-    for (const file of accepted) rememberImage(file);
+    if (!documentsEnabled || busy || dictating || recording) return;
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    const decision = pasteDocumentDecision(draftRef.current, text, draftDocumentsRef.current.length);
+    if (decision.action === "insert") return;
+    event.preventDefault();
+    if (decision.action === "error") {
+      onError(decision.error);
+      return;
+    }
+    onError(null);
+    setDraftDocuments((current) => [
+      ...current,
+      { id: crypto.randomUUID(), title: decision.title, body: decision.body },
+    ]);
   }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    await sendContent(draft);
+    await sendContent(draft, draftDocuments);
   }
 
   function startEdit(message: ChatMessage) {
@@ -770,13 +837,30 @@ export function ChatPanel({
                       </Stack>
                     </form>
                   ) : (
-                  <MessageBody
-                    message={message}
-                    apps={useApps ? appMentions : undefined}
-                    disabled={busy}
-                    answered={messages[index + 1]?.role === "user" ? messages[index + 1]?.content : undefined}
-                    onSelect={(choice) => void sendContent(choice)}
-                  />
+                  <Stack gap="xs">
+                    {message.content.trim() || !message.documents?.length ? (
+                      <MessageBody
+                        message={message}
+                        apps={useApps ? appMentions : undefined}
+                        disabled={busy}
+                        answered={
+                          messages[index + 1]?.role === "user" ? messages[index + 1]?.content : undefined
+                        }
+                        onSelect={(choice) => void sendContent(choice)}
+                      />
+                    ) : null}
+                    {message.documents && message.documents.length > 0 ? (
+                      <DocumentChips
+                        documents={message.documents}
+                        onOpen={
+                          onLoadDocument && !message.id.startsWith("pending-")
+                            ? (id) => void openDocument(id)
+                            : undefined
+                        }
+                        opening={openingDocument}
+                      />
+                    ) : null}
+                  </Stack>
                   )}
                 </Paper>
                 {message.role === "assistant" ? (
@@ -862,6 +946,26 @@ export function ChatPanel({
               ))}
             </Group>
           ) : null}
+          {draftDocuments.length > 0 ? (
+            <DocumentChips
+              documents={draftDocuments.map((document) => ({
+                id: document.id,
+                title: document.title,
+                characters: document.body.length,
+              }))}
+              onRemove={forgetDocument}
+              onOpen={(id) => {
+                const document = draftDocumentsRef.current.find((item) => item.id === id);
+                if (!document) return;
+                setOpenedDocument({
+                  id: document.id,
+                  title: document.title,
+                  body: document.body,
+                  characters: document.body.length,
+                });
+              }}
+            />
+          ) : null}
           <MentionTextarea
             value={draft}
             onChange={setDraft}
@@ -945,7 +1049,7 @@ export function ChatPanel({
                   Stop
                 </Button>
               ) : (
-                <Button type="submit" disabled={busy || dictating || recording || !draft.trim()}>
+                <Button type="submit" disabled={busy || dictating || recording || !canSend}>
                   Send
                 </Button>
               )}
@@ -962,7 +1066,74 @@ export function ChatPanel({
           onSubmit={(event) => void submitAsk(event)}
         />
       ) : null}
+      <Modal
+        opened={Boolean(openedDocument)}
+        onClose={() => setOpenedDocument(null)}
+        title={openedDocument?.title ?? "Document"}
+        size="lg"
+      >
+        {openedDocument ? (
+          <Stack gap="xs">
+            <Text size="xs" c="dimmed">
+              {formatDocumentCharacters(openedDocument.characters)}
+            </Text>
+            <Code block className="intx-chat-document-body">
+              {openedDocument.body}
+            </Code>
+          </Stack>
+        ) : null}
+      </Modal>
     </Box>
+  );
+}
+
+function DocumentChips({
+  documents,
+  onOpen,
+  onRemove,
+  opening = false,
+}: {
+  documents: ChatDocumentMeta[];
+  onOpen?: (documentId: string) => void;
+  onRemove?: (documentId: string) => void;
+  opening?: boolean;
+}) {
+  return (
+    <Group gap="xs" wrap="wrap" aria-label="Attached documents">
+      {documents.map((document) => (
+        <Box key={document.id} className="intx-chat-document">
+          <UnstyledButton
+            type="button"
+            className="intx-chat-document-chip"
+            disabled={!onOpen || opening}
+            onClick={() => onOpen?.(document.id)}
+            aria-label={`Open ${document.title}`}
+          >
+            <IconFileText size={14} stroke={1.5} />
+            <Text size="xs" lineClamp={1} className="intx-chat-document-title">
+              {document.title}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {formatDocumentCharacters(document.characters)}
+            </Text>
+          </UnstyledButton>
+          {onRemove ? (
+            <ActionIcon
+              type="button"
+              className="intx-chat-paste-remove"
+              variant="filled"
+              color="dark"
+              size={16}
+              radius="xl"
+              aria-label={`Remove ${document.title}`}
+              onClick={() => onRemove(document.id)}
+            >
+              <IconX size={10} stroke={2} />
+            </ActionIcon>
+          ) : null}
+        </Box>
+      ))}
+    </Group>
   );
 }
 

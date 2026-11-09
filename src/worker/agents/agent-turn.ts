@@ -1,6 +1,7 @@
 import { parseApiResponseSchema, ResponseModelError, type ResponseSchema } from "../../response-model.ts";
 import { getAgentById } from "./agents-db";
 import { runTurn, deliverWebhook, type AgentRunTrigger } from "./agent-run";
+import { insertDocuments, type DocumentDraft } from "./agent-documents.ts";
 import type { StoreSql } from "./agent-store";
 import { appendChatMessage, listChatMessages, modelMessages } from "../chat/chat";
 import { writeChatRow } from "../chat/chat-store";
@@ -27,6 +28,8 @@ export type TurnRequest = {
   launcherUserId?: string;
   /** When set, that user message and everything after it are removed before this input is stored. */
   replaceMessageId?: string;
+  /** Text pastes stored beside the chat message. The note may be empty when this list is set. */
+  documents?: DocumentDraft[];
 };
 
 export type TurnStart = {
@@ -50,13 +53,16 @@ export async function openTurn(
     visited: string[];
     chatUserId?: string;
     launcherUserId?: string;
+    allowEmptyInput?: boolean;
   },
 ): Promise<{ ok: true; runId: string; input: string } | { ok: false; reason?: string; skipped?: boolean }> {
   const agent = await getAgentById(env, args.agentId);
   if (!agent || agent.owner_id !== args.ownerId) return { ok: false, reason: "Agent not found." };
 
   const settings = await readTriggers(env, args.agentId);
-  const resolved = resolveTurnInput(args.trigger, settings, args.input);
+  const resolved = resolveTurnInput(args.trigger, settings, args.input, {
+    allowEmpty: Boolean(args.allowEmptyInput),
+  });
   if ("skip" in resolved) return { ok: false, skipped: true };
   if ("error" in resolved) return { ok: false, reason: resolved.error };
   const visitError = turnVisitError(args.agentId, args.visited);
@@ -82,16 +88,22 @@ export async function recordTurnInput(
   runId: string,
   input: string,
   sql: StoreSql,
+  documents: readonly DocumentDraft[] = [],
 ): Promise<void> {
   if (trigger !== "chat" && trigger !== "schedule") return;
+  const messageId = turnInputMessageId(runId);
+  const createdAt = new Date().toISOString();
   await writeChatRow(env, agentId, sql, {
-    id: turnInputMessageId(runId),
+    id: messageId,
     role: "user",
     content: input,
-    createdAt: new Date().toISOString(),
+    createdAt,
     stepsJson: "",
     thought: "",
   });
+  if (trigger === "chat" && documents.length > 0) {
+    insertDocuments(sql, messageId, documents, createdAt);
+  }
 }
 
 export async function performTurn(env: Env, runId: string): Promise<TurnOutcome> {

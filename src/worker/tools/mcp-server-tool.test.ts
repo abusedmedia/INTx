@@ -216,6 +216,49 @@ test("a redirect is not followed", async () => {
   assert.equal(listed.error.includes("evil.example"), false);
 });
 
+test("a server that asks for OAuth is reported without its address", async () => {
+  const listed = await mcpListTools({ url: "https://mcp.example/mcp", token: "" }, async () => {
+    return new Response(JSON.stringify({ error: "invalid_token" }), {
+      status: 401,
+      headers: { "www-authenticate": 'Bearer resource_metadata="https://mcp.example/.well-known/oauth-protected-resource/mcp"' },
+    });
+  });
+  assert.deepEqual(listed, { error: "Connect this server." });
+
+  const refused = await mcpListTools({ url: "https://mcp.example/mcp", token: TOKEN }, async () => {
+    return new Response(null, {
+      status: 401,
+      headers: { "www-authenticate": 'Bearer resource_metadata="https://mcp.example/.well-known/oauth-protected-resource/mcp"' },
+    });
+  });
+  assert.deepEqual(refused, { error: "The MCP server refused the token." });
+});
+
+test("a large tool list is read and a response past the cap is refused", async () => {
+  const description = "d".repeat(150_000);
+  const listed = await mcpListTools({ url: "https://example.com/mcp", token: "" }, async (_url, init) => {
+    const body = JSON.parse(String(init.body)) as { id?: number; method?: string };
+    if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+    if (body.method === "initialize") {
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } });
+    }
+    return Response.json({
+      jsonrpc: "2.0",
+      id: body.id,
+      result: { tools: [{ name: "scrape", description, inputSchema: { type: "object", properties: {} } }] },
+    });
+  });
+  assert.equal("error" in listed, false);
+  if ("error" in listed) return;
+  assert.equal(listed.tools[0]?.name, "scrape");
+  assert.equal(listed.tools[0]?.description.length, 1000);
+
+  const overflow = await mcpListTools({ url: "https://example.com/mcp", token: "" }, async () => {
+    return new Response("x".repeat(2_000_001), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  assert.deepEqual(overflow, { error: "The MCP server response is too large." });
+});
+
 function assignedToRemote(
   tools: { remoteName: string; title: string; description: string; parameters: { type: "object"; properties: Record<string, { type: string; description?: string }>; required: string[] } }[],
 ) {

@@ -1,5 +1,7 @@
-import { Loader, NativeSelect, ScrollArea, Stack, Text } from "@mantine/core";
+import { Button, Group, Loader, NativeSelect, ScrollArea, Stack, Text } from "@mantine/core";
 import { useEffect, useState } from "react";
+import { MCP_CONNECT, MCP_RECONNECT, MCP_TOKEN_REFUSED } from "../../tools/mcp/key";
+import { safeBrowserUrl, type McpOauthState } from "../../tools/mcp/oauth";
 import { api, messageOf } from "../api";
 import { ToolTest } from "./ToolTest";
 import type { TestParameters } from "./test-input";
@@ -21,26 +23,37 @@ export function McpServerTools({
   name,
   description,
   reloadKey,
+  editing,
 }: {
   toolKey: string;
   name: string;
   description: string;
   reloadKey: string;
+  editing: boolean;
 }) {
   const listed = useMcpTools(toolKey, reloadKey);
   const hint = listed.error === "Enter the server URL." ? listed.error : null;
   const failure = hint ? null : listed.error;
+  const signInError = failure === MCP_CONNECT || failure === MCP_RECONNECT;
   return (
     <ScrollArea flex={1} type="auto" offsetScrollbars>
       <Stack gap="md">
         <Text fw={600}>{name}</Text>
         {description ? <Text size="sm">{description}</Text> : null}
+        <McpSignIn
+          toolKey={toolKey}
+          editing={editing}
+          oauth={listed.oauth}
+          error={failure}
+          loading={listed.loading}
+          onReload={listed.reload}
+        />
         <Stack gap="xs">
           <Text size="sm" fw={500}>
             Tools
           </Text>
           {listed.loading ? <Loader size="sm" /> : null}
-          {failure ? (
+          {failure && !signInError ? (
             <Text size="sm" c="red">
               {failure}
             </Text>
@@ -87,17 +100,26 @@ export function McpServerTools({
   );
 }
 
-export function McpToolTest({ toolKey, reloadKey }: { toolKey: string; reloadKey: string }) {
+export function McpToolTest({ toolKey, reloadKey, editing }: { toolKey: string; reloadKey: string; editing: boolean }) {
   const listed = useMcpTools(toolKey, reloadKey);
   const [name, setName] = useState("");
   const hint = listed.error === "Enter the server URL." ? listed.error : null;
   const failure = hint ? null : listed.error;
+  const signInError = failure === MCP_CONNECT || failure === MCP_RECONNECT;
   if (listed.loading || failure || hint || listed.tools.length === 0) {
     return (
       <ScrollArea type="auto" offsetScrollbars className="intx-aside-settings">
         <Stack gap="md" p="sm">
+          <McpSignIn
+            toolKey={toolKey}
+            editing={editing}
+            oauth={listed.oauth}
+            error={failure}
+            loading={listed.loading}
+            onReload={listed.reload}
+          />
           {listed.loading ? <Loader size="sm" /> : null}
-          {failure ? (
+          {failure && !signInError ? (
             <Text size="sm" c="red">
               {failure}
             </Text>
@@ -143,19 +165,28 @@ export function McpToolTest({ toolKey, reloadKey }: { toolKey: string; reloadKey
 function useMcpTools(toolKey: string, reloadKey: string) {
   const [tools, setTools] = useState<ListedTool[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [oauth, setOauth] = useState<McpOauthState>("off");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setTools([]);
     setTruncated(false);
-    api<Listed>(`/api/admin/tools/${toolKey}/mcp`)
-      .then((body) => {
+    setOauth("off");
+    fetch(`/api/admin/tools/${toolKey}/mcp`, { headers: { Accept: "application/json" } })
+      .then(async (response) => {
+        const body = (await response.json().catch(() => ({}))) as Partial<Listed> & { error?: string; oauth?: unknown };
         if (cancelled) return;
-        setTools(body.tools);
-        setTruncated(body.truncated);
+        setOauth(oauthState(body.oauth));
+        if (!response.ok) {
+          setError(body.error ?? `Request failed (${response.status})`);
+          return;
+        }
+        setTools(body.tools ?? []);
+        setTruncated(body.truncated === true);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(messageOf(err));
@@ -166,8 +197,97 @@ function useMcpTools(toolKey: string, reloadKey: string) {
     return () => {
       cancelled = true;
     };
-  }, [toolKey, reloadKey]);
-  return { tools, truncated, loading, error };
+  }, [toolKey, reloadKey, attempt]);
+  return { tools, truncated, oauth, loading, error, reload: () => setAttempt((current) => current + 1) };
+}
+
+function McpSignIn({
+  toolKey,
+  editing,
+  oauth,
+  error,
+  loading,
+  onReload,
+}: {
+  toolKey: string;
+  editing: boolean;
+  oauth: McpOauthState;
+  error: string | null;
+  loading: boolean;
+  onReload: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const needs =
+    oauth === "required" ||
+    error === MCP_CONNECT ||
+    error === MCP_RECONNECT ||
+    (oauth === "connected" && error === MCP_TOKEN_REFUSED);
+  const signedIn = oauth === "connected";
+  if (loading || oauth === "bearer" || (!needs && !signedIn)) return null;
+
+  async function connect() {
+    setBusy(true);
+    setNote(null);
+    try {
+      const body = await api<{ url: string }>(`/api/admin/tools/${toolKey}/oauth`, { method: "POST" });
+      const url = safeBrowserUrl(body.url);
+      if (!url) {
+        setNote("The sign-in link could not be opened.");
+        return;
+      }
+      window.location.assign(url);
+    } catch (err) {
+      setNote(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disconnect() {
+    setBusy(true);
+    setNote(null);
+    try {
+      await api(`/api/admin/tools/${toolKey}/oauth`, { method: "DELETE" });
+      onReload();
+    } catch (err) {
+      setNote(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Stack gap="xs">
+      <Text size="sm" c={needs && !editing ? "red" : "dimmed"}>
+        {signedIn ? "Signed in with this server." : editing ? "This server uses a sign-in." : "This server needs a sign-in."}
+      </Text>
+      {editing ? (
+        <Group gap="xs">
+          {needs ? (
+            <Button size="sm" loading={busy} onClick={() => void connect()}>
+              Connect
+            </Button>
+          ) : null}
+          {signedIn ? (
+            <Button size="sm" variant="default" loading={busy} onClick={() => void disconnect()}>
+              Disconnect
+            </Button>
+          ) : null}
+        </Group>
+      ) : null}
+      {note ? (
+        <Text size="sm" c="red">
+          {note}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
+
+function oauthState(value: unknown): McpOauthState {
+  if (value === "bearer" || value === "connected" || value === "required") return value;
+  return "off";
 }
 
 function Payload({ parameters }: { parameters: TestParameters }) {

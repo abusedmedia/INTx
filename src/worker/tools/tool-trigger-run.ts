@@ -2,7 +2,6 @@ import { getToolPlugin } from "../../tools/index.ts";
 import { isTemplatePlugin } from "../../tools/instance-settings.ts";
 import { mcpCallTool } from "../../tools/mcp/client.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
-import { mcpAuth } from "../../tools/mcp/settings.ts";
 import { isToolEnabled, toolMcpClosed } from "../../tools/select.ts";
 import { cronMatches, scheduleMinute } from "../triggers/cron.ts";
 import { webhookUrlError } from "../triggers/triggers.ts";
@@ -28,6 +27,7 @@ import {
   type ToolWebhookBody,
 } from "./tool-triggers.ts";
 import { finishService, loadToolCatalog, runPlugin, setToolMcp } from "./tools.ts";
+import { runMcpCall } from "./mcp-client-oauth.ts";
 
 const MAX_CALL_OUTPUT = 100_000;
 
@@ -108,12 +108,12 @@ export async function runTriggeredTool(env: Env, key: string, text: string, trig
       const call = readMcpCall(body.value);
       if ("error" in call) return { error: call.error, status: 400 };
       input = { name: call.name, arguments: call.arguments };
-      const auth = mcpAuth(env, meta.settings);
-      if ("error" in auth) {
-        await deliverToolWebhook(env, key, failed(trigger, input, auth.error));
-        return { error: auth.error, status: 400 };
+      const called = await runMcpCall(env, key, meta.settings, (auth) => mcpCallTool(auth, call.name, call.arguments));
+      if (typeof called !== "string") {
+        await deliverToolWebhook(env, key, failed(trigger, input, called.error));
+        return { error: called.error, status: 400 };
       }
-      output = await finishService(env, key, await mcpCallTool(auth, call.name, call.arguments));
+      output = await finishService(env, key, called);
     } else {
       const args = readArgumentsObject(body.value);
       if ("error" in args) return { error: args.error, status: 400 };

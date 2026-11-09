@@ -9,6 +9,17 @@ import {
   listChatRows,
   type AgentChatRow,
 } from "./agent-chat";
+import {
+  insertDocuments,
+  listDocumentMetaForMessages,
+  listDocumentsForMessages,
+  readDocumentBody,
+  readDocumentSlice,
+  writeDocumentRows,
+  type AgentDocumentRow,
+  type ChatDocumentMeta,
+  type DocumentDraft,
+} from "./agent-documents.ts";
 import { parseAgentObjectName } from "./agent-name";
 import { readOwnedSchema, runOwnedStatement, type AgentSqlValue, type StoreKind } from "./agent-store";
 import { adoptLegacyChat } from "../chat/chat-store";
@@ -60,6 +71,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
       visited: request.visited,
       chatUserId: request.chatUserId,
       launcherUserId: request.launcherUserId,
+      allowEmptyInput: Boolean(request.documents && request.documents.length > 0),
     });
     if (!opened.ok) {
       return {
@@ -87,6 +99,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
         opened.runId,
         opened.input,
         this.ctx.storage.sql,
+        request.documents,
       );
       await this.runWorkflow("AGENT_TURN", { runId: opened.runId }, { id: opened.runId });
       return { started: true, runId: opened.runId };
@@ -202,6 +215,31 @@ export class PlatformAgent extends Agent<Env, AgentState> {
 
   async runStore(kind: StoreKind, statement: string, params: AgentSqlValue[]): Promise<string> {
     return runOwnedStatement(this.ctx.storage.sql, kind, statement, params);
+  }
+
+  async listDocumentMeta(messageIds: string[]): Promise<Record<string, ChatDocumentMeta[]>> {
+    const grouped = listDocumentMetaForMessages(this.ctx.storage.sql, messageIds);
+    return Object.fromEntries(grouped.entries());
+  }
+
+  async listDocuments(messageIds: string[]): Promise<AgentDocumentRow[]> {
+    return listDocumentsForMessages(this.ctx.storage.sql, messageIds);
+  }
+
+  async writeDocuments(rows: AgentDocumentRow[]): Promise<void> {
+    writeDocumentRows(this.ctx.storage.sql, rows);
+  }
+
+  async appendDocuments(messageId: string, drafts: DocumentDraft[]): Promise<ChatDocumentMeta[]> {
+    return insertDocuments(this.ctx.storage.sql, messageId, drafts);
+  }
+
+  async readDocument(documentId: string): Promise<AgentDocumentRow | null> {
+    return readDocumentBody(this.ctx.storage.sql, documentId);
+  }
+
+  async readDocumentSlice(documentId: string, offset: number): Promise<string> {
+    return readDocumentSlice(this.ctx.storage.sql, documentId, offset);
   }
 
   private async releaseIfFinished(): Promise<void> {

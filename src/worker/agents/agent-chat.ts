@@ -1,4 +1,5 @@
 import { cutAtUserMessage } from "../chat/edit-message.ts";
+import { clearDocuments, dropDocumentsForMessages, ensureDocumentsSchema } from "./agent-documents.ts";
 import type { StoreSql } from "./agent-store";
 
 /** Reserved for the platform. The model cannot see, change, or drop it. */
@@ -45,6 +46,7 @@ export function ensureChatSchema(sql: StoreSql): void {
       )`,
     )
     .toArray();
+  ensureDocumentsSchema(sql);
 }
 
 export function chatImportDone(sql: StoreSql): boolean {
@@ -147,6 +149,7 @@ export function clearChatRows(sql: StoreSql): void {
   ensureChatSchema(sql);
   markChatImported(sql);
   sql.exec(`DELETE FROM ${CHAT_TABLE}`).toArray();
+  clearDocuments(sql);
 }
 
 /** Removes the chosen user message and every message after it. */
@@ -154,6 +157,10 @@ export function dropChatFrom(sql: StoreSql, messageId: string): { ok: true } | {
   const cut = cutAtUserMessage(listChatRows(sql), messageId);
   if ("error" in cut) return cut;
   markChatImported(sql);
+  dropDocumentsForMessages(
+    sql,
+    cut.from.map((row) => row.id),
+  );
   for (const row of cut.from) {
     sql.exec(`DELETE FROM ${CHAT_TABLE} WHERE id = ?`, row.id).toArray();
   }

@@ -1,7 +1,7 @@
-import { mcpCallTool, mcpListTools } from "../../tools/mcp/client.ts";
+import { mcpCallTool } from "../../tools/mcp/client.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { mcpToolPlugins, parametersFromSchema } from "../../tools/mcp/offer.ts";
-import { mcpAuth } from "../../tools/mcp/settings.ts";
+import type { McpOauthState } from "../../tools/mcp/oauth.ts";
 import { getToolPlugin, listToolPlugins } from "../../tools/index.ts";
 import { codeSecretValues, isTemplatePlugin, readCodeSecretNames } from "../../tools/instance-settings.ts";
 import {
@@ -46,6 +46,7 @@ import { applyFollowup, bindFollowKey, resolveFollowKey } from "./followup-run.t
 import { toolOutbound } from "./tool-outbound.ts";
 import { WORKER_LOADERS_REQUIRED, workerLoader, workerLoadersEnabled } from "./worker-loader.ts";
 import { listToolInstances, type ToolInstanceRecord } from "./tool-instances-db.ts";
+import { listMcpServer, runMcpCall } from "./mcp-client-oauth.ts";
 import {
   createToolInstance,
   instanceAsPlugin,
@@ -441,18 +442,17 @@ export async function readMcpServerTools(
   | {
       tools: { name: string; title: string; description: string; parameters: ToolParameters }[];
       truncated: boolean;
+      oauth: McpOauthState;
     }
-  | { error: string }
+  | { error: string; oauth: McpOauthState }
 > {
   const catalog = await loadToolCatalog(env);
   const meta = catalog.instances.get(key);
   if (!meta || meta.pluginKey !== MCP_PLUGIN_KEY) {
-    if (catalog.orphans.some((row) => row.key === key)) return { error: "This plugin is no longer installed." };
-    return { error: "That tool is not an MCP server." };
+    if (catalog.orphans.some((row) => row.key === key)) return { error: "This plugin is no longer installed.", oauth: "off" };
+    return { error: "That tool is not an MCP server.", oauth: "off" };
   }
-  const auth = mcpAuth(env, meta.settings);
-  if ("error" in auth) return auth;
-  const listed = await mcpListTools(auth);
+  const listed = await listMcpServer(env, key, meta.settings);
   if ("error" in listed) return listed;
   return {
     tools: listed.tools.map((tool) => ({
@@ -462,6 +462,7 @@ export async function readMcpServerTools(
       parameters: parametersFromSchema(tool.inputSchema),
     })),
     truncated: listed.truncated,
+    oauth: listed.oauth,
   };
 }
 
@@ -473,13 +474,12 @@ export async function expandMcpServers(env: Env, plugins: ToolPlugin[], catalog:
 async function expandOne(env: Env, plugin: ToolPlugin, catalog: ToolCatalog): Promise<ToolPlugin[]> {
   const meta = catalog.instances.get(plugin.key);
   if (!meta || meta.pluginKey !== MCP_PLUGIN_KEY) return [plugin];
-  const auth = mcpAuth(env, meta.settings);
-  if ("error" in auth) return [];
-  const listed = await mcpListTools(auth);
+  const listed = await listMcpServer(env, plugin.key, meta.settings);
   if ("error" in listed) return [];
-  const tools = mcpToolPlugins(plugin.key, plugin.name, plugin.description, listed.tools, (name, args) =>
-    mcpCallTool(auth, name, args),
-  );
+  const tools = mcpToolPlugins(plugin.key, plugin.name, plugin.description, listed.tools, async (name, args) => {
+    const output = await runMcpCall(env, plugin.key, meta.settings, (auth) => mcpCallTool(auth, name, args));
+    return typeof output === "string" ? output : JSON.stringify({ error: output.error });
+  });
   for (const tool of tools) bindFollowKey(tool, plugin.key);
   return tools;
 }

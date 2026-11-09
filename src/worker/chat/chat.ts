@@ -1,12 +1,18 @@
 import type { AgentChatRow } from "../agents/agent-chat";
 import { CHAT_PAGE_SIZE } from "../agents/agent-chat";
+import {
+  modelMessageContent,
+  parseDocumentDrafts,
+  type ChatDocumentMeta,
+  type DocumentDraft,
+} from "../agents/agent-documents.ts";
 import { agentStub, clearAgentChat, startAgentTurn } from "../agents/agent-stub";
 import { getAgentAccess, getAgentById } from "../agents/agents-db";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "./chat-steps";
 import { clipChatRow } from "./chat-store";
 import { agentIsRunning, finishRun, readRunningRunId } from "../activities/runs-db";
 
-export type { ChatStep };
+export type { ChatStep, ChatDocumentMeta };
 export { CHAT_PAGE_SIZE };
 
 export type ChatMessage = {
@@ -16,6 +22,7 @@ export type ChatMessage = {
   createdAt: string;
   steps: ChatStep[];
   thought: string;
+  documents?: ChatDocumentMeta[];
 };
 
 export type ChatMessagePage = {
@@ -25,13 +32,14 @@ export type ChatMessagePage = {
 
 const MAX_HISTORY = 24;
 const MAX_CONTENT = 8000;
+const MAX_MESSAGE = 4000;
 
 export async function listChatMessages(env: Env, agentId: string): Promise<ChatMessage[]> {
   const agent = await getAgentById(env, agentId);
   if (!agent) return [];
   const stub = await agentStub(env, agent.owner_id, agentId);
   const rows = await stub.listChat();
-  return rows.map(messageFromRow);
+  return withDocumentMeta(stub, rows.map(messageFromRow));
 }
 
 export async function listChatMessagePage(
@@ -47,7 +55,10 @@ export async function listChatMessagePage(
     ...(options.beforeId ? { beforeId: options.beforeId } : {}),
   });
   if ("error" in page) return page;
-  return { messages: page.rows.map(messageFromRow), hasMore: page.hasMore };
+  return {
+    messages: await withDocumentMeta(stub, page.rows.map(messageFromRow)),
+    hasMore: page.hasMore,
+  };
 }
 
 export async function insertChatMessages(env: Env, agentId: string, messages: ChatMessage[]): Promise<void> {
@@ -56,7 +67,7 @@ export async function insertChatMessages(env: Env, agentId: string, messages: Ch
   const stub = await agentStub(env, agent.owner_id, agentId);
   const rows = messages.map((message) =>
     clipChatRow({
-      id: crypto.randomUUID(),
+      id: message.id?.trim() || crypto.randomUUID(),
       role: message.role,
       content: message.content,
       createdAt: message.createdAt,
@@ -72,7 +83,7 @@ export async function insertChatMessages(env: Env, agentId: string, messages: Ch
 export function modelMessages(messages: ChatMessage[]): { role: "user" | "assistant"; content: string }[] {
   return messages.slice(-MAX_HISTORY).map((message) => ({
     role: message.role,
-    content: message.content.slice(0, MAX_CONTENT),
+    content: modelMessageContent(message.content, message.documents).slice(0, MAX_CONTENT),
   }));
 }
 
@@ -106,9 +117,16 @@ export async function acceptChatTurn(
   agentId: string,
   userText: string,
   editMessageId?: string,
+  documentDrafts?: unknown,
 ): Promise<(ChatMessagePage & { running: true }) | { error: string; status: 400 | 404 | 409 }> {
+  const parsed = parseDocumentDrafts(documentDrafts);
+  if ("error" in parsed) return { error: parsed.error, status: 400 };
+  const documents: DocumentDraft[] = parsed.documents;
   const trimmed = userText.trim();
-  if (trimmed.length < 1 || trimmed.length > 4000) {
+  if (trimmed.length > MAX_MESSAGE) {
+    return { error: "Write a message of 4000 characters or fewer.", status: 400 };
+  }
+  if (trimmed.length < 1 && documents.length < 1) {
     return { error: "Write a message of 4000 characters or fewer.", status: 400 };
   }
 
@@ -121,6 +139,7 @@ export async function acceptChatTurn(
     visited: [],
     chatUserId: userId,
     ...(editMessageId ? { replaceMessageId: editMessageId } : {}),
+    ...(documents.length > 0 ? { documents } : {}),
   });
   if (!started.started) {
     const status = started.reason === "This agent is already running." ? 409 : 400;
@@ -129,6 +148,31 @@ export async function acceptChatTurn(
   const page = await listChatMessagePage(env, agentId);
   if ("error" in page) return { error: page.error, status: 400 };
   return { ...page, running: true };
+}
+
+export async function readChatDocument(
+  env: Env,
+  userId: string,
+  agentId: string,
+  documentId: string,
+): Promise<
+  | { id: string; title: string; characters: number; body: string; messageId: string }
+  | { error: string; status: 400 | 404 }
+> {
+  const access = await getAgentAccess(env, userId, agentId);
+  if (!access) return { error: "Agent not found.", status: 404 };
+  const id = documentId.trim();
+  if (!id || id.length > 200) return { error: "Choose a document to open.", status: 400 };
+  const stub = await agentStub(env, access.ownerId, agentId);
+  const row = await stub.readDocument(id);
+  if (!row) return { error: "Document not found.", status: 404 };
+  return {
+    id: row.id,
+    title: row.title,
+    characters: row.characters,
+    body: row.body,
+    messageId: row.messageId,
+  };
 }
 
 export async function clearChatMessages(
@@ -184,4 +228,16 @@ function messageFromRow(row: AgentChatRow): ChatMessage {
     steps: parseChatSteps(row.stepsJson),
     thought: row.thought,
   };
+}
+
+async function withDocumentMeta(
+  stub: Awaited<ReturnType<typeof agentStub>>,
+  messages: ChatMessage[],
+): Promise<ChatMessage[]> {
+  if (messages.length === 0) return messages;
+  const grouped = await stub.listDocumentMeta(messages.map((message) => message.id));
+  return messages.map((message) => {
+    const documents = grouped[message.id];
+    return documents && documents.length > 0 ? { ...message, documents } : message;
+  });
 }

@@ -650,6 +650,39 @@
   inset-inline-end: 2px;
 }
 
+.intx-chat-document {
+  position: relative;
+  max-width: 100%;
+}
+
+.intx-chat-document-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--mantine-color-gray-3);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-gray-0);
+  color: inherit;
+}
+
+.intx-chat-document-chip:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.intx-chat-document-title {
+  max-width: 14rem;
+}
+
+.intx-chat-document-body {
+  max-height: min(60vh, 28rem);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .intx-message-actions {
   display: grid;
   grid-template-rows: 0fr;

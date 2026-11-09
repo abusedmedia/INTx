@@ -22,6 +22,9 @@ test("chat requires a message", () => {
     error: "Write a message of 4000 characters or fewer.",
   });
   assert.deepEqual(resolveTurnInput("chat", emptyTriggerSettings(), "Hello"), { input: "Hello" });
+  assert.deepEqual(resolveTurnInput("chat", emptyTriggerSettings(), "  ", { allowEmpty: true }), {
+    input: "",
+  });
 });
 
 test("an API call can start with an empty input", () => {

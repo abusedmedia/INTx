@@ -12,6 +12,7 @@ export function resolveTurnInput(
   trigger: TurnTrigger,
   settings: TriggerSettings,
   rawInput: string,
+  options: { allowEmpty?: boolean } = {},
 ): { input: string } | { skip: true } | { error: string } {
   if (trigger === "schedule") {
     if (!settings.scheduleEnabled) return { skip: true };
@@ -25,13 +26,18 @@ export function resolveTurnInput(
     return { error: "This agent does not accept API calls." };
   }
   const trimmed = rawInput.trim();
-  if (trigger === "chat" && (trimmed.length < 1 || trimmed.length > MAX_TRIGGER_INPUT)) {
-    return { error: `Write a message of ${MAX_TRIGGER_INPUT} characters or fewer.` };
+  if (trigger === "chat") {
+    if (trimmed.length > MAX_TRIGGER_INPUT) {
+      return { error: `Write a message of ${MAX_TRIGGER_INPUT} characters or fewer.` };
+    }
+    if (trimmed.length < 1 && !options.allowEmpty) {
+      return { error: `Write a message of ${MAX_TRIGGER_INPUT} characters or fewer.` };
+    }
+    return { input: trimmed };
   }
   if (trimmed.length > MAX_TRIGGER_INPUT) {
     return { error: `Write an input of ${MAX_TRIGGER_INPUT} characters or fewer.` };
   }
-  if (trigger === "chat") return { input: trimmed };
   return { input: trimmed || "Run now." };
 }
 

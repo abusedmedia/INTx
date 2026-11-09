@@ -7,7 +7,12 @@ import {
 import { INTERFACE_WIDGET } from "../../widgets/interface/widget.ts";
 import { acceptWidgetReply, readWidgetReply, textWidgetReply } from "../../widgets/registry.ts";
 import { allowedWidgetTypes } from "../../widgets/access.ts";
-import { readAgentStoreSchema, runAgentStore, startAgentTurn } from "./agent-stub";
+import {
+  DOCUMENT_READ,
+  DOCUMENT_READ_LABEL,
+  DOCUMENT_READ_TOOL,
+} from "./agent-documents.ts";
+import { readAgentStoreSchema, runAgentDocumentRead, runAgentStore, startAgentTurn } from "./agent-stub";
 import { AGENT_STORE_LABELS, AGENT_STORE_TOOLS } from "./agent-store";
 import { buildAgentSystemPrompt, type AgentReplyMode } from "../chat/chat-prompt";
 import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config";
@@ -80,6 +85,7 @@ export async function runTurn(
   const functions = await listSelectedAgentTools(env, options.ownerId, options.agentId, options.visited);
   const tools = [
     ...AGENT_STORE_TOOLS,
+    DOCUMENT_READ_TOOL,
     ...plugins.map(pluginToLlmTool),
     ...functions.map((fn) => ({
       name: fn.name,
@@ -91,6 +97,7 @@ export async function runTurn(
     ...plugins.map((plugin) => [plugin.key, plugin.name] as const),
     ...functions.map((fn) => [fn.name, fn.agentName] as const),
     ...AGENT_STORE_LABELS,
+    [DOCUMENT_READ, DOCUMENT_READ_LABEL],
   ]);
 
   const jsonSchema = options.jsonSchema ?? null;
@@ -395,6 +402,8 @@ async function executeToolCall(
 ): Promise<string> {
   const stored = await runAgentStore(env, ownerId, agentId, call.name, call.arguments);
   if (stored !== null) return stored;
+  const document = await runAgentDocumentRead(env, ownerId, agentId, call.name, call.arguments);
+  if (document !== null) return document;
   const plugin = plugins.find((item) => item.key === call.name);
   if (plugin) {
     return noteToolResult(env, resolveFollowKey(plugin, plugin.key), "agent", call.arguments, () =>

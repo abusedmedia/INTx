@@ -1,5 +1,5 @@
 import { createAgent, getAgentAccess, type AgentRow } from "./agents-db";
-import { deleteOwnedAgent, ensureAgentChat } from "./agent-stub";
+import { agentStub, deleteOwnedAgent, ensureAgentChat } from "./agent-stub";
 import { insertChatMessages, listChatMessagePage, listChatMessages, type ChatMessage } from "../chat/chat";
 import { forkAgentName, messagesThrough } from "./fork-chat";
 import { toolAgentClosed } from "../../tools/select.ts";
@@ -56,6 +56,12 @@ export async function forkAgentChat(
       );
     }
     await insertChatMessages(env, created.id, kept);
+    const sourceStub = await agentStub(env, access.ownerId, agentId);
+    const documents = await sourceStub.listDocuments(kept.map((message) => message.id));
+    if (documents.length > 0) {
+      const destStub = await agentStub(env, userId, created.id);
+      await destStub.writeDocuments(documents);
+    }
   } catch (error) {
     await deleteOwnedAgent(env, userId, created.id).catch(() => false);
     throw error;

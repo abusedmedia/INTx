@@ -2,7 +2,9 @@ import { ActionIcon, Alert, Box, Center, Loader, Stack, Tabs, Text } from "@mant
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
+import { OAUTH_RETURN } from "../../tools/mcp/oauth";
 import { api, messageOf, wasAborted } from "../api";
+import { readAppLocation, updateAppSearch } from "../extension-context";
 import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
@@ -79,12 +81,14 @@ export function ToolsPage({
   const [asideOpen, setAsideOpen] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [oauthNote, setOauthNote] = useState<string | null>(null);
   const creating = useRef(false);
   const selectedKeyRef = useRef(selectedKey);
   const runningRef = useRef(runningByKey);
   const messagesRef = useRef(messagesByKey);
   const submitAbort = useRef<AbortController | null>(null);
   const skipLoad = useRef<string | null>(null);
+  const appliedOauth = useRef(false);
   selectedKeyRef.current = selectedKey;
   messagesRef.current = messagesByKey;
 
@@ -113,6 +117,26 @@ export function ToolsPage({
     setSelectedKey((current) => {
       if (current && tools.some((tool) => tool.key === current)) return current;
       return tools.length === 1 ? tools[0].key : null;
+    });
+  }, [loaded, tools]);
+
+  useEffect(() => {
+    if (!loaded || appliedOauth.current) return;
+    const params = new URLSearchParams(readAppLocation().search);
+    const oauth = params.get("oauth");
+    const tool = params.get("t");
+    if (!oauth && !tool) {
+      appliedOauth.current = true;
+      return;
+    }
+    if (oauth && OAUTH_RETURN[oauth]) setOauthNote(OAUTH_RETURN[oauth]);
+    if (tool && /^[a-z][a-z0-9_]{0,63}$/.test(tool) && tools.some((item) => item.key === tool)) {
+      setSelectedKey(tool);
+    }
+    appliedOauth.current = true;
+    updateAppSearch("/tools", (url) => {
+      url.searchParams.delete("oauth");
+      url.searchParams.delete("t");
     });
   }, [loaded, tools]);
 
@@ -392,6 +416,11 @@ export function ToolsPage({
             {error}
           </Alert>
         ) : null}
+        {oauthNote ? (
+          <Alert color="red" title="Sign-in" m="sm" withCloseButton onClose={() => setOauthNote(null)}>
+            {oauthNote}
+          </Alert>
+        ) : null}
         {!loaded ? (
           <Center className="intx-empty-body">
             <Loader size="sm" />
@@ -436,7 +465,7 @@ export function ToolsPage({
                 {selected.private || (selected.crafted && !showCodeTools) ? null : (
                 <Tabs.Panel value="test" className="intx-interface-tab">
                   {mcpServer ? (
-                    <McpToolTest key={mcpReload} toolKey={selected.key} reloadKey={mcpReload} />
+                    <McpToolTest key={mcpReload} toolKey={selected.key} reloadKey={mcpReload} editing={editing} />
                   ) : (
                     <ToolTest key={selected.key} toolKey={selected.key} parameters={selected.parameters} />
                   )}
@@ -549,6 +578,7 @@ export function ToolsPage({
                         name={selected.name}
                         description={selected.description}
                         reloadKey={mcpReload}
+                        editing={editing}
                       />
                     ) : (
                       <Stack gap="md">

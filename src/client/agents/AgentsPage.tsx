@@ -3,7 +3,13 @@ import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, messageOf, wasAborted } from "../api";
 import { readAppLocation, updateAppSearch } from "../extension-context";
-import { ChatPanel, EMPTY_CHAT_ACTIVITY, type ChatActivity, type ChatMessage } from "../chat/ChatPanel";
+import {
+  ChatPanel,
+  EMPTY_CHAT_ACTIVITY,
+  type ChatActivity,
+  type ChatDocumentDraft,
+  type ChatMessage,
+} from "../chat/ChatPanel";
 import {
   CHAT_PAGE_SIZE,
   chatTailChanged,
@@ -203,6 +209,7 @@ function AgentWorkspace({
   onFork,
   onClear,
   onError,
+  onLoadDocument,
   onSave,
   onDelete,
   onTriggers,
@@ -218,12 +225,18 @@ function AgentWorkspace({
   hasMore: boolean;
   loadingOlder: boolean;
   onLoadOlder: () => Promise<void>;
-  onSend: (content: string) => Promise<void>;
+  onSend: (content: string, documents?: ChatDocumentDraft[]) => Promise<void>;
   onEdit: (messageId: string, content: string) => Promise<void>;
   onStop: () => Promise<void>;
   onFork: (messageId: string) => Promise<void>;
   onClear: () => Promise<void>;
   onError: (message: string | null) => void;
+  onLoadDocument: (documentId: string) => Promise<{
+    id: string;
+    title: string;
+    body: string;
+    characters: number;
+  }>;
   onSave: (patch: AgentSettingsPatch) => Promise<void>;
   onDelete: () => Promise<void>;
   onTriggers: (triggers: AgentTriggerFlags) => void;
@@ -245,6 +258,8 @@ function AgentWorkspace({
       onFork={onFork}
       onClear={onClear}
       onError={onError}
+      onLoadDocument={onLoadDocument}
+      documentsEnabled
       emptyPicture="agent"
       useApps
     />
@@ -664,10 +679,27 @@ export function AgentsPage({
     setActivity(agentId, null);
   }
 
-  async function sendContent(content: string) {
+  async function loadDocument(documentId: string) {
+    const agentId = selectedIdRef.current;
+    if (!agentId) throw new Error("Choose an agent.");
+    const body = await api<{
+      document: { id: string; title: string; body: string; characters: number };
+    }>(`/api/agents/${agentId}/documents/${encodeURIComponent(documentId)}`);
+    return body.document;
+  }
+
+  async function sendContent(content: string, documents?: ChatDocumentDraft[]) {
     const agentId = selectedIdRef.current;
     const trimmed = content.trim();
-    if (!agentId || !trimmed || pendingRef.current[agentId] || runningRef.current[agentId]) return;
+    const attached = documents ?? [];
+    if (
+      !agentId ||
+      (!trimmed && attached.length < 1) ||
+      pendingRef.current[agentId] ||
+      runningRef.current[agentId]
+    ) {
+      return;
+    }
     setPending(agentId, true);
     setActivity(agentId, null);
     setError(null);
@@ -678,6 +710,15 @@ export function AgentsPage({
       createdAt: new Date().toISOString(),
       steps: [],
       thought: "",
+      ...(attached.length > 0
+        ? {
+            documents: attached.map((document, index) => ({
+              id: `pending-doc-${index}`,
+              title: document.title,
+              characters: document.body.length,
+            })),
+          }
+        : {}),
     };
     setMessagesByAgent((current) => ({
       ...current,
@@ -689,7 +730,10 @@ export function AgentsPage({
       `/api/agents/${agentId}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ content: trimmed }),
+        body: JSON.stringify({
+          content: trimmed,
+          ...(attached.length > 0 ? { documents: attached } : {}),
+        }),
         signal: controller.signal,
       },
     );
@@ -795,6 +839,7 @@ export function AgentsPage({
             onFork={forkAt}
             onClear={clearMessages}
             onError={setError}
+            onLoadDocument={loadDocument}
             onSave={async (patch) => {
               await onUpdateAgent(selected.id, patch);
             }}

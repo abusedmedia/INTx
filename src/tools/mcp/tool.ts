@@ -20,7 +20,7 @@ const tool: ToolPlugin = {
       key: "token",
       label: "Token",
       description:
-        "Name of a Worker secret that holds the bearer token. It starts with MCP_. Leave it empty when the server asks for no token. The value stays on the Worker.",
+        "Name of a Worker secret that holds the bearer token. It starts with MCP_. Leave it empty when the server asks for no token, or when Connect signs in with OAuth. The value stays on the Worker.",
       prefix: MCP_SECRET_PREFIX,
       optional: true,
     },
