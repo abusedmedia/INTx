@@ -1,5 +1,7 @@
+import { bindDbPayload, shapeDbRows } from "../agents/agent-db-call";
+import { readAgentDbCall } from "../agents/agent-db-call-db";
 import { waitForRun } from "../agents/agent-run";
-import { startAgentTurn } from "../agents/agent-stub";
+import { queryAgentStore, startAgentTurn } from "../agents/agent-stub";
 import { getAgentAccess } from "../agents/agents-db";
 import { readAppCall } from "./app-call-input";
 import { interfaceFocus } from "./app-focus";
@@ -46,6 +48,19 @@ export async function callFromApp(
   }
   const access = await getAgentAccess(env, userId, call.agentId);
   if (!access) return { error: "Agent not found." };
+  if (call.kind === "agent-db") {
+    const contract = await readAgentDbCall(env, call.agentId);
+    if (!contract.enabled) return { error: "This agent does not accept database calls." };
+    const bound = bindDbPayload(contract, call.args);
+    if ("error" in bound) return bound;
+    const queried = await queryAgentStore(env, access.ownerId, access.agent.id, contract.statement, bound.params);
+    if ("error" in queried) return queried;
+    const shaped = shapeDbRows(contract.outputSchema, queried.rows);
+    if ("error" in shaped) return shaped;
+    const result = JSON.stringify(shaped.value);
+    if (result.length > MAX_RESULT) return { error: "The result is too long." };
+    return { result };
+  }
   try {
     const started = await startAgentTurn(env, access.ownerId, access.agent.id, {
       trigger: "app",

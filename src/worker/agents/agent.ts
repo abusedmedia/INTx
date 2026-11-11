@@ -21,7 +21,7 @@ import {
   type DocumentDraft,
 } from "./agent-documents.ts";
 import { parseAgentObjectName } from "./agent-name";
-import { readOwnedSchema, runOwnedStatement, type AgentSqlValue, type StoreKind } from "./agent-store";
+import { readOwnedSchema, runOwnedQuery, runOwnedStatement, type AgentSqlValue, type StoreKind } from "./agent-store";
 import { adoptLegacyChat } from "../chat/chat-store";
 import { cutAtUserMessage } from "../chat/edit-message.ts";
 import { openTurn, recordTurnInput, saveTurnResult, type TurnRequest, type TurnStart } from "./agent-turn";
@@ -215,6 +215,10 @@ export class PlatformAgent extends Agent<Env, AgentState> {
 
   async runStore(kind: StoreKind, statement: string, params: AgentSqlValue[]): Promise<string> {
     return runOwnedStatement(this.ctx.storage.sql, kind, statement, params);
+  }
+
+  async queryStore(statement: string, params: AgentSqlValue[]): Promise<string> {
+    return runOwnedQuery(this.ctx.storage.sql, statement, params);
   }
 
   async listDocumentMeta(messageIds: string[]): Promise<Record<string, ChatDocumentMeta[]>> {

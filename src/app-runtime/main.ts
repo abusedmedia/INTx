@@ -15,6 +15,7 @@ import { SelectionWidget } from "../widgets/selection/SelectionWidget.tsx";
 import {
   INTX_CALL,
   INTX_CALL_AGENT,
+  INTX_CALL_AGENT_DB,
   INTX_CALL_TOOL,
   isAppReplyMessage,
   isInterfaceThemeMessage,
@@ -44,6 +45,7 @@ type RuntimeGlobals = typeof globalThis & {
     readonly input: Record<string, unknown> | null;
     callTool: (name: string, args?: Record<string, unknown>) => Promise<string>;
     callAgent: (agentId: string, input: string) => Promise<string>;
+    callAgentDb: (agentId: string, payload?: Record<string, unknown>) => Promise<string>;
     Selection: typeof SelectionWidget;
     Select: typeof SelectWidget;
   };
@@ -152,6 +154,9 @@ runtime.intx = {
           ? ""
           : JSON.stringify(input);
     return callParent({ kind: INTX_CALL_AGENT, agentId, input: text });
+  },
+  callAgentDb(agentId, payload) {
+    return callParent({ kind: INTX_CALL_AGENT_DB, agentId, args: payload as Record<string, unknown> });
   },
   Selection: SelectionWidget,
   Select: SelectWidget,

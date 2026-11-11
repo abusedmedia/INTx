@@ -25,6 +25,7 @@ import { EmptyBody } from "../shell/EmptyBody";
 import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
 import { EMPTY_AGENT_TRIGGERS, type AgentTriggerFlags } from "../../agent-triggers";
+import { AgentDatabase } from "./AgentDatabase";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
 import { NewAgentModal } from "./NewAgentModal";
 
@@ -282,6 +283,7 @@ function AgentWorkspace({
               <Tabs.Tab value="tools">Tools</Tabs.Tab>
               <Tabs.Tab value="agents">Agents</Tabs.Tab>
               <Tabs.Tab value="triggers">Triggers</Tabs.Tab>
+              <Tabs.Tab value="database">Database</Tabs.Tab>
             </Tabs.List>
             <ActionIcon
               variant="subtle"
@@ -317,6 +319,9 @@ function AgentWorkspace({
           </Tabs.Panel>
           <Tabs.Panel value="triggers" className="intx-interface-tab">
             <AgentTriggers agentId={agent.id} onSaved={onTriggers} />
+          </Tabs.Panel>
+          <Tabs.Panel value="database" className="intx-interface-tab">
+            <AgentDatabase agentId={agent.id} />
           </Tabs.Panel>
         </Tabs>
       }

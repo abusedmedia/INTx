@@ -181,15 +181,23 @@ export function agentCatalogLine(agent: {
   id: string;
   name: string;
   apiResponseSchema?: string;
+  dbInputSchema?: string;
+  dbOutputSchema?: string;
 }): string {
   const name = agent.name.replace(/\s+/g, " ").trim().slice(0, 80);
   const schema = parseApiResponseSchema(agent.apiResponseSchema);
-  if (schema) {
-    const listed = JSON.stringify(schema);
-    const clipped = listed.length > 180 ? `${listed.slice(0, 177)}...` : listed;
-    return `${agent.id} (${name}). JSON reply: ${clipped}.`;
-  }
-  return `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`;
+  const reply = schema
+    ? `${agent.id} (${name}). JSON reply: ${clipCatalogSchema(JSON.stringify(schema))}.`
+    : `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`;
+  const input = agent.dbInputSchema?.trim() ?? "";
+  const output = agent.dbOutputSchema?.trim() ?? "";
+  if (!input || !output) return reply;
+  return `${reply} Database input: ${clipCatalogSchema(input)}. Database output: ${clipCatalogSchema(output)}.`;
+}
+
+function clipCatalogSchema(listed: string): string {
+  const compact = listed.replace(/\s+/g, " ").trim();
+  return compact.length > 180 ? `${compact.slice(0, 177)}...` : compact;
 }
 
 export function withReplyShape(description: string, kind: "widget" | "text" | "json" = "widget"): string {

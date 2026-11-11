@@ -176,6 +176,8 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /Compare the raw string to "null"/);
   assert.match(prompt, /intx\.callAgent/);
   assert.match(prompt, /input is a string/);
+  assert.match(prompt, /intx\.callAgentDb/);
+  assert.match(prompt, /does not start a model turn/);
   assert.match(prompt, /call JSON\.parse before reading a field/);
   assert.match(prompt, /intx\.input is the object sent with this page, or null/);
   assert.match(prompt, /the reply is a selection widget or a select widget and nothing else/);

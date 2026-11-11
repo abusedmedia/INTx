@@ -164,6 +164,8 @@ function promptCatalog(tools: ToolPlugin[], agents: FocusAgent[]): InterfaceProm
         id: agent.id,
         name: agent.name,
         apiResponseSchema: agent.apiResponseSchema,
+        dbInputSchema: agent.dbInputSchema,
+        dbOutputSchema: agent.dbOutputSchema,
       }),
     ),
   };

@@ -4,6 +4,8 @@ import { mountAppRoutes } from "./apps/apps-http";
 import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
 import { parseAdminEmails } from "./auth/admins";
+import { readAgentDbCall, writeAgentDbCall } from "./agents/agent-db-call-db";
+import { readAgentDbCallInput } from "./agents/agent-db-call";
 import { deleteOwnedAgent, ensureAgentChat, startAgentTurn } from "./agents/agent-stub";
 import { agentIsRunning, readChatActivity, readRun } from "./activities/runs-db";
 import {
@@ -359,6 +361,26 @@ app.put("/api/agents/:agentId/agents", async (c) => {
     return c.json({ error: "Choose agents from the open list." }, 400);
   }
   return c.json({ agents: await saveAgentCallableChoices(c.env, user.id, agentId, body.ids) });
+});
+
+app.get("/api/agents/:agentId/database", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  return c.json({ database: await readAgentDbCall(c.env, agentId) });
+});
+
+app.put("/api/agents/:agentId/database", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json().catch(() => null);
+  const read = readAgentDbCallInput(body);
+  if ("error" in read) return c.json({ error: read.error }, 400);
+  await writeAgentDbCall(c.env, agentId, read.call);
+  return c.json({ database: read.call });
 });
 
 app.get("/api/agents/:agentId/triggers", async (c) => {

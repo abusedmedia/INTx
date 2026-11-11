@@ -1,4 +1,5 @@
 import { getCodeApp } from "../../apps/index.ts";
+import { readAgentDbCall } from "../agents/agent-db-call-db";
 import { selectConfiguredAgents } from "../agents/agent-functions";
 import { listAgentsForUser, type VisibleAgent } from "../agents/agents-db";
 import { getToolPlugin } from "../../tools/index.ts";
@@ -18,7 +19,11 @@ import {
   writeAppTools,
 } from "./apps-db";
 
-export type FocusAgent = VisibleAgent & { apiResponseSchema: string };
+export type FocusAgent = VisibleAgent & {
+  apiResponseSchema: string;
+  dbInputSchema: string;
+  dbOutputSchema: string;
+};
 
 export type InterfaceToolChoice = {
   key: string;
@@ -59,14 +64,20 @@ export async function interfaceFocus(
     focus?.agentIds ?? [],
     (agent) => agent.id,
   );
-  const triggerRows = await Promise.all(callable.map((agent) => readTriggers(env, agent.id)));
+  const [triggerRows, dbCalls] = await Promise.all([
+    Promise.all(callable.map((agent) => readTriggers(env, agent.id))),
+    Promise.all(callable.map((agent) => readAgentDbCall(env, agent.id))),
+  ]);
   return {
     tools,
     agents: callable.map((agent, index) => {
       const triggers = triggerRows[index]!;
+      const database = dbCalls[index]!;
       return {
         ...agent,
         apiResponseSchema: triggers.apiEnabled ? triggers.apiResponseSchema : "",
+        dbInputSchema: database.enabled ? database.inputSchema : "",
+        dbOutputSchema: database.enabled ? database.outputSchema : "",
       };
     }),
     ownerId: opened.ownerId,

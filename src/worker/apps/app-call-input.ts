@@ -1,4 +1,4 @@
-import { INTX_CALL_AGENT, INTX_CALL_TOOL } from "../../app-runtime/messages.ts";
+import { INTX_CALL_AGENT, INTX_CALL_AGENT_DB, INTX_CALL_TOOL } from "../../app-runtime/messages.ts";
 import { isToolKey } from "../../tools/select.ts";
 import { INTERFACE_STORE_KEY, MAX_INTERFACE_STORE_VALUE } from "./app-store.ts";
 
@@ -9,13 +9,15 @@ const MAX_INTERFACE_STORE_ARGS = MAX_INTERFACE_STORE_VALUE + 500;
 
 export type InterfaceCall =
   | { kind: typeof INTX_CALL_TOOL; name: string; args: Record<string, unknown> }
-  | { kind: typeof INTX_CALL_AGENT; agentId: string; input: string };
+  | { kind: typeof INTX_CALL_AGENT; agentId: string; input: string }
+  | { kind: typeof INTX_CALL_AGENT_DB; agentId: string; args: Record<string, unknown> };
 
 export function readAppCall(value: unknown): InterfaceCall | { error: string } {
   if (!value || typeof value !== "object") return { error: "That call is not available." };
   const body = value as { kind?: unknown; name?: unknown; args?: unknown; agentId?: unknown; input?: unknown };
   if (body.kind === INTX_CALL_TOOL) return readToolCall(body);
   if (body.kind === INTX_CALL_AGENT) return readAgentCall(body);
+  if (body.kind === INTX_CALL_AGENT_DB) return readAgentDbCall(body);
   return { error: "That call is not available." };
 }
 
@@ -44,6 +46,24 @@ function readAgentCall(body: { agentId?: unknown; input?: unknown }): InterfaceC
     return { error: "Write an input of 4000 characters or fewer." };
   }
   return { kind: INTX_CALL_AGENT, agentId: body.agentId, input };
+}
+
+function readAgentDbCall(body: { agentId?: unknown; args?: unknown }): InterfaceCall | { error: string } {
+  if (typeof body.agentId !== "string" || !/^[A-Za-z0-9-]{1,80}$/.test(body.agentId)) {
+    return { error: "Agent not found." };
+  }
+  const args = body.args === undefined ? {} : body.args;
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return { error: "The database input must be an object." };
+  }
+  let encoded = "";
+  try {
+    encoded = JSON.stringify(args);
+  } catch {
+    return { error: "The database input could not be read." };
+  }
+  if (encoded.length > MAX_ARGS) return { error: "The database input is too large." };
+  return { kind: INTX_CALL_AGENT_DB, agentId: body.agentId, args: args as Record<string, unknown> };
 }
 
 /** String input as written. An object is JSON text so a mistaken callAgent(id, {}) still runs. */

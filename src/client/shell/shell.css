@@ -361,8 +361,10 @@
 
 .intx-interface-aside-bar .mantine-Tabs-list {
   flex: 1;
+  min-width: 0;
   flex-wrap: nowrap;
   border-bottom: 0;
+  overflow-x: auto;
 }
 
 .intx-interface-aside-bar .mantine-Tabs-tab {

@@ -152,6 +152,15 @@ test("a caller sees the widget, plain-text, or JSON reply shape", () => {
     }),
     /JSON reply:/,
   );
+  assert.match(
+    agentCatalogLine({
+      id: "agent-1",
+      name: "Weather",
+      dbInputSchema: '{ "type": "object", "properties": { "city": { "type": "string" } } }',
+      dbOutputSchema: '{ "type": "array", "items": { "type": "object" } }',
+    }),
+    /Database input:.*Database output:/,
+  );
   assert.match(withReplyShape("Compare two cities."), /\{"type":"text","content":"\.\.\."\}/);
   assert.match(withReplyShape("Compare two cities.", "text"), /Returns plain text\./);
   assert.match(withReplyShape("Compare two cities.", "json"), /API reply schema/);

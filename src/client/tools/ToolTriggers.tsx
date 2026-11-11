@@ -1,5 +1,6 @@
 import { Alert, Button, Code, Group, Loader, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
+import { CronField } from "../triggers/CronField";
 
 type Triggers = {
   scheduleEnabled: boolean;
@@ -140,13 +141,10 @@ export function ToolTriggers({ toolKey, mcpServer }: { toolKey: string; mcpServe
             />
             {triggers.scheduleEnabled ? (
               <Stack gap="xs" pl="sm">
-                <TextInput
-                  label="Cron"
-                  description="Five fields, UTC. For example, 0 8 * * 1-5."
-                  placeholder="0 8 * * 1-5"
+                <CronField
                   value={triggers.scheduleCron}
                   disabled={saving}
-                  onChange={(event) => patch({ scheduleCron: event.currentTarget.value })}
+                  onChange={(scheduleCron) => patch({ scheduleCron })}
                 />
                 <Textarea
                   label="Input"

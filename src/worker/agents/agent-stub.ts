@@ -1,7 +1,7 @@
 import { getAgentByName } from "agents";
 import { documentReadCall } from "./agent-documents.ts";
 import { agentObjectName } from "./agent-name";
-import { storeCall } from "./agent-store";
+import { storeCall, type AgentSqlValue } from "./agent-store";
 import { deleteAgentForOwner, getAgentForOwner } from "./agents-db";
 import type { TurnRequest, TurnStart } from "./agent-turn";
 import type { PlatformAgent } from "./agent";
@@ -38,6 +38,25 @@ export async function runAgentStore(
   if ("error" in call) return JSON.stringify({ error: call.error });
   const stub = await agentStub(env, ownerId, agentId);
   return stub.runStore(call.kind, call.statement, call.params);
+}
+
+export async function queryAgentStore(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+  statement: string,
+  params: AgentSqlValue[],
+): Promise<{ rows: Record<string, string | number | null>[] } | { error: string }> {
+  try {
+    const stub = await agentStub(env, ownerId, agentId);
+    const text = await stub.queryStore(statement, params);
+    const parsed = JSON.parse(text) as { rows?: unknown; error?: unknown };
+    if (typeof parsed.error === "string") return { error: parsed.error };
+    if (!Array.isArray(parsed.rows)) return { error: "The query failed." };
+    return { rows: parsed.rows as Record<string, string | number | null>[] };
+  } catch {
+    return { error: "The query failed." };
+  }
 }
 
 /** Null when the call is not document_read. */

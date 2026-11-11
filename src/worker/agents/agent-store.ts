@@ -173,6 +173,42 @@ export function runOwnedStatement(
   }
 }
 
+const QUERY_CELL_LIMIT = 8_000;
+const QUERY_RESULT_LIMIT = 20_000;
+
+/** Null when the statement is one SELECT with the same number of values. */
+export function ownedQueryError(statement: string, params: readonly AgentSqlValue[]): string | null {
+  const prepared = prepareStatement("query", statement, params);
+  return "error" in prepared ? prepared.error : null;
+}
+
+/** Rows from one SELECT. A result that would be cut short is an error. */
+export function runOwnedQuery(
+  sql: StoreSql,
+  statement: string,
+  params: readonly AgentSqlValue[],
+): string {
+  const prepared = prepareStatement("query", statement, params);
+  if ("error" in prepared) return jsonError(prepared.error);
+  const executable = `SELECT * FROM (${prepared.statement}) AS agent_rows LIMIT ${ROW_LIMIT + 1}`;
+  try {
+    const listed = sql.exec(executable, ...prepared.params).toArray();
+    if (listed.length > ROW_LIMIT) return jsonError("The query returned too many rows.");
+    const rows: Record<string, string | number | null>[] = [];
+    for (const row of listed) {
+      const plain = queryRow(row);
+      if ("error" in plain) return jsonError(plain.error);
+      rows.push(plain.values);
+    }
+    const json = JSON.stringify({ rows });
+    if (json.length > QUERY_RESULT_LIMIT) return jsonError("The result is too long.");
+    return json;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The query failed.";
+    return jsonError(message.replace(/\s+/g, " ").trim().slice(0, 300) || "The query failed.");
+  }
+}
+
 function prepareStatement(
   kind: StoreKind,
   statement: string,
@@ -475,6 +511,36 @@ function plainRow(row: Record<string, unknown>): {
     if (next.cut) cut = true;
   }
   return { values, cut };
+}
+
+function queryRow(row: Record<string, unknown>): {
+  values: Record<string, string | number | null>;
+} | { error: string } {
+  const values: Record<string, string | number | null> = {};
+  for (const [key, value] of Object.entries(row)) {
+    const next = queryCell(value);
+    if ("error" in next) return next;
+    values[key] = next.value;
+  }
+  return { values };
+}
+
+function queryCell(value: unknown): { value: string | number | null } | { error: string } {
+  if (value === null || value === undefined) return { value: null };
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return { error: "The query returned a value this call cannot return." };
+    return { value };
+  }
+  if (typeof value === "bigint") {
+    const asNumber = Number(value);
+    if (Number.isSafeInteger(asNumber)) return { value: asNumber };
+    return { error: "The query returned a value this call cannot return." };
+  }
+  if (typeof value === "string") {
+    if (value.length > QUERY_CELL_LIMIT) return { error: "A value is too long." };
+    return { value };
+  }
+  return { error: "The query returned a value this call cannot return." };
 }
 
 function cell(value: unknown): { value: string | number | null; cut: boolean } {

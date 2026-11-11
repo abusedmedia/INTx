@@ -25,6 +25,7 @@ import {
 } from "../../llm-providers";
 import type { AgentTriggerFlags } from "../../agent-triggers";
 import { readApiResponseSchemaText } from "../../response-model";
+import { CronField } from "../triggers/CronField";
 import { AgentPromptComposer } from "./AgentPromptComposer";
 
 type Triggers = {
@@ -421,13 +422,10 @@ export function AgentTriggers({
             />
             {triggers.scheduleEnabled ? (
               <Stack gap="xs" pl="sm">
-                <TextInput
-                  label="Cron"
-                  description="Five fields, UTC. For example, 0 8 * * 1-5."
-                  placeholder="0 8 * * 1-5"
+                <CronField
                   value={triggers.scheduleCron}
                   disabled={saving}
-                  onChange={(event) => patchTriggers({ scheduleCron: event.currentTarget.value })}
+                  onChange={(scheduleCron) => patchTriggers({ scheduleCron })}
                 />
                 <Textarea
                   label="Input"

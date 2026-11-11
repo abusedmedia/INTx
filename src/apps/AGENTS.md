@@ -13,7 +13,7 @@ A generated app is stored for its owner. The Build chat revises it. It is not a 
 3. Use an `id` of lowercase letters, numbers, and underscores, starting with a letter, at most 64 characters. The id is what a reply stores and what a group grants. It must be unique across these folders.
 4. Restart or reload the dev server. A new folder is discovered on the next build. There is no registry to edit.
 
-The page is the same React source a generated app stores. The Worker compiles it, and the sandboxed frame runs it. `intx.input`, `intx.callTool`, `intx.callAgent`, `intx.Selection`, and `intx.Select` work the same way. `intx.Selection` renders a checkbox list or a radio list from a model and reports the selection. `intx.Select` renders a dropdown when there are more than 5 options.
+The page is the same React source a generated app stores. The Worker compiles it, and the sandboxed frame runs it. `intx.input`, `intx.callTool`, `intx.callAgent`, `intx.callAgentDb`, `intx.Selection`, and `intx.Select` work the same way. `intx.callAgent` sends a string and waits for a model turn. `intx.callAgentDb` sends the input object saved on that agent and returns the output of the saved SELECT, with no model turn. `intx.Selection` renders a checkbox list or a radio list from a model and reports the selection. `intx.Select` renders a dropdown when there are more than 5 options.
 
 ## Tools and agents
 
