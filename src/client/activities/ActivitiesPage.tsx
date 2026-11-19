@@ -284,7 +284,12 @@ export function ActivitiesPage({
   const selectedRun = agentDetail?.runs.find((run) => run.id === selectedRunId) ?? null;
   const activeAsideTab = selectedRun ? asideTab : "details";
   const emptyLabel =
-    catalog && catalog.owners.length === 0 ? "No runs yet." : "No agents match these filters.";
+    catalog &&
+    agents.length === 0 &&
+    launcherId === "all" &&
+    (admin ? ownerId === "all" && catalog.owners.length === 0 : catalog.launchers.length === 0)
+      ? "No runs yet."
+      : "No agents match these filters.";
 
   return (
     <IntxShell
@@ -308,7 +313,7 @@ export function ActivitiesPage({
         id: agent.id,
         name: agent.name,
         description: [
-          agent.ownerEmail,
+          admin ? agent.ownerEmail : "",
           agent.running ? "Running" : statusLabel(agent.lastStatus),
           relativeTime(agent.lastRunAt, now),
         ]
@@ -337,7 +342,7 @@ export function ActivitiesPage({
             sentence={
               !loaded
                 ? "Loading runs."
-                : catalog && catalog.owners.length === 0
+                : emptyLabel === "No runs yet."
                   ? "An agent run shows up here after a chat, a schedule, an API call, a function call, an app call, or an MCP call."
                   : "Select an agent to see its runs."
             }

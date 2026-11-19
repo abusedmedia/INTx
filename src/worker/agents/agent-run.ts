@@ -77,6 +77,8 @@ export async function runTurn(
     messages: ConversationMessage[];
     visited: string[];
     chatUserId?: string;
+    /** Signed-in person who started the turn, when there is one. */
+    callUserId?: string;
     onProgress?: (progress: RunProgress) => void;
     signal?: AbortSignal;
   },
@@ -225,6 +227,7 @@ export async function runTurn(
           options.visited,
           options.ownerId,
           options.agentId,
+          options.callUserId ?? "",
         );
       } catch (error) {
         toolContent = JSON.stringify({
@@ -399,6 +402,7 @@ async function executeToolCall(
   visited: string[],
   ownerId: string,
   agentId: string,
+  callUserId: string,
 ): Promise<string> {
   const stored = await runAgentStore(env, ownerId, agentId, call.name, call.arguments);
   if (stored !== null) return stored;
@@ -407,7 +411,7 @@ async function executeToolCall(
   const plugin = plugins.find((item) => item.key === call.name);
   if (plugin) {
     return noteToolResult(env, resolveFollowKey(plugin, plugin.key), "agent", call.arguments, () =>
-      runPlugin(plugin, call.arguments, env),
+      runPlugin(plugin, call.arguments, env, { userId: callUserId }),
     );
   }
   const fn = functions.find((item) => item.name === call.name);

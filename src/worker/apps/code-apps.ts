@@ -22,5 +22,7 @@ export function codeAppRecord(app: CodeApp): AppRecord | { error: string } {
     publicId: null,
     createdAt: "",
     updatedAt: app.id,
+    folder: "",
+    starred: false,
   };
 }

@@ -39,7 +39,10 @@ export async function testTool(
     }
   }
   try {
-    const service = plugin.key === AGENTS_KEY ? await runAgentsTool(env, userId, args) : await runPlugin(plugin, args, env);
+    const service =
+      plugin.key === AGENTS_KEY
+        ? await runAgentsTool(env, userId, args)
+        : await runPlugin(plugin, args, env, { userId });
     const output = plugin.key === AGENTS_KEY ? await finishService(env, AGENTS_KEY, service) : service;
     if (output.length > MAX_TEST_OUTPUT) return { output: JSON.stringify({ error: "The result is too long." }) };
     return { output };

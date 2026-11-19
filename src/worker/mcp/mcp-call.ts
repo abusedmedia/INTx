@@ -42,7 +42,10 @@ export async function callMcpTool(
     const tool = (await listMcpTools(env)).find((item) => item.key === call.key);
     if (!tool) throw new Error("That tool is not available.");
     const result = await noteToolResult(env, resolveFollowKey(tool, tool.key), "mcp", args, async () => {
-      const service = call.key === AGENTS_KEY ? await runAgentsTool(env, userId, args) : await runPlugin(tool, args, env);
+      const service =
+        call.key === AGENTS_KEY
+          ? await runAgentsTool(env, userId, args)
+          : await runPlugin(tool, args, env, { userId });
       return call.key === AGENTS_KEY ? finishService(env, AGENTS_KEY, service) : service;
     });
     return result.slice(0, MAX_RESULT);

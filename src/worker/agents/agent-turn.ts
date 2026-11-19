@@ -142,6 +142,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       messages,
       visited: run.visited,
       chatUserId: run.trigger === "chat" ? run.launcherUserId || undefined : undefined,
+      callUserId: run.launcherUserId || "",
       signal: controller.signal,
       onProgress: (progress) => writer.update(progress),
     });

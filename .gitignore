@@ -2,6 +2,7 @@ node_modules
 dist
 public/app-runtime
 .wrangler
+src/macos/.build
 .dev.vars
 .dev.vars*
 !.dev.vars.example
@@ -15,3 +16,16 @@ wrangler.jsonc
 .env.*
 internal/
 .secrets.prod
+# Defense in depth: never commit credential material if dropped in the tree.
+credentials.json
+*service-account*.json
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*.key
+
+src/macos/

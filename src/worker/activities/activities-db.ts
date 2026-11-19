@@ -103,8 +103,10 @@ export async function listActivityOwners(env: Env): Promise<ActivityOwner[]> {
   return result.results;
 }
 
-export async function listActivityLaunchers(env: Env): Promise<ActivityLauncher[]> {
-  const result = await env.DB.prepare(
+/** When ownerId is set, only launchers from that owner's agent runs are listed. */
+export async function listActivityLaunchers(env: Env, ownerId = ""): Promise<ActivityLauncher[]> {
+  const ownerClause = ownerId ? "JOIN agents owned ON owned.id = r.agent_id AND owned.owner_id = ?" : "";
+  const statement = env.DB.prepare(
     `SELECT DISTINCT
        r.trigger AS trigger,
        r.launcher_user_id AS launcher_user_id,
@@ -112,9 +114,11 @@ export async function listActivityLaunchers(env: Env): Promise<ActivityLauncher[
        r.launcher_agent_id AS launcher_agent_id,
        COALESCE(la.name, '') AS launcher_agent_name
      FROM runs r
+     ${ownerClause}
      LEFT JOIN users lu ON lu.id = r.launcher_user_id
      LEFT JOIN agents la ON la.id = r.launcher_agent_id`,
-  ).all<LauncherRow>();
+  );
+  const result = await (ownerId ? statement.bind(ownerId) : statement).all<LauncherRow>();
   const launchers = new Map<string, string>();
   for (const row of result.results) {
     const names = launcherNames(row);

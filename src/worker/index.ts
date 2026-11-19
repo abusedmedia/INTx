@@ -27,6 +27,7 @@ import {
   userIsAdmin,
   type AppEnv,
 } from "./auth/auth";
+import { signupAllowed } from "./auth/signup";
 import {
   acceptChatTurn,
   CHAT_PAGE_SIZE,
@@ -68,6 +69,7 @@ import {
   saveCraftedToolSettings,
   saveFollowupToolCode,
   saveInstanceTool,
+  saveToolPlacement,
   saveAgentTools,
   setToolEnabled,
   setToolMcp,
@@ -116,7 +118,10 @@ app.get("/auth/callback", (c) => handleGoogleCallback(c));
 app.post("/auth/logout", (c) => logout(c));
 
 app.get("/api/theme", async (c) => {
-  return c.json({ accent: await readAccent(c.env) });
+  return c.json({
+    accent: await readAccent(c.env),
+    allowSignup: signupAllowed(c.env.ALLOW_SIGNUP),
+  });
 });
 
 mountPublicAppRoutes(app);
@@ -263,12 +268,15 @@ app.patch("/api/agents/:agentId", async (c) => {
     instructions?: string;
     provider?: string;
     model?: string;
+    folder?: unknown;
+    starred?: unknown;
   }>();
   const hasName = body.name !== undefined;
   const hasInstructions = body.instructions !== undefined;
   const hasModel = body.model !== undefined || body.provider !== undefined;
-  if (!hasName && !hasInstructions && !hasModel) {
-    return c.json({ error: "Send a name, instructions, and/or a model to update." }, 400);
+  const hasPlacement = body.folder !== undefined || body.starred !== undefined;
+  if (!hasName && !hasInstructions && !hasModel && !hasPlacement) {
+    return c.json({ error: "Send a name, instructions, a model, a folder, and/or preferred." }, 400);
   }
 
   const patch: {
@@ -276,6 +284,8 @@ app.patch("/api/agents/:agentId", async (c) => {
     instructions?: string;
     provider?: string;
     model?: string;
+    folder?: unknown;
+    starred?: unknown;
   } = {};
   if (hasName) {
     const name = body.name?.trim() ?? "";
@@ -316,9 +326,12 @@ app.patch("/api/agents/:agentId", async (c) => {
     patch.provider = provider;
     patch.model = model;
   }
+  if (body.folder !== undefined) patch.folder = body.folder;
+  if (body.starred !== undefined) patch.starred = body.starred;
 
   const agent = await updateAgentForOwner(c.env, user.id, agentId, patch);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
+  if ("error" in agent) return c.json({ error: agent.error }, 400);
   return c.json({ agent: { ...toAgentView(agent), role: "owner" } });
 });
 
@@ -745,7 +758,28 @@ app.patch("/api/admin/tools/:key", async (c) => {
     settings?: unknown;
     secrets?: unknown;
     code?: unknown;
+    folder?: unknown;
+    starred?: unknown;
   }>().catch(() => null);
+  if (body && (body.folder !== undefined || body.starred !== undefined) && body.code === undefined) {
+    const onlyPlacement =
+      body.name === undefined &&
+      body.description === undefined &&
+      body.settings === undefined &&
+      body.secrets === undefined &&
+      body.key === undefined;
+    if (onlyPlacement) {
+      const saved = await saveToolPlacement(c.env, key, {
+        ...(body.folder !== undefined ? { folder: body.folder } : {}),
+        ...(body.starred !== undefined ? { starred: body.starred } : {}),
+      });
+      if ("error" in saved) {
+        const status = saved.error === "That tool is not on this deployment." ? 404 : 400;
+        return c.json({ error: saved.error }, status);
+      }
+      return c.json(saved);
+    }
+  }
   if (typeof body?.code === "string") {
     const current = await readCraftedTurn(c.env, key);
     if (current) {

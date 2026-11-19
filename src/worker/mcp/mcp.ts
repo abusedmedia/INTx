@@ -30,6 +30,7 @@ import {
   userIdForAccessToken,
   wwwAuthenticate,
 } from "./mcp-oauth";
+import { discoveryResponse, prepareDiscoveryRequest } from "./mcp-discovery";
 import { listMcpTools } from "../tools/tools";
 import { bearerToken } from "../triggers/triggers";
 
@@ -157,15 +158,16 @@ async function loadAuthorizeQuery(
 async function mcp(c: AppContext) {
   const origin = deploymentOrigin(c.req.url);
   if (!origin) return c.json({ error: "Use https." }, 400);
-  if (c.req.method === "OPTIONS") {
+  const request = await prepareDiscoveryRequest(c.req.raw);
+  if (request.method === "OPTIONS") {
     const handler = createMcpHandler(() => new McpServer({ name: "INTx", version: "1.0.0" }), { route: "/mcp" });
-    return handler.fetch(c.req.raw);
+    return discoveryResponse(await handler.fetch(request));
   }
   const token = bearerToken(c.req.header("authorization"));
   const userId = token ? await userIdForAccessToken(c.env, token) : null;
   if (!userId) return unauthorized(origin, Boolean(token));
   const handler = createMcpHandler(() => serverFor(c.env, userId), { route: "/mcp" });
-  return handler.fetch(c.req.raw);
+  return discoveryResponse(await handler.fetch(request));
 }
 
 async function serverFor(env: Env, userId: string) {

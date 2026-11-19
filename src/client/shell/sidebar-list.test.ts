@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sidebarFlat, sidebarGroups, sidebarItems, sidebarStatus } from "./sidebar-list.ts";
+import {
+  countSidebarSections,
+  sidebarFlat,
+  sidebarFolderNames,
+  sidebarGroups,
+  sidebarItems,
+  sidebarSections,
+  sidebarStatus,
+} from "./sidebar-list.ts";
 
 const items = [
   { name: "Later", createdAt: "2026-03-01T00:00:00.000Z", kind: "api" as const },
@@ -64,4 +72,33 @@ test("sidebar flat keeps one unlabeled group for Agents and Apps", () => {
     ["", "", ["Earlier"]],
   ]);
   assert.deepEqual(sidebarFlat([], ""), []);
+});
+
+test("starred items sit above folders, and foldered items leave the fallback groups", () => {
+  const listed = [
+    { name: "Alpha", createdAt: "2026-01-01T00:00:00.000Z", folder: "Ops", starred: false },
+    { name: "Beta", createdAt: "2026-02-01T00:00:00.000Z", folder: "", starred: true },
+    { name: "Gamma", createdAt: "2026-03-01T00:00:00.000Z", folder: "Team", starred: false },
+    { name: "Delta", createdAt: "2026-04-01T00:00:00.000Z", folder: "", starred: false },
+  ];
+  const sections = sidebarSections(listed, "", [
+    { id: "all", label: "", match: () => true },
+  ]);
+  assert.deepEqual(
+    sections.starred.map((item) => item.name),
+    ["Beta"],
+  );
+  assert.deepEqual(
+    sections.folders.map((group) => [group.label, group.items.map((item) => item.name)]),
+    [
+      ["Ops", ["Alpha"]],
+      ["Team", ["Gamma"]],
+    ],
+  );
+  assert.deepEqual(
+    sections.groups.map((group) => group.items.map((item) => item.name)),
+    [["Delta"]],
+  );
+  assert.equal(countSidebarSections(sections), 4);
+  assert.deepEqual(sidebarFolderNames(listed), ["Ops", "Team"]);
 });

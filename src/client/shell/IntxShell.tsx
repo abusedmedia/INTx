@@ -18,7 +18,9 @@ import {
 import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import {
   IconActivity,
+  IconAddressBook,
   IconApi,
+  IconArrowsRightLeft,
   IconBrandGoogleDrive,
   IconBrandTrello,
   IconBuilding,
@@ -27,6 +29,7 @@ import {
   IconCode,
   IconCpu,
   IconDatabase,
+  IconFolder,
   IconLayout,
   IconLogout,
   IconMail,
@@ -36,6 +39,7 @@ import {
   IconPointFilled,
   IconRobot,
   IconSettings,
+  IconStarFilled,
   IconTable,
   IconTool,
   IconTrash,
@@ -43,6 +47,7 @@ import {
   IconUsers,
   IconWebhook,
 } from "@tabler/icons-react";
+import { BRIDGE_PLUGIN_KEY } from "../../tools/bridge/key";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { enabledAgentTriggers, type AgentTriggerFlags } from "../../agent-triggers";
 import { readAppLocation } from "../extension-context";
@@ -50,7 +55,14 @@ import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
 import type { AppSection } from "../sections";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
-import { sidebarFlat, sidebarGroups, sidebarStatus, type SidebarGroup } from "./sidebar-list";
+import {
+  countSidebarSections,
+  sidebarSections,
+  sidebarStatus,
+  type SidebarGroup,
+  type SidebarGroupDef,
+  type SidebarSections,
+} from "./sidebar-list";
 
 export type ShellAgent = {
   id: string;
@@ -59,6 +71,8 @@ export type ShellAgent = {
   instructions: string;
   provider: string;
   model: string;
+  folder?: string;
+  starred?: boolean;
   role?: "owner" | "member";
   running?: boolean;
   triggers: AgentTriggerFlags;
@@ -109,6 +123,8 @@ type InterfaceItem = {
   id: string;
   name: string;
   createdAt: string;
+  folder?: string;
+  starred?: boolean;
   running?: boolean;
   kind?: "code" | "record";
   role?: "owner" | "member";
@@ -149,7 +165,7 @@ type SettingsShellProps = {
   children: ReactNode;
 };
 
-export type ToolListKind = "code" | "api" | "pg" | "mcp" | "dropbox" | "drive" | "trello";
+export type ToolListKind = "code" | "api" | "pg" | "mcp" | "dropbox" | "drive" | "trello" | "hubspot" | "bridge";
 
 const TOOL_KIND_ICON = {
   code: IconCode,
@@ -159,15 +175,25 @@ const TOOL_KIND_ICON = {
   dropbox: IconCloud,
   drive: IconBrandGoogleDrive,
   trello: IconBrandTrello,
+  hubspot: IconAddressBook,
+  bridge: IconArrowsRightLeft,
 } as const;
 
 type ToolItem = {
   key: string;
   name: string;
   createdAt: string;
+  folder?: string;
+  starred?: boolean;
   enabled: boolean;
   running?: boolean;
   kind: ToolListKind | null;
+};
+
+const FLAT_GROUP: SidebarGroupDef<{ name: string; createdAt: string }> = {
+  id: "",
+  label: "",
+  match: () => true,
 };
 
 const TOOL_KIND_GROUPS: {
@@ -181,7 +207,9 @@ const TOOL_KIND_GROUPS: {
   { id: "mcp", label: "MCPs", match: (tool) => tool.kind === "mcp" },
   { id: "dropbox", label: "Dropbox", match: (tool) => tool.kind === "dropbox" },
   { id: "trello", label: "Trello", match: (tool) => tool.kind === "trello" },
+  { id: "hubspot", label: "HubSpot", match: (tool) => tool.kind === "hubspot" },
   { id: "drive", label: "Google Drive", match: (tool) => tool.kind === "drive" },
+  { id: "bridge", label: "Bridges", match: (tool) => tool.kind === "bridge" },
   { id: "other", label: "Other", match: (tool) => tool.kind === null },
 ];
 
@@ -319,8 +347,40 @@ function NameFilter({ value, onChange }: { value: string; onChange: (value: stri
   );
 }
 
-function countSidebarItems(groups: readonly SidebarGroup<{ name: string; createdAt: string }>[]): number {
-  return groups.reduce((total, group) => total + group.items.length, 0);
+function renderSidebarSections<T extends { name: string; createdAt: string; starred?: boolean }>(
+  sections: SidebarSections<T>,
+  renderItem: (item: T) => ReactNode,
+  groupIcon: (group: SidebarGroup<T>) => ReactNode,
+) {
+  return (
+    <>
+      {sections.starred.length > 0 ? (
+        <Box key="starred" mb={4}>
+          {sections.starred.map((item) => renderItem(item))}
+        </Box>
+      ) : null}
+      {sections.folders.map((group) => (
+        <NavLink
+          key={group.id}
+          className="intx-navlink"
+          label={group.label}
+          leftSection={<IconFolder size={18} stroke={1.5} />}
+          defaultOpened
+        >
+          {group.items.map((item) => renderItem(item))}
+        </NavLink>
+      ))}
+      {sections.groups.map((group) => {
+        const links = group.items.map((item) => renderItem(item));
+        if (!group.label) return <Box key={group.id || "flat"}>{links}</Box>;
+        return (
+          <NavLink key={group.id} className="intx-navlink" label={group.label} leftSection={groupIcon(group)} defaultOpened>
+            {links}
+          </NavLink>
+        );
+      })}
+    </>
+  );
 }
 
 const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconPalette }[] = [
@@ -372,12 +432,12 @@ export function IntxShell(
     if (isMobile) closeMobile();
   }
   const [nameQuery, setNameQuery] = useState("");
-  const agentGroups = agentsProps ? sidebarFlat(agentsProps.agents, nameQuery) : [];
-  const interfaceGroups = appsProps ? sidebarFlat(appsProps.apps, nameQuery) : [];
-  const toolGroups = toolsProps ? sidebarGroups(toolsProps.tools, nameQuery, TOOL_KIND_GROUPS) : [];
-  const agentShown = countSidebarItems(agentGroups);
-  const interfaceShown = countSidebarItems(interfaceGroups);
-  const toolShown = countSidebarItems(toolGroups);
+  const agentSections = agentsProps ? sidebarSections(agentsProps.agents, nameQuery, [FLAT_GROUP]) : null;
+  const interfaceSections = appsProps ? sidebarSections(appsProps.apps, nameQuery, [FLAT_GROUP]) : null;
+  const toolSections = toolsProps ? sidebarSections(toolsProps.tools, nameQuery, TOOL_KIND_GROUPS) : null;
+  const agentShown = agentSections ? countSidebarSections(agentSections) : 0;
+  const interfaceShown = interfaceSections ? countSidebarSections(interfaceSections) : 0;
+  const toolShown = toolSections ? countSidebarSections(toolSections) : 0;
   const agentNote = agentsProps
     ? sidebarStatus(
         agentsProps.loadingAgents,
@@ -535,45 +595,40 @@ export function IntxShell(
                 {agentNote}
               </Text>
             ) : null}
-            {agentGroups.map((group) => {
-              const links = group.items.map((agent) => (
-                <NavLink
-                  key={agent.id}
-                  className="intx-navlink"
-                  label={agent.name}
-                  description={agent.role === "member" ? "Shared" : undefined}
-                  aria-busy={agent.running || undefined}
-                  leftSection={
-                    agent.running ? (
-                      <Loader size={18} aria-label={`${agent.name} is running`} />
-                    ) : (
-                      <IconRobot size={18} stroke={1.5} />
-                    )
-                  }
-                  rightSection={
-                    enabledAgentTriggers(agent.triggers).length > 0 ? (
-                      <AgentTriggerMarks triggers={agent.triggers} />
-                    ) : undefined
-                  }
-                  active={agent.id === agentsProps.selectedAgentId}
-                  onClick={() => {
-                    closeNavIfMobile();
-                    agentsProps.onSelectAgent(agent.id);
-                  }}
-                />
-              ));
-              if (!group.label) return <Box key={group.id || "agents"}>{links}</Box>;
-              return (
-                <NavLink
-                  key={group.id}
-                  className="intx-navlink"
-                  label={group.label}
-                  leftSection={<IconRobot size={18} stroke={1.5} />}
-                >
-                  {links}
-                </NavLink>
-              );
-            })}
+            {agentSections
+              ? renderSidebarSections(
+                  agentSections,
+                  (agent) => (
+                    <NavLink
+                      key={agent.id}
+                      className="intx-navlink"
+                      label={agent.name}
+                      description={agent.role === "member" ? "Shared" : undefined}
+                      aria-busy={agent.running || undefined}
+                      leftSection={
+                        agent.running ? (
+                          <Loader size={18} aria-label={`${agent.name} is running`} />
+                        ) : agent.starred ? (
+                          <IconStarFilled size={18} stroke={1.5} />
+                        ) : (
+                          <IconRobot size={18} stroke={1.5} />
+                        )
+                      }
+                      rightSection={
+                        enabledAgentTriggers(agent.triggers).length > 0 ? (
+                          <AgentTriggerMarks triggers={agent.triggers} />
+                        ) : undefined
+                      }
+                      active={agent.id === agentsProps.selectedAgentId}
+                      onClick={() => {
+                        closeNavIfMobile();
+                        agentsProps.onSelectAgent(agent.id);
+                      }}
+                    />
+                  ),
+                  () => <IconRobot size={18} stroke={1.5} />,
+                )
+              : null}
           </ScrollArea>
         </NavbarBody>
       </AppShell.Navbar>
@@ -610,48 +665,43 @@ export function IntxShell(
                   {interfaceNote}
                 </Text>
               ) : null}
-              {interfaceGroups.map((group) => {
-                const links = group.items.map((item) => (
-                  <NavLink
-                    key={item.id}
-                    className="intx-navlink"
-                    label={item.name}
-                    description={item.kind !== "code" && item.role === "member" ? "Shared" : undefined}
-                    aria-busy={item.running || undefined}
-                    leftSection={
-                      item.running ? (
-                        <Loader size={18} aria-label={`${item.name} is running`} />
-                      ) : (
-                        <IconLayout size={18} stroke={1.5} />
-                      )
-                    }
-                    rightSection={
-                      item.kind === "code" ? (
-                        <span className="intx-nav-mark" title="Built in">
-                          <IconBuilding size={14} stroke={1.5} aria-hidden />
-                          <span className="intx-sr">Built in</span>
-                        </span>
-                      ) : undefined
-                    }
-                    active={item.id === appsProps.selectedAppId}
-                    onClick={() => {
-                      closeNavIfMobile();
-                      appsProps.onSelectInterface(item.id);
-                    }}
-                  />
-                ));
-                if (!group.label) return <Box key={group.id || "apps"}>{links}</Box>;
-                return (
-                  <NavLink
-                    key={group.id}
-                    className="intx-navlink"
-                    label={group.label}
-                    leftSection={<IconLayout size={18} stroke={1.5} />}
-                  >
-                    {links}
-                  </NavLink>
-                );
-              })}
+              {interfaceSections
+                ? renderSidebarSections(
+                    interfaceSections,
+                    (item) => (
+                      <NavLink
+                        key={item.id}
+                        className="intx-navlink"
+                        label={item.name}
+                        description={item.kind !== "code" && item.role === "member" ? "Shared" : undefined}
+                        aria-busy={item.running || undefined}
+                        leftSection={
+                          item.running ? (
+                            <Loader size={18} aria-label={`${item.name} is running`} />
+                          ) : item.starred ? (
+                            <IconStarFilled size={18} stroke={1.5} />
+                          ) : (
+                            <IconLayout size={18} stroke={1.5} />
+                          )
+                        }
+                        rightSection={
+                          item.kind === "code" ? (
+                            <span className="intx-nav-mark" title="Built in">
+                              <IconBuilding size={14} stroke={1.5} aria-hidden />
+                              <span className="intx-sr">Built in</span>
+                            </span>
+                          ) : undefined
+                        }
+                        active={item.id === appsProps.selectedAppId}
+                        onClick={() => {
+                          closeNavIfMobile();
+                          appsProps.onSelectInterface(item.id);
+                        }}
+                      />
+                    ),
+                    () => <IconLayout size={18} stroke={1.5} />,
+                  )
+                : null}
             </ScrollArea>
           </NavbarBody>
         </AppShell.Navbar>
@@ -728,6 +778,15 @@ export function IntxShell(
                     Trello Connection
                   </Menu.Item>
                   <Menu.Item
+                    leftSection={<IconAddressBook size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance("hubspot");
+                    }}
+                  >
+                    HubSpot Connection
+                  </Menu.Item>
+                  <Menu.Item
                     leftSection={<IconBrandGoogleDrive size={16} stroke={1.5} />}
                     onClick={() => {
                       closeNavIfMobile();
@@ -735,6 +794,15 @@ export function IntxShell(
                     }}
                   >
                     Google Drive Connection
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconArrowsRightLeft size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance(BRIDGE_PLUGIN_KEY);
+                    }}
+                  >
+                    INTx Bridge
                   </Menu.Item>
                 </Menu.Dropdown>
               </Menu>
@@ -751,56 +819,53 @@ export function IntxShell(
                   {toolNote}
                 </Text>
               ) : null}
-              {toolGroups.map((group) => {
-                const GroupIcon =
-                  group.id in TOOL_KIND_ICON ? TOOL_KIND_ICON[group.id as ToolListKind] : IconTool;
-                const links = group.items.map((tool) => {
-                  const ToolIcon = tool.kind ? TOOL_KIND_ICON[tool.kind] : IconTool;
-                  const status = tool.enabled ? "Enabled" : "Off";
-                  return (
-                    <NavLink
-                      key={tool.key}
-                      className="intx-navlink"
-                      label={tool.name}
-                      aria-busy={tool.running || undefined}
-                      leftSection={
-                        tool.running ? (
-                          <Loader size={18} aria-label={`${tool.name} is running`} />
-                        ) : (
-                          <ToolIcon size={18} stroke={1.5} />
-                        )
-                      }
-                      rightSection={
-                        <span
-                          className={tool.enabled ? "intx-nav-dot intx-nav-dot--on" : "intx-nav-dot"}
-                          title={status}
-                        >
-                          <IconPointFilled size={12} aria-hidden />
-                          <span className="intx-sr">{status}</span>
-                        </span>
-                      }
-                      active={tool.key === toolsProps.selectedToolKey}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        closeNavIfMobile();
-                        toolsProps.onSelectTool(tool.key);
-                      }}
-                    />
-                  );
-                });
-                if (!group.label) return <Box key={group.id || "tools"}>{links}</Box>;
-                return (
-                  <NavLink
-                    key={group.id}
-                    className="intx-navlink"
-                    label={group.label}
-                    leftSection={<GroupIcon size={18} stroke={1.5} />}
-                  >
-                    {links}
-                  </NavLink>
-                );
-              })}
+              {toolSections
+                ? renderSidebarSections(
+                    toolSections,
+                    (tool) => {
+                      const ToolIcon = tool.kind ? TOOL_KIND_ICON[tool.kind] : IconTool;
+                      const status = tool.enabled ? "Enabled" : "Off";
+                      return (
+                        <NavLink
+                          key={tool.key}
+                          className="intx-navlink"
+                          label={tool.name}
+                          aria-busy={tool.running || undefined}
+                          leftSection={
+                            tool.running ? (
+                              <Loader size={18} aria-label={`${tool.name} is running`} />
+                            ) : tool.starred ? (
+                              <IconStarFilled size={18} stroke={1.5} />
+                            ) : (
+                              <ToolIcon size={18} stroke={1.5} />
+                            )
+                          }
+                          rightSection={
+                            <span
+                              className={tool.enabled ? "intx-nav-dot intx-nav-dot--on" : "intx-nav-dot"}
+                              title={status}
+                            >
+                              <IconPointFilled size={12} aria-hidden />
+                              <span className="intx-sr">{status}</span>
+                            </span>
+                          }
+                          active={tool.key === toolsProps.selectedToolKey}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeNavIfMobile();
+                            toolsProps.onSelectTool(tool.key);
+                          }}
+                        />
+                      );
+                    },
+                    (group) => {
+                      const GroupIcon =
+                        group.id in TOOL_KIND_ICON ? TOOL_KIND_ICON[group.id as ToolListKind] : IconTool;
+                      return <GroupIcon size={18} stroke={1.5} />;
+                    },
+                  )
+                : null}
             </ScrollArea>
           </NavbarBody>
         </AppShell.Navbar>
@@ -815,22 +880,24 @@ export function IntxShell(
             onNavigate={closeNavIfMobile}
             gap="xs"
           >
-            <Select
-              label="Owner"
-              size="xs"
-              data={[
-                { value: "all", label: "All owners" },
-                ...activitiesProps.owners.map((owner) => ({ value: owner.id, label: owner.email })),
-              ]}
-              value={activitiesProps.ownerId}
-              allowDeselect={false}
-              searchable={activitiesProps.owners.length > 8}
-              nothingFoundMessage="No owners"
-              comboboxProps={{ withinPortal: true }}
-              onChange={(value) => {
-                if (value) activitiesProps.onOwner(value);
-              }}
-            />
+            {activitiesProps.admin ? (
+              <Select
+                label="Owner"
+                size="xs"
+                data={[
+                  { value: "all", label: "All owners" },
+                  ...activitiesProps.owners.map((owner) => ({ value: owner.id, label: owner.email })),
+                ]}
+                value={activitiesProps.ownerId}
+                allowDeselect={false}
+                searchable={activitiesProps.owners.length > 8}
+                nothingFoundMessage="No owners"
+                comboboxProps={{ withinPortal: true }}
+                onChange={(value) => {
+                  if (value) activitiesProps.onOwner(value);
+                }}
+              />
+            ) : null}
             <Select
               label="Launcher"
               size="xs"

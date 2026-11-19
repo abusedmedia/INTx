@@ -1,6 +1,7 @@
 import { ActionIcon, Alert, Box, Center, Loader, Stack, Tabs, Text } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { BRIDGE_PLUGIN_KEY } from "../../tools/bridge/key";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
 import { OAUTH_RETURN } from "../../tools/mcp/oauth";
 import { api, messageOf, wasAborted } from "../api";
@@ -10,6 +11,8 @@ import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
 import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell, type ToolListKind } from "../shell/IntxShell";
+import { sidebarFolderNames } from "../shell/sidebar-list";
+import type { SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { InstanceSettings, type InstanceField, type InstanceValues } from "./InstanceSettings";
 import { McpServerTools, McpToolTest } from "./McpTools";
 import { PrivateToolSettings, ToolSettings } from "./ToolSettings";
@@ -38,6 +41,8 @@ type AdminTool = {
   settings: InstanceValues | null;
   fields: InstanceField[] | null;
   secrets: string[];
+  folder?: string;
+  starred?: boolean;
   createdAt: string;
   private: boolean;
 };
@@ -49,6 +54,8 @@ function toolKind(tool: AdminTool): ToolListKind | null {
   if (tool.pluginKey === "dropbox") return "dropbox";
   if (tool.pluginKey === "drive") return "drive";
   if (tool.pluginKey === "trello") return "trello";
+  if (tool.pluginKey === "hubspot") return "hubspot";
+  if (tool.pluginKey === BRIDGE_PLUGIN_KEY) return "bridge";
   if (tool.crafted) return "code";
   return null;
 }
@@ -253,6 +260,14 @@ export function ToolsPage({
     setSelectedKey(body.tool.key);
   }
 
+  async function onPlacement(key: string, placement: SidebarPlacementValue) {
+    const body = await api<{ tool: AdminTool }>(`/api/admin/tools/${key}`, {
+      method: "PATCH",
+      body: JSON.stringify(placement),
+    });
+    setTools((current) => current.map((item) => (item.key === key ? body.tool : item)));
+  }
+
   async function onSaveCode(key: string, code: string) {
     const body = await api<{ tool: AdminTool }>(`/api/admin/tools/${key}`, {
       method: "PATCH",
@@ -398,6 +413,8 @@ export function ToolsPage({
         key: tool.key,
         name: tool.name,
         createdAt: tool.createdAt,
+        folder: tool.folder,
+        starred: tool.starred,
         enabled: tool.enabled,
         running: runningByKey[tool.key] === true,
         kind: toolKind(tool),
@@ -514,9 +531,13 @@ export function ToolsPage({
                       pluginName={selected.pluginName}
                       fields={selected.fields}
                       settings={selected.settings}
+                      folder={selected.folder ?? ""}
+                      starred={selected.starred === true}
+                      folders={sidebarFolderNames(tools)}
                       enabled={selected.enabled}
                       busy={toolBusy === selected.key}
                       onSave={(settings) => onSaveSettings(selected.key, settings)}
+                      onPlacement={(placement) => onPlacement(selected.key, placement)}
                       onToggleEnabled={(enabled) => onToggleTool(selected, enabled)}
                       onDelete={() => onDelete(selected)}
                     />
@@ -526,9 +547,13 @@ export function ToolsPage({
                       name={selected.name}
                       description={selected.description}
                       secrets={selected.secrets}
+                      folder={selected.folder ?? ""}
+                      starred={selected.starred === true}
+                      folders={sidebarFolderNames(tools)}
                       enabled={selected.enabled}
                       busy={toolBusy === selected.key || runningByKey[selected.key] === true}
                       onSave={(settings) => onSaveSettings(selected.key, settings)}
+                      onPlacement={(placement) => onPlacement(selected.key, placement)}
                       onToggleEnabled={(enabled) => onToggleTool(selected, enabled)}
                       onDelete={() => onDelete(selected)}
                     />

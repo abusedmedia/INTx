@@ -27,6 +27,7 @@ import {
   renameApp,
   restoreAppVersion,
   setAppPublic,
+  updateAppPlacement,
   type InterfaceAccess,
   type AppMessage,
   type AppRecord,
@@ -310,15 +311,31 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     }
     const user = c.get("user");
     const appId = c.req.param("appId");
-    const body = await c.req.json<{ name?: string; source?: unknown; public?: unknown }>();
+    const body = await c.req.json<{
+      name?: string;
+      source?: unknown;
+      public?: unknown;
+      folder?: unknown;
+      starred?: unknown;
+    }>();
     const hasSource = "source" in body;
     const hasName = typeof body.name === "string";
     if ("public" in body && typeof body.public !== "boolean") {
       return c.json({ error: "Public is on or off." }, 400);
     }
     const hasPublic = typeof body.public === "boolean";
-    if (!hasSource && !hasName && !hasPublic) {
-      return c.json({ error: "Name the app, send the source, or set public." }, 400);
+    const hasPlacement = body.folder !== undefined || body.starred !== undefined;
+    if (!hasSource && !hasName && !hasPublic && !hasPlacement) {
+      return c.json({ error: "Name the app, send the source, set public, a folder, or preferred." }, 400);
+    }
+    if (hasPlacement && !hasSource && !hasName && !hasPublic) {
+      const saved = await updateAppPlacement(c.env, user.id, appId, {
+        ...(body.folder !== undefined ? { folder: body.folder } : {}),
+        ...(body.starred !== undefined ? { starred: body.starred } : {}),
+      });
+      if (!saved) return c.json({ error: "App not found." }, 404);
+      if ("error" in saved) return c.json({ error: saved.error }, 400);
+      return c.json({ app: { ...saved, ...ownerAccess } });
     }
     if (hasPublic && !hasSource && !hasName) {
       const saved = await setAppPublic(c.env, user.id, appId, body.public === true);

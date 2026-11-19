@@ -171,6 +171,13 @@ test("the client lists tools over JSON and SSE and calls one without leaking the
   assert.equal(output.includes("example.com"), false);
   assert.match(output, /could not be reached/);
 
+  const timedOut = await mcpCallTool({ url: "https://example.com/mcp", token: TOKEN }, "research", { input: "q" }, async () => {
+    throw new DOMException(`The operation was aborted due to timeout ${TOKEN}`, "TimeoutError");
+  });
+  assert.equal(timedOut.includes(TOKEN), false);
+  assert.match(timedOut, /did not respond in time/);
+  assert.doesNotMatch(timedOut, /could not be reached/);
+
   const packed = packMcpResult(
     { content: [{ type: "text", text: `ok ${TOKEN}` }, { type: "image", data: "aaaa" }], isError: true },
     TOKEN,
@@ -185,6 +192,34 @@ test("the client lists tools over JSON and SSE and calls one without leaking the
   const fitted = packMcpResult({ content: [{ type: "text", text: "b".repeat(30_000) }] }, "");
   assert.equal(fitted.includes("too long"), false);
   assert.equal(fitted.length <= 20_000, true);
+});
+
+test("a tool call waits longer than the handshake", async () => {
+  const original = AbortSignal.timeout;
+  const seen: number[] = [];
+  AbortSignal.timeout = (ms: number) => {
+    seen.push(ms);
+    return original.call(AbortSignal, 60_000);
+  };
+  try {
+    const output = await mcpCallTool({ url: "https://example.com/mcp", token: "" }, "research", { input: "q" }, async (_url, init) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method?: string };
+      if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+      if (body.method === "initialize") {
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } });
+      }
+      assert.equal(init.signal?.aborted, false);
+      return Response.json({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: { content: [{ type: "text", text: "report" }] },
+      });
+    });
+    assert.equal(output, JSON.stringify({ content: [{ type: "text", text: "report" }] }));
+    assert.deepEqual(seen, [10_000, 10_000, 14 * 60 * 1000]);
+  } finally {
+    AbortSignal.timeout = original;
+  }
 });
 
 test("fetch is called as the global function", async () => {

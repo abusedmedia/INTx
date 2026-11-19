@@ -25,6 +25,7 @@ import {
 } from "../../llm-providers";
 import type { AgentTriggerFlags } from "../../agent-triggers";
 import { readApiResponseSchemaText } from "../../response-model";
+import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { CronField } from "../triggers/CronField";
 import { AgentPromptComposer } from "./AgentPromptComposer";
 
@@ -46,6 +47,8 @@ type AgentRecord = {
   instructions: string;
   provider: string;
   model: string;
+  folder?: string;
+  starred?: boolean;
 };
 
 export type AgentSettingsPatch = {
@@ -57,7 +60,9 @@ export type AgentSettingsPatch = {
 
 type AgentSettingsProps = {
   agent: AgentRecord;
+  folders: readonly string[];
   onSave: (patch: AgentSettingsPatch) => Promise<void>;
+  onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
   onDelete: () => Promise<void>;
 };
 
@@ -97,7 +102,7 @@ function savedModelKey(agent: { provider: string; model: string }): string {
     : "";
 }
 
-export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
+export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }: AgentSettingsProps) {
   const [name, setName] = useState(agent.name);
   const [instructions, setInstructions] = useState(agent.instructions);
   const [selection, setSelection] = useState(() => savedModelKey(agent));
@@ -197,6 +202,12 @@ export function AgentSettings({ agent, onSave, onDelete }: AgentSettingsProps) {
             onChange={(event) => setName(event.currentTarget.value)}
             disabled={busy}
             maxLength={80}
+          />
+          <SidebarPlacementFields
+            value={{ folder: agent.folder ?? "", starred: agent.starred === true }}
+            folders={folders}
+            disabled={busy}
+            onChange={onPlacement}
           />
           <AgentPromptComposer
             name={name}

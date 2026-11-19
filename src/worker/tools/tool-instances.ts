@@ -1,3 +1,4 @@
+import { BRIDGE_PLUGIN_KEY } from "../../tools/bridge/key.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { canonicalUrl } from "../../tools/mcp/oauth.ts";
 import { getToolPlugin, listToolPlugins } from "../../tools/index.ts";
@@ -7,7 +8,8 @@ import {
   normalizeInstanceSettings,
   readStoredSettings,
 } from "../../tools/instance-settings.ts";
-import type { ToolPlugin, ToolSetting, ToolSettingValue } from "../../tools/types.ts";
+import type { ToolCallContext, ToolPlugin, ToolSetting, ToolSettingValue } from "../../tools/types.ts";
+import { runBridgeTool } from "./bridge-run.ts";
 import { listCraftedTools } from "./crafted-db.ts";
 import { generateToolId, normalizeCraftedDescription, normalizeCraftedName } from "./crafted-source.ts";
 import {
@@ -38,8 +40,9 @@ export function instanceAsPlugin(template: ToolPlugin, row: ToolInstanceRecord, 
     description: row.description.trim() || template.description,
     parameters: template.parametersFor ? template.parametersFor(values) : template.parameters,
     code: template.code,
-    run(args, env) {
-      return template.run(args, env, values);
+    run(args, env, _settings, context?: ToolCallContext) {
+      if (template.key === BRIDGE_PLUGIN_KEY) return runBridgeTool(env, values, context);
+      return template.run(args, env, values, context);
     },
   };
 }

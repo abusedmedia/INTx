@@ -1,6 +1,7 @@
 import { Button, Group, Modal, NativeSelect, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
+import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 
 export type InstanceField = {
   type: "choice" | "string" | "text" | "secret" | "secrets" | "headers" | "url";
@@ -24,9 +25,13 @@ export function InstanceSettings({
   pluginName,
   fields,
   settings: savedSettings,
+  folder,
+  starred,
+  folders,
   enabled,
   busy,
   onSave,
+  onPlacement,
   onToggleEnabled,
   onDelete,
 }: {
@@ -35,9 +40,13 @@ export function InstanceSettings({
   pluginName: string | null;
   fields: InstanceField[] | null;
   settings: InstanceValues | null;
+  folder: string;
+  starred: boolean;
+  folders: readonly string[];
   enabled: boolean;
   busy: boolean;
   onSave: (settings: { name: string; description: string; settings: InstanceValues }) => Promise<void>;
+  onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
   onToggleEnabled: (enabled: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
@@ -116,6 +125,12 @@ export function InstanceSettings({
                 maxLength={MAX_CRAFTED_DESCRIPTION}
                 minRows={3}
                 autosize
+              />
+              <SidebarPlacementFields
+                value={{ folder, starred }}
+                folders={folders}
+                disabled={locked}
+                onChange={onPlacement}
               />
               {fields.map((field) => (
                 <SettingField

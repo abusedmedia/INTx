@@ -14,6 +14,8 @@ import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
 import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
+import { sidebarFolderNames } from "../shell/sidebar-list";
+import type { SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { useAccent } from "../theme/AccentProvider";
 
 const CodeToolEditor = lazy(() =>
@@ -27,6 +29,8 @@ type AppSummary = {
   name: string;
   createdAt: string;
   updatedAt: string;
+  folder?: string;
+  starred?: boolean;
   kind: "code" | "record";
   role: "owner" | "member";
 };
@@ -255,6 +259,27 @@ export function AppsPage({
       const row = current[id];
       if (!row) return current;
       return { ...current, [id]: { ...row, name: saved.name } };
+    });
+  }
+
+  async function onPlacement(id: string, placement: SidebarPlacementValue) {
+    const body = await api<{ app: AppRecord }>(`/api/apps/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(placement),
+    });
+    const saved = body.app;
+    setApps((current) =>
+      current.map((item) =>
+        item.id === id ? { ...item, folder: saved.folder ?? "", starred: saved.starred === true } : item,
+      ),
+    );
+    setRecordsById((current) => {
+      const row = current[id];
+      if (!row) return current;
+      return {
+        ...current,
+        [id]: { ...row, folder: saved.folder ?? "", starred: saved.starred === true },
+      };
     });
   }
 
@@ -527,7 +552,19 @@ export function AppsPage({
                   inputSchema={record?.inputSchema ?? ""}
                   publicHref={publicHref}
                   publicReady={record !== null}
+                  folder={
+                    record?.folder ??
+                    apps.find((item) => item.id === selectedId)?.folder ??
+                    ""
+                  }
+                  starred={
+                    record?.starred ??
+                    apps.find((item) => item.id === selectedId)?.starred ??
+                    false
+                  }
+                  folders={sidebarFolderNames(apps)}
                   onSave={(name) => onRename(selectedId, name)}
+                  onPlacement={(placement) => onPlacement(selectedId, placement)}
                   onPublic={(enabled) => onPublic(selectedId, enabled)}
                   onDelete={() => onDelete(selectedId)}
                 />

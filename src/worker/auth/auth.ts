@@ -2,6 +2,15 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Context, Next } from "hono";
 import { readSessionId, SESSION_HEADER } from "../../session.ts";
 import { isAdminEmail } from "./admins";
+import {
+  COMPANION_REDIRECT_COOKIE,
+  COMPANION_STATE_COOKIE,
+  companionErrorUrl,
+  companionSuccessUrl,
+  readCompanionLogin,
+  safeCompanionRedirect,
+  safeCompanionState,
+} from "./companion";
 import { randomToken } from "./crypto";
 import { acceptInvitation } from "../access/invitations-db";
 import { isInviteToken, safeInvitePath } from "../access/invitations";
@@ -79,10 +88,58 @@ export async function requireAdmin(c: Context<AppEnv>, next: Next) {
   await next();
 }
 
-export function startGoogleLogin(c: Context<AppEnv>) {
+function clearCompanionCookies(c: Context<AppEnv>) {
+  deleteCookie(c, COMPANION_REDIRECT_COOKIE, { path: "/" });
+  deleteCookie(c, COMPANION_STATE_COOKIE, { path: "/" });
+}
+
+function rememberCompanionLogin(c: Context<AppEnv>, redirectUri: string, state: string) {
+  const secure = isSecure(c);
+  setCookie(c, COMPANION_REDIRECT_COOKIE, redirectUri, {
+    httpOnly: true,
+    secure,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 600,
+  });
+  setCookie(c, COMPANION_STATE_COOKIE, state, {
+    httpOnly: true,
+    secure,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 600,
+  });
+}
+
+async function handoffExistingSession(c: Context<AppEnv>, redirectUri: string, state: string) {
+  const sessionId = readSessionId(getCookie(c, SESSION_COOKIE), c.req.header(SESSION_HEADER));
+  if (!sessionId) return null;
+  const row = await c.env.DB.prepare(
+    "SELECT id FROM sessions WHERE id = ? AND expires_at > ?",
+  )
+    .bind(sessionId, new Date().toISOString())
+    .first<{ id: string }>();
+  if (!row) return null;
+  clearCompanionCookies(c);
+  return c.redirect(companionSuccessUrl(redirectUri, row.id, state));
+}
+
+export async function startGoogleLogin(c: Context<AppEnv>) {
   const clientId = c.env.GOOGLE_CLIENT_ID;
   if (!clientId) {
     return c.json({ error: "GOOGLE_CLIENT_ID is not configured." }, 500);
+  }
+
+  const companion = readCompanionLogin(new URL(c.req.url));
+  if (companion && "error" in companion) {
+    return c.json({ error: companion.error }, 400);
+  }
+  if (companion) {
+    const existing = await handoffExistingSession(c, companion.redirectUri, companion.state);
+    if (existing) return existing;
+    rememberCompanionLogin(c, companion.redirectUri, companion.state);
+  } else {
+    clearCompanionCookies(c);
   }
 
   const state = randomToken(24);
@@ -121,6 +178,21 @@ export function startGoogleLogin(c: Context<AppEnv>) {
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
 }
 
+function companionReturn(
+  c: Context<AppEnv>,
+  sessionId: string | null,
+  error: string | null,
+): Response | null {
+  const redirectUri = safeCompanionRedirect(getCookie(c, COMPANION_REDIRECT_COOKIE));
+  const companionState = safeCompanionState(getCookie(c, COMPANION_STATE_COOKIE));
+  clearCompanionCookies(c);
+  if (!redirectUri || !companionState) return null;
+  if (error || !sessionId) {
+    return c.redirect(companionErrorUrl(redirectUri, companionState, error ?? "sign_in_failed"));
+  }
+  return c.redirect(companionSuccessUrl(redirectUri, sessionId, companionState));
+}
+
 export async function handleGoogleCallback(c: Context<AppEnv>) {
   const url = new URL(c.req.url);
   const code = url.searchParams.get("code");
@@ -129,14 +201,21 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
   const expectedState = getCookie(c, OAUTH_STATE_COOKIE);
   deleteCookie(c, OAUTH_STATE_COOKIE, { path: "/" });
 
-  if (oauthError) return c.redirect(`/?error=${encodeURIComponent(oauthError)}`);
+  if (oauthError) {
+    return (
+      companionReturn(c, null, oauthError) ??
+      c.redirect(`/?error=${encodeURIComponent(oauthError)}`)
+    );
+  }
   if (!code || !state || !expectedState || state !== expectedState) {
-    return c.redirect("/?error=invalid_oauth_state");
+    return companionReturn(c, null, "invalid_oauth_state") ?? c.redirect("/?error=invalid_oauth_state");
   }
 
   const clientId = c.env.GOOGLE_CLIENT_ID;
   const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
-  if (!clientId || !clientSecret) return c.redirect("/?error=oauth_not_configured");
+  if (!clientId || !clientSecret) {
+    return companionReturn(c, null, "oauth_not_configured") ?? c.redirect("/?error=oauth_not_configured");
+  }
 
   const redirectUri = new URL("/auth/callback", c.req.url).toString();
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -150,22 +229,30 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
       grant_type: "authorization_code",
     }),
   });
-  if (!tokenRes.ok) return c.redirect("/?error=token_exchange_failed");
+  if (!tokenRes.ok) {
+    return companionReturn(c, null, "token_exchange_failed") ?? c.redirect("/?error=token_exchange_failed");
+  }
 
   const tokens = (await tokenRes.json()) as { access_token?: string };
-  if (!tokens.access_token) return c.redirect("/?error=token_exchange_failed");
+  if (!tokens.access_token) {
+    return companionReturn(c, null, "token_exchange_failed") ?? c.redirect("/?error=token_exchange_failed");
+  }
 
   const profileRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
     headers: { Authorization: `Bearer ${tokens.access_token}` },
   });
-  if (!profileRes.ok) return c.redirect("/?error=profile_fetch_failed");
+  if (!profileRes.ok) {
+    return companionReturn(c, null, "profile_fetch_failed") ?? c.redirect("/?error=profile_fetch_failed");
+  }
 
   const profile = (await profileRes.json()) as {
     sub?: string;
     email?: string;
     name?: string;
   };
-  if (!profile.sub || !profile.email) return c.redirect("/?error=profile_incomplete");
+  if (!profile.sub || !profile.email) {
+    return companionReturn(c, null, "profile_incomplete") ?? c.redirect("/?error=profile_incomplete");
+  }
 
   const email = profile.email.toLowerCase();
   const name = profile.name ?? "";
@@ -199,6 +286,8 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
   if (inviteToken && isInviteToken(inviteToken)) {
     const accepted = await acceptInvitation(c.env, profile.sub, email, inviteToken);
     if ("error" in accepted) {
+      const handed = companionReturn(c, null, "invite_failed");
+      if (handed) return handed;
       const back = new URL("/invite", c.req.url);
       back.searchParams.set("token", inviteToken);
       back.searchParams.set("error", accepted.error);
@@ -206,6 +295,8 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
     }
   }
 
+  const companion = companionReturn(c, sessionId, null);
+  if (companion) return companion;
   if (mcpNext) return c.redirect(mcpNext);
   return c.redirect("/");
 }

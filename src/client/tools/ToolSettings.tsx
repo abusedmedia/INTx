@@ -2,23 +2,32 @@ import { Button, Group, Modal, ScrollArea, Stack, Switch, Text, Textarea, TextIn
 import { useEffect, useState } from "react";
 import { CODE_SECRET_PREFIX } from "../../tools/types";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
+import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 
 export function ToolSettings({
   name: savedName,
   description: savedDescription,
   secrets: savedSecrets,
+  folder,
+  starred,
+  folders,
   enabled,
   busy,
   onSave,
+  onPlacement,
   onToggleEnabled,
   onDelete,
 }: {
   name: string;
   description: string;
   secrets: string[];
+  folder: string;
+  starred: boolean;
+  folders: readonly string[];
   enabled: boolean;
   busy: boolean;
   onSave?: (settings: { name: string; description: string; secrets: string[] }) => Promise<void>;
+  onPlacement?: (placement: SidebarPlacementValue) => Promise<void>;
   onToggleEnabled: (enabled: boolean) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
@@ -101,6 +110,14 @@ export function ToolSettings({
             minRows={3}
             autosize
           />
+          {onPlacement ? (
+            <SidebarPlacementFields
+              value={{ folder, starred }}
+              folders={folders}
+              disabled={locked}
+              onChange={onPlacement}
+            />
+          ) : null}
           <SecretNameList names={secrets} disabled={locked} onChange={setSecrets} />
           <Group justify="flex-end">
             <Button loading={saving} disabled={locked || trimmed.length < 1 || !dirty} onClick={() => void save()}>

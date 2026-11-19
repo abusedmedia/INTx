@@ -2,6 +2,7 @@ import { Button, Code, Group, Modal, ScrollArea, Stack, Switch, Text, TextInput 
 import { useEffect, useState } from "react";
 import { fieldsFromSchema, type ResponseFieldType } from "../../response-model";
 import { MAX_INTERFACE_NAME } from "../../worker/apps/app-source";
+import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 
 const TYPE_LABEL: Record<ResponseFieldType, string> = {
   string: "Text",
@@ -14,7 +15,11 @@ export function AppSettings({
   inputSchema,
   publicHref,
   publicReady,
+  folder,
+  starred,
+  folders,
   onSave,
+  onPlacement,
   onPublic,
   onDelete,
 }: {
@@ -22,7 +27,11 @@ export function AppSettings({
   inputSchema: string;
   publicHref: string;
   publicReady: boolean;
+  folder: string;
+  starred: boolean;
+  folders: readonly string[];
   onSave: (name: string) => Promise<void>;
+  onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
   onPublic: (enabled: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
@@ -107,6 +116,12 @@ export function AppSettings({
             onChange={(event) => setName(event.currentTarget.value)}
             disabled={busy}
             maxLength={MAX_INTERFACE_NAME}
+          />
+          <SidebarPlacementFields
+            value={{ folder, starred }}
+            folders={folders}
+            disabled={busy}
+            onChange={onPlacement}
           />
           <Stack gap={6}>
             <Text size="sm" fw={500}>

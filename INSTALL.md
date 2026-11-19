@@ -41,7 +41,7 @@ npx wrangler secret put SESSION_SECRET
 npx wrangler secret put ADMIN_EMAILS
 ```
 
-Generate `SESSION_SECRET` with `openssl rand -base64 32`. `ADMIN_EMAILS` is a comma-separated list of Google account emails, such as `you@example.com,other@example.com`. Those accounts can open **Settings** and change system settings. Everyone else can still use their own agent.
+Generate `SESSION_SECRET` with `openssl rand -base64 32`. `ADMIN_EMAILS` is a comma-separated list of Google account emails, such as `you@example.com,other@example.com`. Those accounts can open **Settings** and change system settings. Everyone else can still use their own agent. `ALLOW_SIGNUP` in `wrangler.jsonc` must be the string `true` to show Google sign-in on the home page; otherwise that page says this is a private tool. `/auth/login` still works.
 
 9. Workers AI needs no key. To turn on OpenAI or Anthropic:
 
@@ -50,6 +50,6 @@ npx wrangler secret put OPENAI_API_KEY
 npx wrangler secret put ANTHROPIC_API_KEY
 ```
 
-Leave a provider unset to keep it off. A PG tool names a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`. An API tool names secrets that start with `HTTP_`. A code tool names secrets that start with `TOOL_`. An MCP server names a secret that starts with `MCP_` when the server asks for a bearer token. When the server asks for OAuth, Connect opens that server's sign-in. The refresh token is encrypted with `SESSION_SECRET` and kept for that tool. A Dropbox tool names an app key, an app secret, and a refresh token. Each name starts with `DROPBOX_`. A Google Drive tool names a client id, a client secret, and a refresh token. Each name starts with `DRIVE_`. A Trello tool names an API key and a token. Each name starts with `TRELLO_`. Add each of those names to `secrets.required` in `wrangler.jsonc` before you set it.
+Leave a provider unset to keep it off. A PG tool names a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`. An API tool names secrets that start with `HTTP_`. A code tool names secrets that start with `TOOL_`. An MCP server names a secret that starts with `MCP_` when the server asks for a bearer token. When the server asks for OAuth, Connect opens that server's sign-in. The refresh token is encrypted with `SESSION_SECRET` and kept for that tool. A Dropbox tool names an app key, an app secret, and a refresh token. Each name starts with `DROPBOX_`. A Google Drive tool names a client id, a client secret, and a refresh token. Each name starts with `DRIVE_`. A Trello tool names an API key and a token. Each name starts with `TRELLO_`. A HubSpot tool names an access token and a client token. Each name starts with `HUBSPOT_`. Add each of those names to `secrets.required` in `wrangler.jsonc` before you set it.
 
 Open the printed `*.workers.dev` URL and sign in with a Google account listed as a test user.

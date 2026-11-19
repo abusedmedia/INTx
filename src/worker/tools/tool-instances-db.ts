@@ -1,3 +1,8 @@
+import {
+  applySidebarPlacement,
+  placementFromRow,
+} from "../shell/sidebar-placement.ts";
+
 export type ToolInstanceRecord = {
   key: string;
   pluginKey: string;
@@ -6,6 +11,8 @@ export type ToolInstanceRecord = {
   settings: string;
   enabled: boolean;
   mcpEnabled: boolean;
+  folder: string;
+  starred: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -18,13 +25,18 @@ type InstanceRow = {
   settings: string;
   enabled: number;
   mcp_enabled: number;
+  folder: string;
+  starred: number;
   created_at: string;
   updated_at: string;
 };
 
+const INSTANCE_COLUMNS =
+  "key, plugin_key, name, description, settings, enabled, mcp_enabled, folder, starred, created_at, updated_at";
+
 export async function listToolInstances(env: Env): Promise<ToolInstanceRecord[]> {
   const result = await env.DB.prepare(
-    `SELECT key, plugin_key, name, description, settings, enabled, mcp_enabled, created_at, updated_at
+    `SELECT ${INSTANCE_COLUMNS}
      FROM tool_instances
      ORDER BY name, key`,
   ).all<InstanceRow>();
@@ -33,7 +45,7 @@ export async function listToolInstances(env: Env): Promise<ToolInstanceRecord[]>
 
 export async function readToolInstance(env: Env, key: string): Promise<ToolInstanceRecord | null> {
   const row = await env.DB.prepare(
-    `SELECT key, plugin_key, name, description, settings, enabled, mcp_enabled, created_at, updated_at
+    `SELECT ${INSTANCE_COLUMNS}
      FROM tool_instances
      WHERE key = ?`,
   )
@@ -124,7 +136,32 @@ export async function deleteToolInstanceRow(env: Env, key: string): Promise<bool
   return true;
 }
 
+export async function writeInstancePlacement(
+  env: Env,
+  key: string,
+  patch: { folder?: unknown; starred?: unknown },
+): Promise<ToolInstanceRecord | { error: string } | null> {
+  const current = await readToolInstance(env, key);
+  if (!current) return null;
+  const placement = applySidebarPlacement(
+    { folder: current.folder, starred: current.starred },
+    {
+      ...(patch.folder !== undefined ? { folder: patch.folder } : {}),
+      ...(patch.starred !== undefined ? { starred: patch.starred } : {}),
+    },
+  );
+  if ("error" in placement) return placement;
+  const result = await env.DB.prepare(
+    "UPDATE tool_instances SET folder = ?, starred = ?, updated_at = ? WHERE key = ?",
+  )
+    .bind(placement.folder, placement.starred ? 1 : 0, new Date().toISOString(), key)
+    .run();
+  if ((result.meta.changes ?? 0) < 1) return null;
+  return { ...current, folder: placement.folder, starred: placement.starred };
+}
+
 function instanceFromRow(row: InstanceRow): ToolInstanceRecord {
+  const placement = placementFromRow(row);
   return {
     key: row.key,
     pluginKey: row.plugin_key,
@@ -133,6 +170,8 @@ function instanceFromRow(row: InstanceRow): ToolInstanceRecord {
     settings: row.settings,
     enabled: row.enabled === 1,
     mcpEnabled: row.mcp_enabled === 1,
+    folder: placement.folder,
+    starred: placement.starred,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

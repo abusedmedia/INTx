@@ -8,6 +8,9 @@ const MAX_ARGUMENTS = 100_000;
 const MAX_RESPONSE = 2_000_000;
 const MAX_RESULT = 20_000;
 const MAX_PAGES = 4;
+const REQUEST_TIMEOUT = 10_000;
+// A tool can research or crawl for minutes. The turn step stops at 15 minutes.
+const CALL_TIMEOUT = 14 * 60 * 1000;
 export const MAX_MCP_TOOLS = 40;
 
 export type McpAuth = {
@@ -76,7 +79,7 @@ export async function mcpCallTool(
   if (encoded.length > MAX_ARGUMENTS) return JSON.stringify({ error: "The arguments are too long." });
   const opened = await openSession(auth, fetchImpl);
   if ("error" in opened) return JSON.stringify({ error: opened.error });
-  const called = await rpc(opened, "tools/call", { name: remote, arguments: payload });
+  const called = await rpc(opened, "tools/call", { name: remote, arguments: payload }, CALL_TIMEOUT);
   if ("error" in called) return JSON.stringify({ error: called.error });
   return packMcpResult(called.result, auth.token);
 }
@@ -116,12 +119,13 @@ async function rpc(
   session: Session,
   method: string,
   params?: unknown,
+  timeout = REQUEST_TIMEOUT,
 ): Promise<{ result: unknown } | { error: string }> {
   const id = method.startsWith("notifications/") ? null : session.nextId++;
   const body: Record<string, unknown> = { jsonrpc: "2.0", method };
   if (id !== null) body.id = id;
   if (params !== undefined) body.params = params;
-  const posted = await post(session, body);
+  const posted = await post(session, body, timeout);
   if ("error" in posted) return posted;
   if (id === null) return { result: null };
   const message = posted.message;
@@ -133,6 +137,7 @@ async function rpc(
 async function post(
   session: Session,
   body: Record<string, unknown>,
+  timeout = REQUEST_TIMEOUT,
 ): Promise<{ message: RpcMessage | null } | { error: string }> {
   const headers = new Headers();
   headers.set("Content-Type", "application/json");
@@ -149,10 +154,10 @@ async function post(
       headers,
       body: JSON.stringify(body),
       redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeout),
     });
-  } catch {
-    return { error: "The MCP server could not be reached." };
+  } catch (error) {
+    return reachError(error);
   }
   const sessionId = sessionIdFrom(response);
   if (sessionId) session.sessionId = sessionId;
@@ -340,12 +345,24 @@ async function readResponseText(response: Response, max: number): Promise<string
         return { error: "The MCP server response is too large." };
       }
     }
-  } catch {
-    return { error: "The MCP server could not be reached." };
+  } catch (error) {
+    return reachError(error);
   }
   text += decoder.decode();
   if (text.length > max) return { error: "The MCP server response is too large." };
   return text;
+}
+
+function reachError(error: unknown): { error: string } {
+  if (timedOut(error)) return { error: "The MCP server did not respond in time." };
+  return { error: "The MCP server could not be reached." };
+}
+
+function timedOut(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+  const cause = error.cause;
+  return cause instanceof Error && (cause.name === "TimeoutError" || cause.name === "AbortError");
 }
 
 function isRedirect(status: number): boolean {

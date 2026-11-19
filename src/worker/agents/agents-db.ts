@@ -1,9 +1,14 @@
 import { agentTriggerFlags, type AgentTriggerFlags } from "../../agent-triggers.ts";
+import {
+  applySidebarPlacement,
+  placementFromRow,
+  type SidebarPlacement,
+} from "../shell/sidebar-placement.ts";
 import { DEFAULT_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
 export { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
-const AGENT_COLUMNS = "name, instructions, provider, model, created_at";
+const AGENT_COLUMNS = "name, instructions, provider, model, folder, starred, created_at";
 
 export type AgentRow = {
   id: string;
@@ -11,6 +16,8 @@ export type AgentRow = {
   instructions: string;
   provider: string;
   model: string;
+  folder: string;
+  starred: boolean;
   created_at: string;
 };
 
@@ -24,13 +31,25 @@ export function toAgentView<T extends AgentRow>(agent: T): T {
   return agent;
 }
 
-function agentFromRow(row: AgentRow & { owner_id?: string }): AgentRow {
+function agentFromRow(
+  row: Omit<AgentRow, "folder" | "starred"> & {
+    owner_id?: string;
+    folder?: string | null;
+    starred?: number | boolean | null;
+  },
+): AgentRow {
+  const placement = placementFromRow({
+    folder: row.folder,
+    starred: typeof row.starred === "boolean" ? (row.starred ? 1 : 0) : row.starred,
+  });
   return {
     id: row.id,
     name: row.name,
     instructions: row.instructions,
     provider: row.provider,
     model: row.model,
+    folder: placement.folder,
+    starred: placement.starred,
     created_at: row.created_at,
   };
 }
@@ -61,7 +80,7 @@ type ListedAgentRow = AgentRow & {
 
 export async function listAgentsForUser(env: Env, userId: string): Promise<VisibleAgent[]> {
   const result = await env.DB.prepare(
-    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.created_at,
+    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.folder, a.starred, a.created_at,
             COALESCE(t.schedule_enabled, 0) AS schedule_enabled,
             COALESCE(t.api_enabled, 0) AS api_enabled,
             COALESCE(t.webhook_enabled, 0) AS webhook_enabled,
@@ -141,12 +160,12 @@ export async function createAgent(
   const id = crypto.randomUUID();
   const created_at = new Date().toISOString();
   await env.DB.prepare(
-    `INSERT INTO agents (id, owner_id, name, instructions, provider, model, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO agents (id, owner_id, name, instructions, provider, model, folder, starred, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, '', 0, ?)`,
   )
     .bind(id, ownerId, name, instructions, provider, model, created_at)
     .run();
-  return { id, name, instructions, provider, model, created_at };
+  return { id, name, instructions, provider, model, folder: "", starred: false, created_at };
 }
 
 export async function getAgentById(
@@ -179,8 +198,15 @@ export async function updateAgentForOwner(
   env: Env,
   ownerId: string,
   agentId: string,
-  patch: { name?: string; instructions?: string; provider?: string; model?: string },
-): Promise<AgentRow | null> {
+  patch: {
+    name?: string;
+    instructions?: string;
+    provider?: string;
+    model?: string;
+    folder?: unknown;
+    starred?: unknown;
+  },
+): Promise<AgentRow | { error: string } | null> {
   const agent = await getAgentForOwner(env, ownerId, agentId);
   if (!agent) return null;
 
@@ -188,17 +214,27 @@ export async function updateAgentForOwner(
   const instructions = patch.instructions ?? agent.instructions;
   const provider = patch.provider ?? agent.provider;
   const model = patch.model ?? agent.model;
+  const placement = applySidebarPlacement(
+    { folder: agent.folder, starred: agent.starred },
+    {
+      ...(patch.folder !== undefined ? { folder: patch.folder } : {}),
+      ...(patch.starred !== undefined ? { starred: patch.starred } : {}),
+    },
+  );
+  if ("error" in placement) return placement;
 
   await env.DB.prepare(
     `UPDATE agents
-     SET name = ?, instructions = ?, provider = ?, model = ?
+     SET name = ?, instructions = ?, provider = ?, model = ?, folder = ?, starred = ?
      WHERE id = ? AND owner_id = ?`,
   )
-    .bind(name, instructions, provider, model, agentId, ownerId)
+    .bind(name, instructions, provider, model, placement.folder, placement.starred ? 1 : 0, agentId, ownerId)
     .run();
 
-  return { ...agent, name, instructions, provider, model };
+  return { ...agent, name, instructions, provider, model, folder: placement.folder, starred: placement.starred };
 }
+
+export type { SidebarPlacement };
 
 export async function deleteAgentForOwner(
   env: Env,

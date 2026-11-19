@@ -24,6 +24,8 @@ import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
 import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
+import { sidebarFolderNames } from "../shell/sidebar-list";
+import type { SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { EMPTY_AGENT_TRIGGERS, type AgentTriggerFlags } from "../../agent-triggers";
 import { AgentDatabase } from "./AgentDatabase";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
@@ -37,6 +39,8 @@ type Agent = {
   provider: string;
   model: string;
   created_at: string;
+  folder?: string;
+  starred?: boolean;
   role: "owner" | "member";
   triggers?: AgentTriggerFlags;
 };
@@ -154,7 +158,7 @@ function useAgents() {
     return agentId;
   }
 
-  async function onUpdateAgent(agentId: string, patch: AgentSettingsPatch) {
+  async function onUpdateAgent(agentId: string, patch: AgentSettingsPatch | SidebarPlacementValue) {
     setError(null);
     const body = await api<{ agent: Agent }>(`/api/agents/${agentId}`, {
       method: "PATCH",
@@ -212,6 +216,8 @@ function AgentWorkspace({
   onError,
   onLoadDocument,
   onSave,
+  onPlacement,
+  folders,
   onDelete,
   onTriggers,
   editing,
@@ -239,6 +245,8 @@ function AgentWorkspace({
     characters: number;
   }>;
   onSave: (patch: AgentSettingsPatch) => Promise<void>;
+  onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
+  folders: readonly string[];
   onDelete: () => Promise<void>;
   onTriggers: (triggers: AgentTriggerFlags) => void;
   editing: boolean;
@@ -297,7 +305,13 @@ function AgentWorkspace({
             </ActionIcon>
           </div>
           <Tabs.Panel value="settings" className="intx-interface-tab">
-            <AgentSettings agent={agent} onSave={onSave} onDelete={onDelete} />
+            <AgentSettings
+              agent={agent}
+              folders={folders}
+              onSave={onSave}
+              onPlacement={onPlacement}
+              onDelete={onDelete}
+            />
           </Tabs.Panel>
           <Tabs.Panel value="tools" className="intx-interface-tab">
             <AppPickList
@@ -848,6 +862,16 @@ export function AgentsPage({
             onSave={async (patch) => {
               await onUpdateAgent(selected.id, patch);
             }}
+            onPlacement={async (placement) => {
+              await onUpdateAgent(selected.id, placement);
+            }}
+            folders={sidebarFolderNames(
+              agents.map((agent) => ({
+                name: agent.name,
+                createdAt: agent.created_at,
+                folder: agent.folder,
+              })),
+            )}
             onDelete={() => handleDeleteAgent(selected.id)}
             onTriggers={(triggers) => setAgentTriggers(selected.id, triggers)}
             editing={editing}

@@ -1,5 +1,9 @@
 import { readCodeSecretNames } from "../../tools/instance-settings.ts";
 import type { ToolParameters } from "../../tools/types.ts";
+import {
+  applySidebarPlacement,
+  placementFromRow,
+} from "../shell/sidebar-placement.ts";
 import { acceptCraftedCode, acceptParameters, type CraftedDraft } from "./crafted-source.ts";
 
 export type CraftedToolRecord = {
@@ -11,6 +15,8 @@ export type CraftedToolRecord = {
   secrets: string[];
   enabled: boolean;
   mcpEnabled: boolean;
+  folder: string;
+  starred: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -31,6 +37,8 @@ type CraftedRow = {
   secrets: string;
   enabled: number;
   mcp_enabled: number;
+  folder: string;
+  starred: number;
   created_at: string;
   updated_at: string;
 };
@@ -43,7 +51,7 @@ type MessageRow = {
 };
 
 const TOOL_COLUMNS =
-  "key, name, description, parameters, code, secrets, enabled, mcp_enabled, created_at, updated_at";
+  "key, name, description, parameters, code, secrets, enabled, mcp_enabled, folder, starred, created_at, updated_at";
 
 export async function listCraftedTools(env: Env): Promise<CraftedToolRecord[]> {
   const result = await env.DB.prepare(
@@ -225,9 +233,34 @@ export async function deleteCraftedToolRow(env: Env, key: string): Promise<boole
   return true;
 }
 
+export async function writeCraftedPlacement(
+  env: Env,
+  key: string,
+  patch: { folder?: unknown; starred?: unknown },
+): Promise<CraftedToolRecord | { error: string } | null> {
+  const current = await readCraftedTool(env, key);
+  if (!current) return null;
+  const placement = applySidebarPlacement(
+    { folder: current.folder, starred: current.starred },
+    {
+      ...(patch.folder !== undefined ? { folder: patch.folder } : {}),
+      ...(patch.starred !== undefined ? { starred: patch.starred } : {}),
+    },
+  );
+  if ("error" in placement) return placement;
+  const result = await env.DB.prepare(
+    "UPDATE crafted_tools SET folder = ?, starred = ?, updated_at = ? WHERE key = ?",
+  )
+    .bind(placement.folder, placement.starred ? 1 : 0, new Date().toISOString(), key)
+    .run();
+  if ((result.meta.changes ?? 0) < 1) return null;
+  return { ...current, folder: placement.folder, starred: placement.starred };
+}
+
 function craftedFromRow(row: CraftedRow): CraftedToolRecord | null {
   const parameters = acceptParameters(parseJson(row.parameters));
   if ("error" in parameters) return null;
+  const placement = placementFromRow(row);
   return {
     key: row.key,
     name: row.name,
@@ -237,6 +270,8 @@ function craftedFromRow(row: CraftedRow): CraftedToolRecord | null {
     secrets: secretNames(row.secrets),
     enabled: row.enabled === 1,
     mcpEnabled: row.mcp_enabled === 1,
+    folder: placement.folder,
+    starred: placement.starred,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

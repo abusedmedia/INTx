@@ -80,6 +80,11 @@ export type ToolSetting = ToolSettingChoice | ToolSettingText | ToolSettingSecre
 
 export type ToolSettingsMode = "save" | "enable";
 
+/** Person who started the call, when there is one. Never taken from tool args. */
+export type ToolCallContext = {
+  userId: string;
+};
+
 export type ToolPlugin = {
   key: string;
   name: string;
@@ -99,5 +104,6 @@ export type ToolPlugin = {
     args: Record<string, unknown>,
     env: Env,
     values?: Record<string, ToolSettingValue>,
+    context?: ToolCallContext,
   ) => string | Promise<string>;
 };

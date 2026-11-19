@@ -11,7 +11,7 @@ import {
   toolMcpClosed,
   toolPickerClosed,
 } from "../../tools/select.ts";
-import type { ToolParameters, ToolPlugin, ToolSetting, ToolSettingValue } from "../../tools/types.ts";
+import type { ToolCallContext, ToolParameters, ToolPlugin, ToolSetting, ToolSettingValue } from "../../tools/types.ts";
 import {
   readAgentToolSelection,
   readToolEnabled,
@@ -29,6 +29,7 @@ import {
   saveCraftedCode,
   writeCraftedEnabled,
   writeCraftedMcp,
+  writeCraftedPlacement,
   writeCraftedSettings,
   type CraftedMessage,
   type CraftedToolRecord,
@@ -45,7 +46,11 @@ import { DEFAULT_FOLLOWUP_CODE } from "./followup-source.ts";
 import { applyFollowup, bindFollowKey, resolveFollowKey } from "./followup-run.ts";
 import { toolOutbound } from "./tool-outbound.ts";
 import { WORKER_LOADERS_REQUIRED, workerLoader, workerLoadersEnabled } from "./worker-loader.ts";
-import { listToolInstances, type ToolInstanceRecord } from "./tool-instances-db.ts";
+import {
+  listToolInstances,
+  writeInstancePlacement,
+  type ToolInstanceRecord,
+} from "./tool-instances-db.ts";
 import { listMcpServer, runMcpCall } from "./mcp-client-oauth.ts";
 import {
   createToolInstance,
@@ -73,6 +78,8 @@ export type ToolAdminView = {
   settings: Record<string, ToolSettingValue> | null;
   fields: ToolSetting[] | null;
   secrets: string[];
+  folder: string;
+  starred: boolean;
   createdAt: string;
   private: boolean;
 };
@@ -93,6 +100,7 @@ export type ToolCatalog = {
   orphans: ToolInstanceRecord[];
   craftedSecrets: Map<string, string[]>;
   created: Map<string, string>;
+  placement: Map<string, { folder: string; starred: boolean }>;
   followups: Map<string, string>;
 };
 
@@ -113,8 +121,10 @@ export async function loadToolCatalog(env: Env): Promise<ToolCatalog> {
   const craftedKeys = new Set<string>();
   const craftedSecrets = new Map<string, string[]>();
   const created = new Map<string, string>();
+  const placement = new Map<string, { folder: string; starred: boolean }>();
   for (const tool of crafted) {
     created.set(tool.key, tool.createdAt);
+    placement.set(tool.key, { folder: tool.folder, starred: tool.starred });
     if (pluginKeys.has(tool.key)) continue;
     enabled.set(tool.key, tool.enabled);
     mcp.set(tool.key, tool.mcpEnabled);
@@ -126,6 +136,7 @@ export async function loadToolCatalog(env: Env): Promise<ToolCatalog> {
   const orphans: ToolInstanceRecord[] = [];
   for (const row of instanceRows) {
     created.set(row.key, row.createdAt);
+    placement.set(row.key, { folder: row.folder, starred: row.starred });
     const template = templates.get(row.pluginKey);
     if (!template) {
       orphans.push(row);
@@ -138,7 +149,18 @@ export async function loadToolCatalog(env: Env): Promise<ToolCatalog> {
     tools.push(instanceAsPlugin(template, row, values));
   }
   tools.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
-  return { tools, enabled, mcp, crafted: craftedKeys, instances, orphans, craftedSecrets, created, followups };
+  return {
+    tools,
+    enabled,
+    mcp,
+    crafted: craftedKeys,
+    instances,
+    orphans,
+    craftedSecrets,
+    created,
+    placement,
+    followups,
+  };
 }
 
 export async function listAdminTools(env: Env): Promise<ToolAdminView[]> {
@@ -162,6 +184,8 @@ export async function listAdminTools(env: Env): Promise<ToolAdminView[]> {
       settings: null,
       fields: null,
       secrets: [],
+      folder: row.folder,
+      starred: row.starred,
       createdAt: row.createdAt,
       private: false,
     });
@@ -172,6 +196,7 @@ export async function listAdminTools(env: Env): Promise<ToolAdminView[]> {
 
 function adminView(plugin: ToolPlugin, catalog: ToolCatalog): ToolAdminView {
   const instance = catalog.instances.get(plugin.key);
+  const place = catalog.placement.get(plugin.key);
   return {
     key: plugin.key,
     name: plugin.name,
@@ -187,6 +212,8 @@ function adminView(plugin: ToolPlugin, catalog: ToolCatalog): ToolAdminView {
     settings: instance?.settings ?? null,
     fields: instance?.fields ?? null,
     secrets: catalog.craftedSecrets.get(plugin.key) ?? [],
+    folder: place?.folder ?? "",
+    starred: place?.starred ?? false,
     createdAt: catalog.created.get(plugin.key) ?? "",
     private: plugin.private === true,
   };
@@ -354,6 +381,28 @@ export async function saveInstanceTool(
   return { tool };
 }
 
+export async function saveToolPlacement(
+  env: Env,
+  key: string,
+  patch: { folder?: unknown; starred?: unknown },
+): Promise<{ tool: ToolAdminView } | { error: string }> {
+  const instance = await writeInstancePlacement(env, key, patch);
+  if (instance && "error" in instance) return instance;
+  if (instance) {
+    const tools = await listAdminTools(env);
+    const tool = tools.find((item) => item.key === key);
+    if (!tool) return { error: "That tool is not on this deployment." };
+    return { tool };
+  }
+  const crafted = await writeCraftedPlacement(env, key, patch);
+  if (!crafted) return { error: "That tool is not on this deployment." };
+  if ("error" in crafted) return crafted;
+  const tools = await listAdminTools(env);
+  const tool = tools.find((item) => item.key === key);
+  if (!tool) return { error: "That tool is not on this deployment." };
+  return { tool };
+}
+
 export async function deleteCraftedTool(env: Env, key: string): Promise<{ tools: ToolAdminView[] } | { error: string }> {
   if (getToolPlugin(key)) return { error: "That tool is installed with the deployment." };
   if (await removeToolInstance(env, key)) return { tools: await listAdminTools(env) };
@@ -421,11 +470,12 @@ export async function runEnabledTool(
   env: Env,
   key: string,
   args: Record<string, unknown>,
+  context?: ToolCallContext,
 ): Promise<string | null> {
   const catalog = await loadToolCatalog(env);
   const plugin = catalog.tools.find((item) => item.key === key);
   if (!plugin || !isToolEnabled(catalog.enabled, key)) return null;
-  return runPlugin(plugin, args, env);
+  return runPlugin(plugin, args, env, context);
 }
 
 export async function listToolsForAgent(env: Env, agentId: string): Promise<ToolPlugin[]> {
@@ -497,8 +547,13 @@ export function finishService(env: Env, key: string, serviceResult: string): Pro
   return applyFollowup(env, key, serviceResult, toolOutbound());
 }
 
-export async function runPlugin(plugin: ToolPlugin, args: Record<string, unknown>, env: Env): Promise<string> {
-  const result = await plugin.run(args, env);
+export async function runPlugin(
+  plugin: ToolPlugin,
+  args: Record<string, unknown>,
+  env: Env,
+  context?: ToolCallContext,
+): Promise<string> {
+  const result = await plugin.run(args, env, undefined, context);
   const text = typeof result === "string" ? result : JSON.stringify(result);
   return finishService(env, resolveFollowKey(plugin, plugin.key), text);
 }
