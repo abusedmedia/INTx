@@ -1,8 +1,10 @@
-import { ownedQueryError, type AgentSqlValue } from "./agent-store.ts";
+import { ownedDbCallError, type AgentSqlValue } from "./agent-store.ts";
 
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const FIELD_TYPES = new Set(["string", "number", "boolean"]);
 const MAX_FIELDS = 16;
+const MAX_CALLS = 16;
+const CALL_STATEMENT = "Write one SELECT, or one INSERT, UPDATE, or DELETE that uses RETURNING.";
 const MAX_SCHEMA = 8_000;
 const MAX_DESCRIPTION = 200;
 const VALUE_LIMIT = 100_000;
@@ -19,6 +21,7 @@ export type DbField = {
 export type DbOutputShape = { kind: "object"; fields: DbField[] } | { kind: "array"; fields: DbField[] };
 
 export type AgentDbCall = {
+  name: string;
   enabled: boolean;
   inputSchema: string;
   outputSchema: string;
@@ -28,6 +31,7 @@ export type AgentDbCall = {
 
 export function emptyAgentDbCall(): AgentDbCall {
   return {
+    name: "",
     enabled: false,
     inputSchema: "",
     outputSchema: "",
@@ -36,13 +40,54 @@ export function emptyAgentDbCall(): AgentDbCall {
   };
 }
 
+export function readAgentDbCallsInput(value: unknown): { calls: AgentDbCall[] } | { error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "Send the database calls." };
+  const database = (value as { database?: unknown }).database;
+  if (!Array.isArray(database)) return { error: "Send the database calls." };
+  if (database.length > MAX_CALLS) return { error: `Save at most ${MAX_CALLS} database calls.` };
+  const calls: AgentDbCall[] = [];
+  const names = new Set<string>();
+  for (const item of database) {
+    const read = readAgentDbCallInput(item);
+    if ("error" in read) return read;
+    if (blankCall(read.call)) continue;
+    if (names.has(read.call.name)) {
+      return { error: read.call.name ? `${read.call.name} is already a database call.` : "Name each database call." };
+    }
+    names.add(read.call.name);
+    calls.push(read.call);
+  }
+  const blanks = calls.filter((call) => !call.name).length;
+  if (blanks > 1 || (blanks === 1 && calls.length > 1)) return { error: "Name each database call." };
+  return { calls };
+}
+
+/** The named call, or the only enabled call when the name is left out. */
+export function selectAgentDbCall(
+  calls: readonly AgentDbCall[],
+  name: string,
+): AgentDbCall | { error: string } {
+  const enabled = calls.filter((call) => call.enabled);
+  if (name) {
+    const found = enabled.find((call) => call.name === name);
+    if (!found) return { error: "This agent does not accept that database call." };
+    return found;
+  }
+  if (enabled.length === 1) return enabled[0]!;
+  if (enabled.length === 0) return { error: "This agent does not accept database calls." };
+  return { error: "Name the database call." };
+}
+
 export function readAgentDbCallInput(value: unknown): { call: AgentDbCall } | { error: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "Send the database call." };
   const body = value as Record<string, unknown>;
+  const inputText = schemaText(body.inputSchema);
+  const outputText = schemaText(body.outputSchema);
   if (
+    (body.name !== undefined && typeof body.name !== "string") ||
     typeof body.enabled !== "boolean" ||
-    typeof body.inputSchema !== "string" ||
-    typeof body.outputSchema !== "string" ||
+    inputText === null ||
+    outputText === null ||
     typeof body.statement !== "string" ||
     !Array.isArray(body.params) ||
     body.params.some((item) => typeof item !== "string")
@@ -50,11 +95,13 @@ export function readAgentDbCallInput(value: unknown): { call: AgentDbCall } | { 
     return { error: "Send the database call." };
   }
 
-  const inputText = body.inputSchema.trim();
-  const outputText = body.outputSchema.trim();
+  const name = typeof body.name === "string" ? body.name.trim() : "";
   const statement = body.statement.trim();
   const params = (body.params as string[]).map((item) => item.trim());
-  if (!body.enabled && !inputText && !outputText && !statement && params.length === 0) {
+  if (name && (!FIELD_NAME.test(name) || name.startsWith("__"))) {
+    return { error: "Name each database call with letters, numbers, and underscores." };
+  }
+  if (!name && !body.enabled && !inputText && !outputText && !statement && params.length === 0) {
     return { call: emptyAgentDbCall() };
   }
   if (params.length > MAX_FIELDS) return { error: `Use at most ${MAX_FIELDS} values.` };
@@ -67,24 +114,22 @@ export function readAgentDbCallInput(value: unknown): { call: AgentDbCall } | { 
   const output = readOutputSchema(outputText);
   if ("error" in output) return output;
   if (body.enabled && output.fields.length === 0) return { error: "Paste a JSON schema for the output." };
-  if (body.enabled && !statement) return { error: "Write one SELECT statement." };
+  if (body.enabled && !statement) return { error: CALL_STATEMENT };
 
   const known = new Set(input.fields.map((field) => field.name));
   for (const name of params) {
     if (!known.has(name)) return { error: `${name} is not an input field.` };
   }
   if (statement) {
-    const queryError = ownedQueryError(statement, params.map(() => null));
-    if (queryError === "Use agent_write to change rows." || queryError === "Use agent_schema to change tables.") {
-      return { error: "Write one SELECT statement." };
-    }
+    const queryError = ownedDbCallError(statement, params.map(() => null));
     if (queryError) return { error: queryError };
   } else if (params.length > 0) {
-    return { error: "Write one SELECT statement." };
+    return { error: CALL_STATEMENT };
   }
 
   return {
     call: {
+      name,
       enabled: body.enabled,
       inputSchema: input.schema || (body.enabled ? JSON.stringify(objectSchema([]), null, 2) : ""),
       outputSchema: output.schema,
@@ -131,8 +176,8 @@ export function shapeDbRows(
   if ("error" in output) return output;
   if (output.fields.length === 0) return { error: "This agent does not accept database calls." };
   if (output.kind === "object") {
-    if (rows.length === 0) return { error: "The query returned no row." };
-    if (rows.length > 1) return { error: "The query returned more than one row." };
+    if (rows.length === 0) return { error: "The call returned no row." };
+    if (rows.length > 1) return { error: "The call returned more than one row." };
     return projectRow(rows[0] ?? {}, output.fields);
   }
   const shaped: Record<string, string | number | boolean | null>[] = [];
@@ -142,6 +187,10 @@ export function shapeDbRows(
     shaped.push(projected.value);
   }
   return { value: shaped };
+}
+
+function blankCall(call: AgentDbCall): boolean {
+  return !call.name && !call.enabled && !call.inputSchema && !call.outputSchema && !call.statement && call.params.length === 0;
 }
 
 function readInputSchema(text: string): { fields: DbField[]; schema: string } | { error: string } {
@@ -226,10 +275,8 @@ function readFields(record: Record<string, unknown>): { fields: DbField[] } | { 
     if (!prop || typeof prop !== "object" || Array.isArray(prop)) {
       return { error: "Each field is text, a number, or yes or no." };
     }
-    const type = (prop as { type?: unknown }).type;
-    if (typeof type !== "string" || !FIELD_TYPES.has(type)) {
-      return { error: "Each field is text, a number, or yes or no." };
-    }
+    const type = fieldType((prop as { type?: unknown }).type);
+    if (!type) return { error: "Each field is text, a number, or yes or no." };
     const description = (prop as { description?: unknown }).description;
     if (description !== undefined && typeof description !== "string") {
       return { error: "Keep each field description within 200 characters." };
@@ -239,12 +286,42 @@ function readFields(record: Record<string, unknown>): { fields: DbField[] } | { 
     }
     fields.push({
       name,
-      type: type as DbFieldType,
+      type: type.type,
       description: typeof description === "string" ? description.trim() : "",
-      required: required.has(name),
+      required: required.has(name) && !type.nullable,
     });
   }
   return { fields };
+}
+
+/** JSON schema text, or a schema object turned into text. */
+function schemaText(value: unknown): string | null {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "object" && !Array.isArray(value)) {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function fieldType(value: unknown): { type: DbFieldType; nullable: boolean } | null {
+  if (typeof value === "string") {
+    if (!FIELD_TYPES.has(value)) return null;
+    return { type: value as DbFieldType, nullable: false };
+  }
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [first, second] = value;
+  if (first === "null" && typeof second === "string" && FIELD_TYPES.has(second)) {
+    return { type: second as DbFieldType, nullable: true };
+  }
+  if (second === "null" && typeof first === "string" && FIELD_TYPES.has(first)) {
+    return { type: first as DbFieldType, nullable: true };
+  }
+  return null;
 }
 
 function objectSchema(fields: readonly DbField[]): Record<string, unknown> {
@@ -284,11 +361,11 @@ function projectRow(
   const value: Record<string, string | number | boolean | null> = {};
   for (const field of fields) {
     if (!Object.prototype.hasOwnProperty.call(row, field.name)) {
-      return { error: `The query did not return ${field.name}.` };
+      return { error: `The call did not return ${field.name}.` };
     }
     const cell = row[field.name];
     if (cell === null) {
-      if (field.required) return { error: `The query returned no value for ${field.name}.` };
+      if (field.required) return { error: `The call returned no value for ${field.name}.` };
       value[field.name] = null;
       continue;
     }

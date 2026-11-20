@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { bindDbPayload, readAgentDbCallInput, shapeDbRows } from "./agent-db-call.ts";
-import { runOwnedQuery, runOwnedStatement, type StoreSql } from "./agent-store.ts";
+import { bindDbPayload, readAgentDbCallInput, readAgentDbCallsInput, selectAgentDbCall, shapeDbRows } from "./agent-db-call.ts";
+import { runOwnedQuery, runOwnedReturning, runOwnedStatement, type StoreSql } from "./agent-store.ts";
 
 const inputSchema = `{
   "type": "object",
@@ -71,11 +71,33 @@ function savedCall(patch: Record<string, unknown> = {}) {
 }
 
 test("saves a select, its input, and its output", () => {
-  const call = savedCall();
+  const call = savedCall({ name: "list" });
+  assert.equal(call.name, "list");
   assert.equal(call.enabled, true);
   assert.deepEqual(call.params, ["city", "open", "limit"]);
   assert.match(call.inputSchema, /"city"/);
   assert.match(call.outputSchema, /"open"/);
+  const asObjects = readAgentDbCallInput({
+    name: "list",
+    enabled: true,
+    inputSchema: { type: "object", properties: {}, required: [] },
+    outputSchema: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          priority: { type: ["string", "null"] },
+        },
+        required: ["id", "priority"],
+      },
+    },
+    statement: "SELECT id, priority FROM tasks",
+    params: [],
+  });
+  if ("error" in asObjects) throw new Error(asObjects.error);
+  assert.match(asObjects.call.outputSchema, /"priority"/);
+  assert.match(asObjects.call.outputSchema, /"required": \[\s*"id"\s*\]/);
   const noInput = readAgentDbCallInput({
     enabled: true,
     inputSchema: "",
@@ -91,13 +113,23 @@ test("saves a select, its input, and its output", () => {
   assert.equal(readAgentDbCallInput({ enabled: false, inputSchema: "", outputSchema: "", statement: "", params: [] }).call?.enabled, false);
 });
 
-test("refuses a write, a reserved table, and a value that is not an input field", () => {
-  assert.match(
+test("refuses a write without returning, a reserved table, and a value that is not an input field", () => {
+  assert.equal(
     readAgentDbCallInput({
       enabled: true,
       inputSchema,
       outputSchema,
       statement: "DELETE FROM places WHERE city = ?",
+      params: ["city"],
+    }).error,
+    "A change returns rows with RETURNING.",
+  );
+  assert.match(
+    readAgentDbCallInput({
+      enabled: true,
+      inputSchema,
+      outputSchema,
+      statement: "REPLACE INTO places (city) VALUES (?)",
       params: ["city"],
     }).error ?? "",
     /SELECT/,
@@ -176,7 +208,7 @@ test("returns one object or a list, and keeps a quote inside the bound value", (
     };
     assert.equal(
       shapeDbRows(outputSchema, queried.rows).error,
-      "The query returned more than one row.",
+      "The call returned more than one row.",
     );
     const one = JSON.parse(
       runOwnedQuery(sql, "SELECT name, open, note FROM places WHERE name = ?", ["Library"]),
@@ -198,11 +230,33 @@ test("stops when the query would return a partial page", () => {
       runOwnedStatement(sql, "write", "INSERT INTO places (name) VALUES (?)", [`n${i}`]);
     }
     assert.equal(JSON.parse(runOwnedQuery(sql, "SELECT name FROM places", [])).error, "The query returned too many rows.");
+    const added = JSON.parse(
+      runOwnedReturning(sql, "INSERT INTO places (name) VALUES (?) RETURNING name", ["Hall"]),
+    ) as { rows: Record<string, string | number | null>[] };
+    assert.deepEqual(shapeDbRows(listSchema, added.rows), { value: [{ name: "Hall" }] });
+    const named = readAgentDbCallsInput({
+      database: [
+        { name: "list", enabled: true, inputSchema: "", outputSchema: listSchema, statement: "SELECT name FROM places", params: [] },
+        {
+          name: "add",
+          enabled: true,
+          inputSchema,
+          outputSchema: listSchema,
+          statement: "INSERT INTO places (name) VALUES (?) RETURNING name",
+          params: ["city"],
+        },
+      ],
+    });
+    if ("error" in named) throw new Error(named.error);
+    assert.deepEqual(named.calls.map((call) => call.name), ["list", "add"]);
+    assert.equal(selectAgentDbCall(named.calls, "").error, "Name the database call.");
+    assert.equal(selectAgentDbCall(named.calls, "add").name, "add");
+    assert.equal(selectAgentDbCall([named.calls[0]!], "").name, "list");
     assert.equal(
       shapeDbRows(listSchema, [{ name: null }]).error,
-      "The query returned no value for name.",
+      "The call returned no value for name.",
     );
-    assert.equal(shapeDbRows(outputSchema, [{ name: "Ada" }]).error, "The query did not return open.");
+    assert.equal(shapeDbRows(outputSchema, [{ name: "Ada" }]).error, "The call did not return open.");
   } finally {
     sql.close();
   }

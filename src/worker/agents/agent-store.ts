@@ -176,10 +176,71 @@ export function runOwnedStatement(
 const QUERY_CELL_LIMIT = 8_000;
 const QUERY_RESULT_LIMIT = 20_000;
 
+const DB_CALL_STATEMENT = "Write one SELECT, or one INSERT, UPDATE, or DELETE that uses RETURNING.";
+
 /** Null when the statement is one SELECT with the same number of values. */
 export function ownedQueryError(statement: string, params: readonly AgentSqlValue[]): string | null {
   const prepared = prepareStatement("query", statement, params);
   return "error" in prepared ? prepared.error : null;
+}
+
+/** Null when the statement is one CREATE TABLE and has no placeholders. */
+export function ownedCreateTableError(statement: string): string | null {
+  const prepared = prepareStatement("schema", statement, []);
+  if ("error" in prepared) return prepared.error;
+  const tokens = tokenize(prepared.statement);
+  if ("error" in tokens) return tokens.error;
+  const words = tokens.tokens.filter((token) => token.t === "word").map((token) => token.v.toLowerCase());
+  const next = words.slice(1).find((word) => word !== "temp" && word !== "temporary");
+  if (words[0] !== "create" || next !== "table") return "Use CREATE TABLE.";
+  return null;
+}
+
+/** Null when the statement is one CREATE/ALTER/DROP table or index and has no placeholders. */
+export function ownedSchemaChangeError(statement: string): string | null {
+  const prepared = prepareStatement("schema", statement, []);
+  return "error" in prepared ? prepared.error : null;
+}
+
+/** Null when the statement is one SELECT, or one INSERT, UPDATE, or DELETE that returns rows. */
+export function ownedDbCallError(statement: string, params: readonly AgentSqlValue[]): string | null {
+  const query = prepareStatement("query", statement, params);
+  if (!("error" in query)) return null;
+  if (query.error !== "Use agent_write to change rows.") {
+    return query.error === "Use agent_schema to change tables." ? DB_CALL_STATEMENT : query.error;
+  }
+  const write = prepareStatement("write", statement, params);
+  if ("error" in write) return write.error === "Use agent_query to read rows." ? DB_CALL_STATEMENT : write.error;
+  const returning = statementReturnsRows(write.statement);
+  return "error" in returning ? returning.error : null;
+}
+
+/** Rows from one INSERT, UPDATE, or DELETE that uses RETURNING. */
+export function runOwnedReturning(
+  sql: StoreSql,
+  statement: string,
+  params: readonly AgentSqlValue[],
+): string {
+  const prepared = prepareStatement("write", statement, params);
+  if ("error" in prepared) return jsonError(prepared.error);
+  const returning = statementReturnsRows(prepared.statement);
+  if ("error" in returning) return jsonError(returning.error);
+  try {
+    const listed = sql.exec(prepared.statement, ...prepared.params).toArray();
+    if (listed.length > ROW_LIMIT) return jsonError("The call returned too many rows.");
+    const rows: Record<string, string | number | null>[] = [];
+    for (const row of listed) {
+      const plain = queryRow(row);
+      if ("error" in plain) return jsonError(plain.error);
+      rows.push(plain.values);
+    }
+    const json = JSON.stringify({ rows });
+    if (json.length > QUERY_RESULT_LIMIT) return jsonError("The result is too long.");
+    return json;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The call failed.";
+    return jsonError(message.replace(/\s+/g, " ").trim().slice(0, 300) || "The call failed.");
+  }
 }
 
 /** Rows from one SELECT. A result that would be cut short is an error. */
@@ -282,6 +343,20 @@ function schemaShapeError(verb: string): string {
   if (verb === "alter") return "Use ALTER TABLE.";
   if (verb === "drop") return "Use DROP TABLE or DROP INDEX.";
   return "Use CREATE TABLE or CREATE INDEX.";
+}
+
+function statementReturnsRows(statement: string): { ok: true } | { error: string } {
+  const tokens = tokenize(statement);
+  if ("error" in tokens) return tokens;
+  const verb = mainVerb(tokens.tokens);
+  if (verb === "replace") return { error: DB_CALL_STATEMENT };
+  let depth = 0;
+  for (const token of tokens.tokens) {
+    if (token.t === "punct" && token.v === "(") depth += 1;
+    else if (token.t === "punct" && token.v === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && token.t === "word" && token.v.toLowerCase() === "returning") return { ok: true };
+  }
+  return { error: "A change returns rows with RETURNING." };
 }
 
 function mainVerb(tokens: Token[]): string | null {

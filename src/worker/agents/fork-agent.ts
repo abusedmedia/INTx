@@ -14,7 +14,7 @@ export type ForkedAgent =
   | { agent: AgentRow; messages: ChatMessage[]; hasMore: boolean }
   | { error: string; status: 400 | 404 };
 
-/** A new agent owned by the person who forked. Triggers and the database call stay on the original. */
+/** A new agent owned by the person who forked. Triggers and the database calls stay on the original. */
 export async function forkAgentChat(
   env: Env,
   userId: string,

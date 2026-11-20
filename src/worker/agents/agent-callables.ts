@@ -1,16 +1,28 @@
 import { withReplyShape } from "../../response-model.ts";
+import { readAgentDbCalls } from "./agent-db-call-db.ts";
+import { readAgentAgentDbCalls, writeAgentAgentDbCalls } from "./agent-db-call-grants.ts";
+import type { AgentGrantInput } from "../apps/app-selection.ts";
 import { readAgentAgentSelection, writeAgentAgentSelection } from "../tools/tools-db.ts";
-import { DEFAULT_FUNCTION_PARAMETERS, type FunctionParameters } from "../triggers/triggers.ts";
+import {
+  DEFAULT_FUNCTION_PARAMETERS,
+  type FunctionParameters,
+} from "../triggers/triggers.ts";
 import type { FunctionTool } from "../triggers/triggers-db.ts";
 import { listAgentsForUser } from "./agents-db.ts";
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+export type AgentCallableCallChoice = {
+  name: string;
+  selected: boolean;
+};
 
 export type AgentCallableChoice = {
   id: string;
   name: string;
   selected: boolean;
   shared: boolean;
+  calls: AgentCallableCallChoice[];
 };
 
 /** Agents this owner can open, excluding the caller. */
@@ -23,34 +35,66 @@ export async function listAgentCallableChoices(
     listAgentsForUser(env, ownerId),
     readAgentAgentSelection(env, agentId),
   ]);
-  const selected = new Set(selection.configured ? selection.ids.filter((id) => id !== agentId) : []);
-  return agents
-    .filter((agent) => agent.id !== agentId)
-    .map((agent) => ({
+  const selectedIds = selection.configured ? selection.ids.filter((id) => id !== agentId) : [];
+  const selected = new Set(selectedIds);
+  const others = agents.filter((agent) => agent.id !== agentId);
+  const [dbCalls, granted] = await Promise.all([
+    Promise.all(others.map((agent) => readAgentDbCalls(env, agent.id))),
+    selection.configured
+      ? readAgentAgentDbCalls(env, agentId, selectedIds)
+      : Promise.resolve(new Map<string, string[]>()),
+  ]);
+  return others.map((agent, index) => {
+    const enabled = (dbCalls[index] ?? []).filter((call) => call.enabled);
+    const grantedNames = new Set(granted.get(agent.id) ?? []);
+    return {
       id: agent.id,
       name: agent.name,
       selected: selected.has(agent.id),
       shared: agent.role === "member",
-    }));
+      calls: enabled.map((call) => ({
+        name: call.name,
+        selected: selected.has(agent.id) && grantedNames.has(call.name),
+      })),
+    };
+  });
 }
 
 export async function saveAgentCallableChoices(
   env: Env,
   ownerId: string,
   agentId: string,
-  ids: string[],
+  grants: AgentGrantInput[],
 ): Promise<AgentCallableChoice[]> {
   const agents = await listAgentsForUser(env, ownerId);
   const allowed = new Set(agents.filter((agent) => agent.id !== agentId).map((agent) => agent.id));
-  const chosen: string[] = [];
-  for (const id of ids) {
-    if (allowed.has(id) && !chosen.includes(id)) chosen.push(id);
+  const chosen: AgentGrantInput[] = [];
+  for (const grant of grants) {
+    if (!allowed.has(grant.id) || chosen.some((item) => item.id === grant.id)) continue;
+    chosen.push(grant);
   }
-  await writeAgentAgentSelection(env, agentId, chosen);
+  const enabledByAgent = new Map(
+    await Promise.all(
+      chosen.map(async (grant) => {
+        const calls = await readAgentDbCalls(env, grant.id);
+        return [grant.id, new Set(calls.filter((call) => call.enabled).map((call) => call.name))] as const;
+      }),
+    ),
+  );
+  const normalized = chosen.map((grant) => ({
+    calleeId: grant.id,
+    calls: grant.calls.filter((name) => enabledByAgent.get(grant.id)?.has(name)),
+  }));
+  await writeAgentAgentSelection(
+    env,
+    agentId,
+    normalized.map((item) => item.calleeId),
+  );
+  await writeAgentAgentDbCalls(env, agentId, normalized);
   return listAgentCallableChoices(env, ownerId, agentId);
 }
 
-/** Selected callees as LLM tools for an agent turn. */
+/** Selected callees as LLM tools for an agent turn (plain language + granted DB calls). */
 export async function listSelectedAgentTools(
   env: Env,
   ownerId: string,
@@ -62,10 +106,15 @@ export async function listSelectedAgentTools(
   const hidden = new Set([...exceptAgentIds, agentId]);
   const agents = await listAgentsForUser(env, ownerId);
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  const calleeIds = selection.ids.filter((id) => !hidden.has(id) && byId.has(id));
+  const [granted, dbCalls] = await Promise.all([
+    readAgentAgentDbCalls(env, agentId, calleeIds),
+    Promise.all(calleeIds.map((id) => readAgentDbCalls(env, id))),
+  ]);
   const taken = new Set<string>();
   const tools: FunctionTool[] = [];
-  for (const calleeId of selection.ids) {
-    if (hidden.has(calleeId)) continue;
+  for (let index = 0; index < calleeIds.length; index += 1) {
+    const calleeId = calleeIds[index]!;
     const agent = byId.get(calleeId);
     if (!agent) continue;
     const name = uniqueName(slug(agent.name), agent.id, taken);
@@ -80,8 +129,49 @@ export async function listSelectedAgentTools(
       description,
       parameters: DEFAULT_FUNCTION_PARAMETERS satisfies FunctionParameters,
     });
+    const allowed = new Set(granted.get(calleeId) ?? []);
+    for (const call of dbCalls[index] ?? []) {
+      if (!call.enabled || !allowed.has(call.name)) continue;
+      const callToolName = uniqueName(slug(`${agent.name}_${call.name}`), `${agent.id}_${call.name}`, taken);
+      tools.push({
+        agentId: agent.id,
+        agentName: agent.name,
+        name: callToolName,
+        description: `Database call ${call.name} on ${agent.name}. Returns JSON matching that call's output. Does not start a model turn.`,
+        parameters: parametersFromInputSchema(call.inputSchema),
+        dbCallName: call.name,
+      });
+    }
   }
   return tools;
+}
+
+function parametersFromInputSchema(inputSchema: string): FunctionParameters {
+  try {
+    const parsed = JSON.parse(inputSchema) as {
+      type?: unknown;
+      properties?: Record<string, { type?: unknown; description?: unknown }>;
+      required?: unknown;
+    };
+    if (parsed.type !== "object" || !parsed.properties || typeof parsed.properties !== "object") {
+      return { type: "object", properties: {}, required: [] };
+    }
+    const properties: FunctionParameters["properties"] = {};
+    for (const [key, value] of Object.entries(parsed.properties)) {
+      if (!TOOL_NAME.test(key) && !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key)) continue;
+      const type = typeof value?.type === "string" ? value.type : "string";
+      properties[key] = {
+        type,
+        ...(typeof value?.description === "string" ? { description: value.description } : {}),
+      };
+    }
+    const required = Array.isArray(parsed.required)
+      ? parsed.required.filter((item): item is string => typeof item === "string" && item in properties)
+      : [];
+    return { type: "object", properties, required };
+  } catch {
+    return { type: "object", properties: {}, required: [] };
+  }
 }
 
 function slug(name: string): string {

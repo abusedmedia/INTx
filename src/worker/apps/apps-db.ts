@@ -782,9 +782,11 @@ export async function deleteApp(env: Env, ownerId: string, appId: string): Promi
   await env.DB.batch([
     env.DB.prepare("DELETE FROM app_records WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_tools WHERE app_id = ?").bind(appId),
+    env.DB.prepare("DELETE FROM app_agent_db_calls WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_agents WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_versions WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_messages WHERE app_id = ?").bind(appId),
+    env.DB.prepare("DELETE FROM app_database_agents WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM group_apps WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM apps WHERE id = ? AND owner_id = ?").bind(appId, ownerId),
   ]);

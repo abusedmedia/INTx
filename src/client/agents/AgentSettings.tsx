@@ -315,6 +315,8 @@ export function AgentTriggers({
   const [error, setError] = useState<string | null>(null);
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const [savedApi, setSavedApi] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [tested, setTested] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -346,7 +348,7 @@ export function AgentTriggers({
   }
 
   async function save() {
-    if (saving || !ready) return;
+    if (saving || testing || !ready) return;
     let apiResponseSchema = "";
     if (triggers.apiEnabled || schemaDraft.trim()) {
       const read = readApiResponseSchemaText(schemaDraft);
@@ -398,8 +400,29 @@ export function AgentTriggers({
     }
   }
 
+  async function testSchedule() {
+    if (testing || saving || !ready) return;
+    setTesting(true);
+    setError(null);
+    setTested(false);
+    try {
+      const response = await fetch(`/api/agents/${agentId}/schedule/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: triggers.scheduleInput }),
+      });
+      const body = await readJson<{ runId?: string }>(response);
+      if (!response.ok) throw new Error(body.error ?? "The schedule could not start.");
+      setTested(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The schedule could not start.");
+    } finally {
+      setTesting(false);
+    }
+  }
+
   async function rotateToken() {
-    if (rotating || saving) return;
+    if (rotating || saving || testing) return;
     setRotating(true);
     setError(null);
     try {
@@ -440,14 +463,27 @@ export function AgentTriggers({
                 />
                 <Textarea
                   label="Input"
-                  description='Optional. An empty input is sent as "Scheduled run."'
+                  description='Optional. Test runs this input now, the same way a schedule does. An empty input is sent as "Scheduled run." Save stores it for the cron.'
                   autosize
                   minRows={2}
                   maxRows={6}
                   value={triggers.scheduleInput}
-                  disabled={saving}
-                  onChange={(event) => patchTriggers({ scheduleInput: event.currentTarget.value })}
+                  disabled={saving || testing}
+                  onChange={(event) => {
+                    setTested(false);
+                    patchTriggers({ scheduleInput: event.currentTarget.value });
+                  }}
                 />
+                <Group justify="flex-start">
+                  <Button variant="default" loading={testing} disabled={saving} onClick={() => void testSchedule()}>
+                    Test
+                  </Button>
+                </Group>
+                {tested ? (
+                  <Text size="sm" c="dimmed">
+                    The run is in this chat.
+                  </Text>
+                ) : null}
               </Stack>
             ) : null}
 
@@ -545,7 +581,7 @@ export function AgentTriggers({
           </Text>
         ) : null}
         <Group justify="flex-end">
-          <Button loading={saving} disabled={!ready} onClick={() => void save()}>
+          <Button loading={saving} disabled={!ready || testing} onClick={() => void save()}>
             Save
           </Button>
         </Group>

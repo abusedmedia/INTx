@@ -20,6 +20,7 @@ export function buildAgentSystemPrompt(
   storeSchema?: string | null,
   choices = true,
   replyMode: AgentReplyMode = jsonSchema ? "json" : "widget",
+  databaseCalls = false,
 ): string {
   const parts = [instructions.trim() || FALLBACK_INSTRUCTIONS];
   const listed = tools.flatMap((tool) => toolLine(tool));
@@ -35,6 +36,12 @@ export function buildAgentSystemPrompt(
   const interfaceBlock = mode === "widget" ? interfaces.trim() : "";
   if (interfaceBlock) parts.push("", interfaceBlock);
   if (storeSchema !== undefined) parts.push("", storePrompt(storeSchema));
+  if (databaseCalls && mode === "widget") {
+    parts.push(
+      "",
+      "When the person asks to expose this agent's database for apps, or to add named database calls, the reply is a database proposal and nothing else. Do not create the table with agent_schema in that turn. The proposal is {\"type\":\"database\",\"content\":{\"name\":\"this agent's name\",\"instructions\":\"what the records are\",\"statement\":\"CREATE TABLE places (name TEXT)\",\"calls\":[{\"name\":\"list\",\"inputSchema\":\"{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{}}\",\"outputSchema\":\"{\\\"type\\\":\\\"array\\\",\\\"items\\\":{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"name\\\":{\\\"type\\\":\\\"string\\\"}},\\\"required\\\":[\\\"name\\\"]}}\",\"statement\":\"SELECT name FROM places\",\"params\":[]}]}}. name is this agent's name, at most 80 characters. instructions describe the records. statement is one CREATE TABLE. Each call has name, inputSchema, outputSchema, statement, and params. A call statement is one SELECT, or one INSERT, UPDATE, or DELETE that uses RETURNING. Confirm saves the table and the calls. Do not claim the calls are saved until they confirm.",
+    );
+  }
   const reply =
     mode === "json" && jsonSchema
       ? jsonSchemaPrompt(jsonSchema)

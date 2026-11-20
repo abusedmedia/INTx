@@ -30,6 +30,8 @@ export type TurnRequest = {
   replaceMessageId?: string;
   /** Text pastes stored beside the chat message. The note may be empty when this list is set. */
   documents?: DocumentDraft[];
+  /** A schedule test uses `input` instead of the saved schedule input. */
+  scheduleTest?: boolean;
 };
 
 export type TurnStart = {
@@ -54,6 +56,7 @@ export async function openTurn(
     chatUserId?: string;
     launcherUserId?: string;
     allowEmptyInput?: boolean;
+    scheduleTest?: boolean;
   },
 ): Promise<{ ok: true; runId: string; input: string } | { ok: false; reason?: string; skipped?: boolean }> {
   const agent = await getAgentById(env, args.agentId);
@@ -62,6 +65,7 @@ export async function openTurn(
   const settings = await readTriggers(env, args.agentId);
   const resolved = resolveTurnInput(args.trigger, settings, args.input, {
     allowEmpty: Boolean(args.allowEmptyInput),
+    scheduleTest: args.scheduleTest,
   });
   if ("skip" in resolved) return { ok: false, skipped: true };
   if ("error" in resolved) return { ok: false, reason: resolved.error };

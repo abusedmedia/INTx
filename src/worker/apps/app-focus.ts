@@ -1,5 +1,6 @@
 import { getCodeApp } from "../../apps/index.ts";
-import { readAgentDbCall } from "../agents/agent-db-call-db";
+import { readAgentDbCalls } from "../agents/agent-db-call-db";
+import { readAppAgentDbCalls, writeAppAgentDbCalls } from "../agents/agent-db-call-grants";
 import { selectConfiguredAgents } from "../agents/agent-functions";
 import { listAgentsForUser, type VisibleAgent } from "../agents/agents-db";
 import { getToolPlugin } from "../../tools/index.ts";
@@ -8,6 +9,7 @@ import { isToolEnabled, selectAgentTools, toolPickerClosed } from "../../tools/s
 import type { ToolPlugin } from "../../tools/types.ts";
 import { expandMcpServers, loadToolCatalog } from "../tools/tools";
 import { readTriggers } from "../triggers/triggers-db";
+import type { AgentGrantInput } from "./app-selection";
 import {
   openInterface,
   readCodeAppFocus,
@@ -19,10 +21,15 @@ import {
   writeAppTools,
 } from "./apps-db";
 
+export type FocusDbCall = {
+  name: string;
+  inputSchema: string;
+  outputSchema: string;
+};
+
 export type FocusAgent = VisibleAgent & {
   apiResponseSchema: string;
-  dbInputSchema: string;
-  dbOutputSchema: string;
+  dbCalls: FocusDbCall[];
 };
 
 export type InterfaceToolChoice = {
@@ -32,18 +39,30 @@ export type InterfaceToolChoice = {
   selected: boolean;
 };
 
+export type InterfaceAgentCallChoice = {
+  name: string;
+  selected: boolean;
+};
+
 export type InterfaceAgentChoice = {
   id: string;
   name: string;
   selected: boolean;
   shared: boolean;
+  calls: InterfaceAgentCallChoice[];
 };
 
 export async function interfaceFocus(
   env: Env,
   userId: string,
   appId: string,
-): Promise<{ tools: ToolPlugin[]; agents: FocusAgent[]; ownerId: string } | null> {
+): Promise<{
+  tools: ToolPlugin[];
+  agents: FocusAgent[];
+  databaseAgentIds: string[];
+  databaseCalls: Map<string, string[]>;
+  ownerId: string;
+} | null> {
   const opened = await openInterface(env, userId, appId);
   if (!opened || !("record" in opened)) return null;
   const [catalog, agents, focus] = await Promise.all([
@@ -64,22 +83,32 @@ export async function interfaceFocus(
     focus?.agentIds ?? [],
     (agent) => agent.id,
   );
-  const [triggerRows, dbCalls] = await Promise.all([
+  const agentIds = callable.map((agent) => agent.id);
+  const [triggerRows, dbCalls, grantedCalls] = await Promise.all([
     Promise.all(callable.map((agent) => readTriggers(env, agent.id))),
-    Promise.all(callable.map((agent) => readAgentDbCall(env, agent.id))),
+    Promise.all(callable.map((agent) => readAgentDbCalls(env, agent.id))),
+    focus?.agentsConfigured ? readAppAgentDbCalls(env, appId, agentIds) : Promise.resolve(new Map<string, string[]>()),
   ]);
   return {
     tools,
     agents: callable.map((agent, index) => {
       const triggers = triggerRows[index]!;
-      const database = dbCalls[index]!;
+      const database = dbCalls[index] ?? [];
+      const allowed = new Set(grantedCalls.get(agent.id) ?? []);
       return {
         ...agent,
         apiResponseSchema: triggers.apiEnabled ? triggers.apiResponseSchema : "",
-        dbInputSchema: database.enabled ? database.inputSchema : "",
-        dbOutputSchema: database.enabled ? database.outputSchema : "",
+        dbCalls: database
+          .filter((call) => call.enabled && call.outputSchema.trim() && allowed.has(call.name))
+          .map((call) => ({
+            name: call.name,
+            inputSchema: call.inputSchema,
+            outputSchema: call.outputSchema,
+          })),
       };
     }),
+    databaseAgentIds: focus?.agentsConfigured ? focus.agentIds : [],
+    databaseCalls: grantedCalls,
     ownerId: opened.ownerId,
   };
 }
@@ -156,37 +185,65 @@ export async function interfaceAgentChoices(
     listAgentsForUser(env, userId),
     found.code ? readCodeAppFocus(env, appId) : readAppFocus(env, appId),
   ]);
-  const selected = new Set(
-    selectConfiguredAgents(
-      agents,
-      focus?.agentsConfigured ?? false,
-      focus?.agentIds ?? [],
-      (agent) => agent.id,
-    ).map((agent) => agent.id),
-  );
-  return agents.map((agent) => ({
-    id: agent.id,
-    name: agent.name,
-    selected: selected.has(agent.id),
-    shared: agent.role === "member",
-  }));
+  const selectedIds = selectConfiguredAgents(
+    agents,
+    focus?.agentsConfigured ?? false,
+    focus?.agentIds ?? [],
+    (agent) => agent.id,
+  ).map((agent) => agent.id);
+  const selected = new Set(selectedIds);
+  const [dbCalls, granted] = await Promise.all([
+    Promise.all(agents.map((agent) => readAgentDbCalls(env, agent.id))),
+    focus?.agentsConfigured
+      ? readAppAgentDbCalls(env, appId, selectedIds)
+      : Promise.resolve(new Map<string, string[]>()),
+  ]);
+  return agents.map((agent, index) => {
+    const enabled = (dbCalls[index] ?? []).filter((call) => call.enabled);
+    const grantedNames = new Set(granted.get(agent.id) ?? []);
+    return {
+      id: agent.id,
+      name: agent.name,
+      selected: selected.has(agent.id),
+      shared: agent.role === "member",
+      calls: enabled.map((call) => ({
+        name: call.name,
+        selected: selected.has(agent.id) && grantedNames.has(call.name),
+      })),
+    };
+  });
 }
 
 export async function saveInterfaceAgentChoices(
   env: Env,
   userId: string,
   appId: string,
-  ids: string[],
+  grants: AgentGrantInput[],
 ): Promise<InterfaceAgentChoice[] | null> {
   const found = await focusFor(env, userId, appId);
   if (!found) return null;
   const agents = await listAgentsForUser(env, userId);
   const allowed = new Set(agents.map((agent) => agent.id));
-  const chosen: string[] = [];
-  for (const id of ids) {
-    if (allowed.has(id) && !chosen.includes(id)) chosen.push(id);
+  const chosen: AgentGrantInput[] = [];
+  for (const grant of grants) {
+    if (!allowed.has(grant.id) || chosen.some((item) => item.id === grant.id)) continue;
+    chosen.push(grant);
   }
-  if (found.code) await writeCodeAppAgents(env, appId, chosen);
-  else await writeAppAgents(env, appId, chosen);
+  const enabledByAgent = new Map(
+    await Promise.all(
+      chosen.map(async (grant) => {
+        const calls = await readAgentDbCalls(env, grant.id);
+        return [grant.id, new Set(calls.filter((call) => call.enabled).map((call) => call.name))] as const;
+      }),
+    ),
+  );
+  const normalized = chosen.map((grant) => ({
+    agentId: grant.id,
+    calls: grant.calls.filter((name) => enabledByAgent.get(grant.id)?.has(name)),
+  }));
+  const ids = normalized.map((item) => item.agentId);
+  if (found.code) await writeCodeAppAgents(env, appId, ids);
+  else await writeAppAgents(env, appId, ids);
+  await writeAppAgentDbCalls(env, appId, normalized);
   return interfaceAgentChoices(env, userId, appId);
 }

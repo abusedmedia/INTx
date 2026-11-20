@@ -8,8 +8,9 @@ import {
   saveInterfaceToolChoices,
 } from "./app-focus";
 import { compileInterfaceSource } from "./app-compile";
+import { confirmDatabaseProposal } from "./app-database";
 import { reviseApp } from "./app-generate";
-import { readChoiceKeys } from "./app-selection";
+import { readAgentGrants, readChoiceKeys } from "./app-selection";
 import { editMessageId } from "../chat/edit-message.ts";
 import { getCodeApp } from "../../apps/index.ts";
 import { userIsAdmin } from "../auth/auth";
@@ -246,10 +247,10 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   app.put("/api/apps/:appId/agents", async (c) => {
     const locked = codeAppConfigure(c.env, c.get("user").email, c.req.param("appId"));
     if (locked) return c.json({ error: locked.error }, locked.status);
-    const body = await c.req.json<{ ids?: unknown }>();
-    const ids = readChoiceKeys(body.ids);
-    if (!ids) return c.json({ error: "Choose agents you can open." }, 400);
-    const agents = await saveInterfaceAgentChoices(c.env, c.get("user").id, c.req.param("appId"), ids);
+    const body = await c.req.json<{ agents?: unknown }>();
+    const grants = readAgentGrants(body.agents);
+    if (!grants) return c.json({ error: "Choose agents you can open." }, 400);
+    const agents = await saveInterfaceAgentChoices(c.env, c.get("user").id, c.req.param("appId"), grants);
     if (!agents) return c.json({ error: "App not found." }, 404);
     return c.json({ agents });
   });
@@ -259,6 +260,21 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     if (!opened) return c.json({ error: "App not found." }, 404);
     if ("error" in opened) return c.json({ error: opened.error }, 400);
     return c.json(await interfaceTurnBody(c.env, opened.record, opened));
+  });
+
+  app.post("/api/apps/:appId/database-agent", async (c) => {
+    if (shipsWithDeployment(c.req.param("appId"))) {
+      return c.json({ error: "This app ships with the deployment." }, 400);
+    }
+    const user = c.get("user");
+    const appId = c.req.param("appId");
+    const current = await readApp(c.env, user.id, appId);
+    if (!current) return c.json({ error: "App not found." }, 404);
+    const body = await c.req.json<{ messageId?: unknown }>().catch(() => null);
+    const messageId = body && typeof body.messageId === "string" ? body.messageId : "";
+    const created = await confirmDatabaseProposal(c.env, user.id, appId, messageId);
+    if (failure(created)) return c.json({ error: created.error }, 400);
+    return c.json(created);
   });
 
   app.post("/api/apps/:appId/messages", async (c) => {

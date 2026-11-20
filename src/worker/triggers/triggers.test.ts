@@ -116,6 +116,7 @@ test("treats the agent run routes as bearer-token calls", () => {
   assert.equal(isAgentRunRequest("GET", "/api/agents/abc/runs/run-1"), true);
   assert.equal(isAgentRunRequest("GET", "/api/agents/abc/run"), false);
   assert.equal(isAgentRunRequest("POST", "/api/agents/abc/messages"), false);
+  assert.equal(isAgentRunRequest("POST", "/api/agents/abc/schedule/test"), false);
   assert.equal(isAgentRunRequest("POST", "/api/agents/abc/runs/run-1"), false);
 });
 

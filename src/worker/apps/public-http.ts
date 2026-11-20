@@ -21,6 +21,7 @@ export function mountPublicAppRoutes(app: Hono<AppEnv>): void {
     const result = await callFromApp(c.env, opened.ownerId, opened.appId, body, {
       storeUserId: "",
       launcherUserId: "",
+      database: false,
     });
     if (failure(result)) {
       if (result.error === "App not found.") return c.json({ error: "This page is not available." }, 404);

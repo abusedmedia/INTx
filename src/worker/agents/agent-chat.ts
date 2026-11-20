@@ -173,6 +173,20 @@ export function chatHasId(sql: StoreSql, id: string): boolean {
   return sql.exec(`SELECT 1 AS found FROM ${CHAT_TABLE} WHERE id = ? LIMIT 1`, id).toArray().length > 0;
 }
 
+export function readChatRow(sql: StoreSql, id: string): AgentChatRow | null {
+  ensureChatSchema(sql);
+  const trimmed = id.trim();
+  if (!trimmed || trimmed.length > MAX_ID) return null;
+  const row = sql
+    .exec(
+      `SELECT id, role, content, created_at, steps_json, thought FROM ${CHAT_TABLE} WHERE id = ? LIMIT 1`,
+      trimmed,
+    )
+    .toArray()[0];
+  if (!row) return null;
+  return readRow(row)[0] ?? null;
+}
+
 function markChatImported(sql: StoreSql): void {
   sql
     .exec(

@@ -1,8 +1,9 @@
-import { bindDbPayload, shapeDbRows } from "../agents/agent-db-call";
-import { readAgentDbCall } from "../agents/agent-db-call-db";
+import { selectAgentDbCall } from "../agents/agent-db-call";
+import { readAgentDbCalls } from "../agents/agent-db-call-db";
+import { runAgentDbContract } from "../agents/agent-db-run";
 import { waitForRun } from "../agents/agent-run";
-import { queryAgentStore, startAgentTurn } from "../agents/agent-stub";
-import { getAgentAccess } from "../agents/agents-db";
+import { startAgentTurn } from "../agents/agent-stub";
+import { getAgentAccess, getAgentById } from "../agents/agents-db";
 import { readAppCall } from "./app-call-input";
 import { interfaceFocus } from "./app-focus";
 import { INTERFACE_STORE_KEY, runStore } from "./app-store";
@@ -17,7 +18,7 @@ export async function callFromApp(
   userId: string,
   appId: string,
   value: unknown,
-  actor?: { storeUserId: string; launcherUserId: string },
+  actor?: { storeUserId: string; launcherUserId: string; database?: boolean },
 ): Promise<{ result: string } | { error: string }> {
   const storeUserId = actor?.storeUserId ?? userId;
   const launcherUserId = actor?.launcherUserId ?? userId;
@@ -43,24 +44,29 @@ export async function callFromApp(
       return { error: message.slice(0, 2000) };
     }
   }
+  if (call.kind === "agent-db") {
+    if (actor?.database === false) return { error: "This page cannot call a database." };
+    if (!focus.databaseAgentIds.includes(call.agentId)) {
+      return { error: "This app cannot call that agent." };
+    }
+    const granted = focus.databaseCalls.get(call.agentId) ?? [];
+    if (call.name) {
+      if (!granted.includes(call.name)) return { error: "This app cannot call that database call." };
+    } else if (granted.length !== 1) {
+      return { error: granted.length === 0 ? "This app cannot call that database call." : "Name the database call." };
+    }
+    const owner = await getAgentById(env, call.agentId);
+    if (!owner) return { error: "Agent not found." };
+    const contract = selectAgentDbCall(await readAgentDbCalls(env, call.agentId), call.name || granted[0]!);
+    if ("error" in contract) return contract;
+    if (!granted.includes(contract.name)) return { error: "This app cannot call that database call." };
+    return runAgentDbContract(env, owner.owner_id, owner.id, contract, call.args);
+  }
   if (!focus.agents.some((agent) => agent.id === call.agentId)) {
     return { error: "This app cannot call that agent." };
   }
   const access = await getAgentAccess(env, userId, call.agentId);
   if (!access) return { error: "Agent not found." };
-  if (call.kind === "agent-db") {
-    const contract = await readAgentDbCall(env, call.agentId);
-    if (!contract.enabled) return { error: "This agent does not accept database calls." };
-    const bound = bindDbPayload(contract, call.args);
-    if ("error" in bound) return bound;
-    const queried = await queryAgentStore(env, access.ownerId, access.agent.id, contract.statement, bound.params);
-    if ("error" in queried) return queried;
-    const shaped = shapeDbRows(contract.outputSchema, queried.rows);
-    if ("error" in shaped) return shaped;
-    const result = JSON.stringify(shaped.value);
-    if (result.length > MAX_RESULT) return { error: "The result is too long." };
-    return { result };
-  }
   try {
     const started = await startAgentTurn(env, access.ownerId, access.agent.id, {
       trigger: "app",

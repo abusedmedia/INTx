@@ -46,6 +46,36 @@ test("reads a short reply and keeps the component beside it", () => {
   assert.equal(interfaceChatReply("I cannot do that.").input, null);
 });
 
+test("stores a database proposal as the reply and leaves the page unchanged", () => {
+  const widget = {
+    type: "database",
+    content: {
+      name: "Places",
+      instructions: "Keep a list of places.",
+      statement: "CREATE TABLE places (name TEXT)",
+      calls: [
+        {
+          name: "list",
+          inputSchema: '{"type":"object","properties":{}}',
+          outputSchema:
+            '{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}',
+          statement: "SELECT name FROM places",
+          params: [],
+        },
+      ],
+    },
+  };
+  const turned = interfaceChatReply(`Use a database.\n${JSON.stringify(widget)}`);
+  assert.equal(turned.source, "");
+  assert.equal(turned.input, null);
+  const stored = JSON.parse(turned.reply) as { type: string; content: { calls: { name: string }[] } };
+  assert.equal(stored.type, "database");
+  assert.equal(stored.content.calls[0]?.name, "list");
+  const invalid = interfaceChatReply(JSON.stringify({ type: "database", content: { name: "Places" } }));
+  assert.equal(invalid.source, "");
+  assert.match(invalid.reply, /Name the agent|instructions|CREATE TABLE|database/);
+});
+
 test("stores a selection widget as the reply and leaves the page unchanged", () => {
   const widget = {
     type: "selection",
@@ -176,8 +206,14 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /Compare the raw string to "null"/);
   assert.match(prompt, /intx\.callAgent/);
   assert.match(prompt, /input is a string/);
-  assert.match(prompt, /intx\.callAgentDb/);
+  assert.match(prompt, /intx\.callAgentDb\(agentId, name, payload\)/);
   assert.match(prompt, /does not start a model turn/);
+  assert.match(prompt, /collection of records/);
+  assert.match(prompt, /"type":"database"/);
+  assert.match(prompt, /already names one or more agents with database calls/);
+  assert.match(prompt, /Create a new agent/);
+  assert.match(prompt, /agentId set to that agent's id/);
+  assert.match(prompt, /save one small value/);
   assert.match(prompt, /call JSON\.parse before reading a field/);
   assert.match(prompt, /intx\.input is the object sent with this page, or null/);
   assert.match(prompt, /the reply is a selection widget or a select widget and nothing else/);

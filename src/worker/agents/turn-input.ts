@@ -12,11 +12,11 @@ export function resolveTurnInput(
   trigger: TurnTrigger,
   settings: TriggerSettings,
   rawInput: string,
-  options: { allowEmpty?: boolean } = {},
+  options: { allowEmpty?: boolean; scheduleTest?: boolean } = {},
 ): { input: string } | { skip: true } | { error: string } {
   if (trigger === "schedule") {
-    if (!settings.scheduleEnabled) return { skip: true };
-    const input = settings.scheduleInput.trim() || "Scheduled run.";
+    if (!settings.scheduleEnabled && !options.scheduleTest) return { skip: true };
+    const input = (options.scheduleTest ? rawInput : settings.scheduleInput).trim() || "Scheduled run.";
     if (input.length > MAX_TRIGGER_INPUT) {
       return { error: `Write an input of ${MAX_TRIGGER_INPUT} characters or fewer.` };
     }

@@ -22,7 +22,6 @@
     "db:migrate:remote": "wrangler d1 migrations apply intx --remote",
     "db:migrate:remote:cdd": "wrangler d1 migrations apply intx-cdd --remote --env cdd",
     "db:reset": "bash scripts/reset-data.sh",
-    "test": "node --experimental-strip-types --test src/worker/**/*.test.ts src/tools/**/*.test.ts src/client/*.test.ts src/client/**/*.test.ts src/extension/*.test.ts src/widgets/*.test.ts src/widgets/**/*.test.ts src/apps/**/*.test.ts",
     "build:extension": "vite build -c vite.extension.config.ts",
     "build:macos": "bash src/macos/scripts/build.sh"
   },

@@ -45,7 +45,11 @@ type RuntimeGlobals = typeof globalThis & {
     readonly input: Record<string, unknown> | null;
     callTool: (name: string, args?: Record<string, unknown>) => Promise<string>;
     callAgent: (agentId: string, input: string) => Promise<string>;
-    callAgentDb: (agentId: string, payload?: Record<string, unknown>) => Promise<string>;
+    callAgentDb: (
+      agentId: string,
+      nameOrPayload?: string | Record<string, unknown>,
+      payload?: Record<string, unknown>,
+    ) => Promise<string>;
     Selection: typeof SelectionWidget;
     Select: typeof SelectWidget;
   };
@@ -155,8 +159,15 @@ runtime.intx = {
           : JSON.stringify(input);
     return callParent({ kind: INTX_CALL_AGENT, agentId, input: text });
   },
-  callAgentDb(agentId, payload) {
-    return callParent({ kind: INTX_CALL_AGENT_DB, agentId, args: payload as Record<string, unknown> });
+  callAgentDb(agentId, nameOrPayload, payload) {
+    if (typeof nameOrPayload === "string") {
+      return callParent({ kind: INTX_CALL_AGENT_DB, agentId, name: nameOrPayload, args: payload ?? {} });
+    }
+    return callParent({
+      kind: INTX_CALL_AGENT_DB,
+      agentId,
+      args: (nameOrPayload ?? {}) as Record<string, unknown>,
+    });
   },
   Selection: SelectionWidget,
   Select: SelectWidget,

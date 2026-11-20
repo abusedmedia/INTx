@@ -4,8 +4,10 @@ import { mountAppRoutes } from "./apps/apps-http";
 import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
 import { parseAdminEmails } from "./auth/admins";
-import { readAgentDbCall, writeAgentDbCall } from "./agents/agent-db-call-db";
-import { readAgentDbCallInput } from "./agents/agent-db-call";
+import { readAgentDbCalls, writeAgentDbCalls } from "./agents/agent-db-call-db";
+import { readAgentDbCallInput, readAgentDbCallsInput } from "./agents/agent-db-call";
+import { confirmAgentDatabaseProposal } from "./agents/agent-database-confirm";
+import { runAgentDbContract } from "./agents/agent-db-run";
 import { deleteOwnedAgent, ensureAgentChat, startAgentTurn } from "./agents/agent-stub";
 import { agentIsRunning, readChatActivity, readRun } from "./activities/runs-db";
 import {
@@ -48,6 +50,7 @@ import {
 import { forkAgentChat } from "./agents/fork-agent";
 import { listAgentCallableChoices, saveAgentCallableChoices } from "./agents/agent-callables";
 import { replyAgentInstructionsAssist } from "./agents/agent-prompt-assist";
+import { readAgentGrants } from "./apps/app-selection";
 import { transcribeAudio } from "./chat/dictate";
 import {
   openNovaDictationSocket,
@@ -369,11 +372,10 @@ app.put("/api/agents/:agentId/agents", async (c) => {
   const agentId = c.req.param("agentId");
   const agent = await getAgentForOwner(c.env, user.id, agentId);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
-  const body = await c.req.json<{ ids?: unknown }>();
-  if (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== "string")) {
-    return c.json({ error: "Choose agents from the open list." }, 400);
-  }
-  return c.json({ agents: await saveAgentCallableChoices(c.env, user.id, agentId, body.ids) });
+  const body = await c.req.json<{ agents?: unknown }>();
+  const grants = readAgentGrants(body.agents);
+  if (!grants) return c.json({ error: "Choose agents from the open list." }, 400);
+  return c.json({ agents: await saveAgentCallableChoices(c.env, user.id, agentId, grants) });
 });
 
 app.get("/api/agents/:agentId/database", async (c) => {
@@ -381,7 +383,7 @@ app.get("/api/agents/:agentId/database", async (c) => {
   const agentId = c.req.param("agentId");
   const agent = await getAgentForOwner(c.env, user.id, agentId);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
-  return c.json({ database: await readAgentDbCall(c.env, agentId) });
+  return c.json({ database: await readAgentDbCalls(c.env, agentId) });
 });
 
 app.put("/api/agents/:agentId/database", async (c) => {
@@ -390,10 +392,56 @@ app.put("/api/agents/:agentId/database", async (c) => {
   const agent = await getAgentForOwner(c.env, user.id, agentId);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
   const body = await c.req.json().catch(() => null);
-  const read = readAgentDbCallInput(body);
+  const read = readAgentDbCallsInput(body);
   if ("error" in read) return c.json({ error: read.error }, 400);
-  await writeAgentDbCall(c.env, agentId, read.call);
-  return c.json({ database: read.call });
+  await writeAgentDbCalls(c.env, agentId, read.calls);
+  return c.json({ database: read.calls });
+});
+
+app.post("/api/agents/:agentId/database/test", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return c.json({ error: "Send the database call and the input." }, 400);
+  }
+  const record = body as Record<string, unknown>;
+  const read = readAgentDbCallInput({
+    name: typeof record.name === "string" ? record.name : "",
+    enabled: true,
+    inputSchema: record.inputSchema,
+    outputSchema: record.outputSchema,
+    statement: typeof record.statement === "string" ? record.statement : "",
+    params: Array.isArray(record.params) ? record.params : [],
+  });
+  if ("error" in read) return c.json({ error: read.error }, 400);
+  const input = record.input === undefined ? {} : record.input;
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return c.json({ error: "The database input must be an object." }, 400);
+  }
+  const ran = await runAgentDbContract(
+    c.env,
+    user.id,
+    agentId,
+    read.call,
+    input as Record<string, unknown>,
+  );
+  if ("error" in ran) return c.json({ error: ran.error }, 400);
+  return c.json({ output: ran.result });
+});
+
+app.post("/api/agents/:agentId/database-proposal", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json<{ messageId?: unknown }>().catch(() => null);
+  const messageId = body && typeof body.messageId === "string" ? body.messageId : "";
+  const saved = await confirmAgentDatabaseProposal(c.env, user.id, agentId, messageId);
+  if ("error" in saved) return c.json({ error: saved.error }, 400);
+  return c.json(saved);
 });
 
 app.get("/api/agents/:agentId/triggers", async (c) => {
@@ -423,6 +471,38 @@ app.put("/api/agents/:agentId/triggers", async (c) => {
     );
   }
   return c.json(saved);
+});
+
+app.post("/api/agents/:agentId/schedule/test", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || typeof (body as { input?: unknown }).input !== "string") {
+    return c.json({ error: "Send the schedule input as text." }, 400);
+  }
+  const input = (body as { input: string }).input;
+  if (input.trim().length > MAX_TRIGGER_INPUT) {
+    return c.json({ error: `Write an input of ${MAX_TRIGGER_INPUT} characters or fewer.` }, 400);
+  }
+  const started = await startAgentTurn(c.env, user.id, agentId, {
+    trigger: "schedule",
+    input,
+    visited: [],
+    scheduleTest: true,
+  });
+  if (!started.started) {
+    const status = started.reason === "This agent is already running." ? 409 : 400;
+    return c.json(
+      {
+        error: started.reason ?? "The run did not start.",
+        ...(started.runId ? { runId: started.runId } : {}),
+      },
+      status,
+    );
+  }
+  return c.json({ runId: started.runId, status: "running" }, 202);
 });
 
 app.post("/api/agents/:agentId/api-token", async (c) => {

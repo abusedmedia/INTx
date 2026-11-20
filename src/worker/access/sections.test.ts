@@ -65,6 +65,7 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("DELETE", "/api/agents/abc/messages"), null);
   assert.equal(editSection("POST", "/api/agents/abc/fork"), null);
   assert.equal(editSection("POST", "/api/agents/abc/run"), null);
+  assert.equal(editSection("POST", "/api/agents/abc/schedule/test"), null);
   assert.equal(editSection("POST", "/api/agents/abc/stop"), null);
   assert.equal(editSection("POST", "/api/apps/abc/messages"), "apps");
   assert.equal(editSection("POST", "/api/apps/abc/versions/v1/restore"), "apps");
@@ -108,6 +109,7 @@ test("a request maps to the section it opens", () => {
   assert.equal(sectionForPath("POST", "/api/agents"), "agents");
   assert.equal(sectionForPath("POST", "/api/agents/abc/fork"), "agents");
   assert.equal(sectionForPath("POST", "/api/agents/abc/run"), null);
+  assert.equal(sectionForPath("POST", "/api/agents/abc/schedule/test"), "agents");
   assert.equal(sectionForPath("GET", "/api/agents/abc/runs/run-1"), null);
   assert.equal(sectionForPath("POST", "/api/tools/add_numbers/run"), null);
   assert.equal(sectionForPath("PUT", "/api/admin/tools"), "tools");

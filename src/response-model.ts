@@ -181,18 +181,24 @@ export function agentCatalogLine(agent: {
   id: string;
   name: string;
   apiResponseSchema?: string;
-  dbInputSchema?: string;
-  dbOutputSchema?: string;
+  dbCalls?: { name: string; inputSchema: string; outputSchema: string }[];
 }): string {
   const name = agent.name.replace(/\s+/g, " ").trim().slice(0, 80);
   const schema = parseApiResponseSchema(agent.apiResponseSchema);
   const reply = schema
     ? `${agent.id} (${name}). JSON reply: ${clipCatalogSchema(JSON.stringify(schema))}.`
     : `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`;
-  const input = agent.dbInputSchema?.trim() ?? "";
-  const output = agent.dbOutputSchema?.trim() ?? "";
-  if (!input || !output) return reply;
-  return `${reply} Database input: ${clipCatalogSchema(input)}. Database output: ${clipCatalogSchema(output)}.`;
+  const calls = (agent.dbCalls ?? []).filter((call) => call.outputSchema.trim());
+  if (calls.length === 0) return reply;
+  const listed = calls
+    .map((call) => {
+      const input = call.inputSchema.trim();
+      const output = clipCatalogSchema(call.outputSchema);
+      const fields = `Input: ${input ? clipCatalogSchema(input) : "{}"}. Output: ${output}.`;
+      return call.name ? `Database call ${call.name}. ${fields}` : `Database input: ${input ? clipCatalogSchema(input) : "{}"}. Database output: ${output}.`;
+    })
+    .join(" ");
+  return `${reply} ${listed}`;
 }
 
 function clipCatalogSchema(listed: string): string {

@@ -61,15 +61,26 @@ test("reads an agent call when the id and the input fit", () => {
 });
 
 test("reads a database call as an object and leaves an agent call as text", () => {
+  assert.deepEqual(readAppCall({ kind: "agent-db", agentId: "abc-123", name: "list", args: { city: "Ada" } }), {
+    kind: "agent-db",
+    agentId: "abc-123",
+    name: "list",
+    args: { city: "Ada" },
+  });
   assert.deepEqual(readAppCall({ kind: "agent-db", agentId: "abc-123", args: { city: "Ada" } }), {
     kind: "agent-db",
     agentId: "abc-123",
+    name: "",
     args: { city: "Ada" },
   });
   assert.deepEqual(readAppCall({ kind: "agent-db", agentId: "abc-123" }), {
     kind: "agent-db",
     agentId: "abc-123",
+    name: "",
     args: {},
+  });
+  assert.deepEqual(readAppCall({ kind: "agent-db", agentId: "abc-123", name: "has space" }), {
+    error: "Name the database call.",
   });
   assert.deepEqual(readAppCall({ kind: "agent-db", agentId: "abc-123", args: ["Ada"] }), {
     error: "The database input must be an object.",

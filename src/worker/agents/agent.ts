@@ -7,6 +7,7 @@ import {
   insertChatRows,
   listChatPage,
   listChatRows,
+  readChatRow,
   type AgentChatRow,
 } from "./agent-chat";
 import {
@@ -21,7 +22,14 @@ import {
   type DocumentDraft,
 } from "./agent-documents.ts";
 import { parseAgentObjectName } from "./agent-name";
-import { readOwnedSchema, runOwnedQuery, runOwnedStatement, type AgentSqlValue, type StoreKind } from "./agent-store";
+import {
+  readOwnedSchema,
+  runOwnedQuery,
+  runOwnedReturning,
+  runOwnedStatement,
+  type AgentSqlValue,
+  type StoreKind,
+} from "./agent-store";
 import { adoptLegacyChat } from "../chat/chat-store";
 import { cutAtUserMessage } from "../chat/edit-message.ts";
 import { openTurn, recordTurnInput, saveTurnResult, type TurnRequest, type TurnStart } from "./agent-turn";
@@ -72,6 +80,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
       chatUserId: request.chatUserId,
       launcherUserId: request.launcherUserId,
       allowEmptyInput: Boolean(request.documents && request.documents.length > 0),
+      scheduleTest: request.scheduleTest,
     });
     if (!opened.ok) {
       return {
@@ -185,6 +194,13 @@ export class PlatformAgent extends Agent<Env, AgentState> {
     return chatHasId(this.ctx.storage.sql, id);
   }
 
+  async readChat(id: string): Promise<AgentChatRow | null> {
+    const parsed = parseAgentObjectName(this.name);
+    if (!parsed) return null;
+    await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
+    return readChatRow(this.ctx.storage.sql, id);
+  }
+
   /** False when a run is still going, so the conversation stays put. */
   async clearChat(): Promise<boolean> {
     const parsed = parseAgentObjectName(this.name);
@@ -219,6 +235,10 @@ export class PlatformAgent extends Agent<Env, AgentState> {
 
   async queryStore(statement: string, params: AgentSqlValue[]): Promise<string> {
     return runOwnedQuery(this.ctx.storage.sql, statement, params);
+  }
+
+  async returningStore(statement: string, params: AgentSqlValue[]): Promise<string> {
+    return runOwnedReturning(this.ctx.storage.sql, statement, params);
   }
 
   async listDocumentMeta(messageIds: string[]): Promise<Record<string, ChatDocumentMeta[]>> {

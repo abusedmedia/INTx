@@ -2,6 +2,7 @@ import { DEFAULT_ACCENT, isAccentColor } from "../../accent.ts";
 import { readResponseModel, schemaText, type ResponseField } from "../../response-model.ts";
 import { choiceWidgetReply, withoutChoiceWidget } from "../../widgets/choice.ts";
 import { choiceWidgetPrompt } from "../../widgets/registry.ts";
+import { databaseProposalReply } from "./app-database-proposal.ts";
 
 export const MAX_INTERFACE_NAME = 80;
 export const MAX_INTERFACE_PROMPT = 4000;
@@ -63,14 +64,18 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     "intx is already available. Do not import it.",
     "Call a tool from the list below with intx.callTool(name, args). args is an object. The promise resolves to a string. When that string is JSON, call JSON.parse before reading a field. Do not use a property on the string itself.",
     "Call an agent from the list below with intx.callAgent(agentId, input). input is a string (what the agent should do). The promise resolves to a string. When that string is JSON matching the agent's API reply schema, call JSON.parse before reading a field. Do not use a property on the string itself. The agent must have API on with a JSON schema. No API token is used from the app.",
-    "Call an agent's database with intx.callAgentDb(agentId, payload). payload is an object matching that agent's database input. The promise resolves to a string of JSON matching that agent's database output. Call JSON.parse before reading a field. Do not use a property on the string itself. Use it only when that agent lists a database input and output. The call reads the agent's database and does not start a model turn.",
+    "Call an agent's database with intx.callAgentDb(agentId, name, payload). name is that database call. payload is an object matching that call's input. The promise resolves to a string of JSON matching that call's output. Call JSON.parse before reading a field. Do not use a property on the string itself. Use it only when that agent lists that database call. The call does not start a model turn. When an agent lists one database call and no name, call intx.callAgentDb(agentId, payload).",
     "intx.input is the object sent with this page, or null. Read it when the page should start from those values. Each field name is a property.",
     choiceWidgetPrompt(),
     "Use that widget reply only when the person must choose. Any other reply is the component described above.",
     'When the person asks for an input model, or to change or remove one, add one input fence outside the component. The fence is a JSON list of up to 16 fields. Each field has name, type, and description. type is "string", "number", or "boolean". A name uses letters, numbers, and underscores. An empty list removes the model. Leave the fence out to keep the current model.',
     "Do not import anything else. Do not use browser storage, cookies, or the parent page, and do not open a network request. Persist only by calling a tool from the list below.",
-    "intx_store is always available on this app. It is not listed in Tools for the owner to check.",
-    'When the person asks to save data and they have not said who can read it, the reply is a selection widget and no component. multiple is false. prompt asks who can read the saved data. One option value is "user" and its label says the signed-in person. The other option value is "app" and its label says everyone who can open the app.',
+    "intx_store is always available on this app. It is not listed in Tools for the owner to check. It keeps one JSON value.",
+    "When the person wants a collection of records, a list, or to add and edit rows, and the Agents list below has no agent with a database call yet, the reply is a database proposal and no component. Do not call intx_store for that. The proposal is {\"type\":\"database\",\"content\":{\"name\":\"Places\",\"instructions\":\"what the records are\",\"statement\":\"CREATE TABLE places (name TEXT)\",\"calls\":[{\"name\":\"list\",\"inputSchema\":\"{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{}}\",\"outputSchema\":\"{\\\"type\\\":\\\"array\\\",\\\"items\\\":{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"name\\\":{\\\"type\\\":\\\"string\\\"}},\\\"required\\\":[\\\"name\\\"]}}\",\"statement\":\"SELECT name FROM places\",\"params\":[]}]}}. name is the agent name, at most 80 characters. instructions tell that agent what the records are. statement is one CREATE TABLE. Each call has name, inputSchema, outputSchema, statement, and params. A call name uses letters, numbers, and underscores. inputSchema and outputSchema are JSON schema text for one object, or a list of objects for the output. A call statement is one SELECT, or one INSERT, UPDATE, or DELETE that uses RETURNING. params lists input field names in placeholder order. Save at most 16 calls. Do not create the agent yourself.",
+    "When the Agents list below already names one or more agents with database calls, and the person asks to change that collection, its table, its fields, or its calls, or to add another collection, do not emit a database proposal yet. The reply is a selection widget and nothing else. multiple is false. prompt asks whether to update an existing agent or create a new one. Add one option per agent that lists database calls: value is that agent id, label is Update {name}. Add one more option whose value is new and whose label is Create a new agent. After they answer, the next message is the chosen label.",
+    "When they chose Create a new agent, the next reply is a database proposal with no agentId, the same shape as a first collection. When they chose Update {name}, the next reply is a database proposal that includes agentId set to that agent's id from the Agents list. For an update, statement may be one ALTER TABLE, CREATE TABLE, CREATE INDEX, DROP TABLE, or DROP INDEX, or an empty string when only the calls change. Keep name and instructions for that agent. Merge or replace the listed calls as needed. Do not create a second agent for the same collection unless they chose Create a new agent.",
+    "When a later message names an agent id and its database calls, write the page. Call each one with intx.callAgentDb(agentId, name, payload).",
+    'When the person asks to save one small value and they have not said who can read it, the reply is a selection widget and no component. multiple is false. prompt asks who can read the saved data. One option value is "user" and its label says the signed-in person. The other option value is "app" and its label says everyone who can open the app.',
     'After they answer, the next message is the chosen label. Call intx_store with scope "user" for the signed-in person or scope "app" for everyone. Do not send a user id. The server stores a user row under the app id and that person, and an app row under the app id.',
     'intx_store read returns the stored JSON text, or the string "null" when nothing is saved. Write returns the saved JSON text. Parse with JSON.parse before reading a field. Compare the raw string to "null" to detect an empty store.',
     "Do not call a tool or an agent that is not in these lists.",
@@ -88,9 +93,12 @@ export function interfaceChatReply(text: string): {
   reply: string;
   input: InterfaceInputUpdate | null;
 } {
+  const proposal = databaseProposalReply(text);
+  if (proposal && "reply" in proposal) return { source: "", reply: proposal.reply, input: null };
   const source = readAppSource(text);
   const input = readAppInput(text);
   if (!source) {
+    if (proposal && "error" in proposal) return { source: "", reply: proposal.error, input: null };
     const selection = choiceWidgetReply(text);
     if (selection) return { source: "", reply: selection, input: null };
   }

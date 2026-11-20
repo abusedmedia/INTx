@@ -76,6 +76,9 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
       "DELETE FROM app_tools WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
     ).bind(userId),
     env.DB.prepare(
+      "DELETE FROM app_agent_db_calls WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
+    ).bind(userId),
+    env.DB.prepare(
       "DELETE FROM app_agents WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
     ).bind(userId),
     env.DB.prepare("DELETE FROM apps WHERE owner_id = ?").bind(userId),

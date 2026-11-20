@@ -18,6 +18,7 @@ import {
   olderChatPageSize,
   prependChatPage,
 } from "../chat/chat-page";
+import { AgentGrantList, type AgentGrant, type AgentGrantSave } from "../apps/AgentGrantList";
 import { AppPickList, type AppPick } from "../apps/AppPickList";
 import { applyPermalink, permalinkId } from "../permalink";
 import type { AppSection } from "../sections";
@@ -67,32 +68,45 @@ function saveAgentTools(agentId: string, ids: string[]): Promise<AppPick[]> {
   }).then((body) => body.tools.map(toolPick));
 }
 
-function loadAgentAgents(agentId: string): Promise<AppPick[]> {
-  return api<{ agents: { id: string; name: string; selected: boolean; shared: boolean }[] }>(
-    `/api/agents/${agentId}/agents`,
-  ).then((body) =>
+function loadAgentAgents(agentId: string): Promise<AgentGrant[]> {
+  return api<{
+    agents: {
+      id: string;
+      name: string;
+      selected: boolean;
+      shared: boolean;
+      calls: { name: string; selected: boolean }[];
+    }[];
+  }>(`/api/agents/${agentId}/agents`).then((body) =>
     body.agents.map((agent) => ({
       id: agent.id,
       name: agent.name,
       description: agent.shared ? "Shared with you" : "",
       selected: agent.selected,
+      calls: agent.calls ?? [],
     })),
   );
 }
 
-function saveAgentAgents(agentId: string, ids: string[]): Promise<AppPick[]> {
-  return api<{ agents: { id: string; name: string; selected: boolean; shared: boolean }[] }>(
-    `/api/agents/${agentId}/agents`,
-    {
-      method: "PUT",
-      body: JSON.stringify({ ids }),
-    },
-  ).then((body) =>
+function saveAgentAgents(agentId: string, agents: AgentGrantSave[]): Promise<AgentGrant[]> {
+  return api<{
+    agents: {
+      id: string;
+      name: string;
+      selected: boolean;
+      shared: boolean;
+      calls: { name: string; selected: boolean }[];
+    }[];
+  }>(`/api/agents/${agentId}/agents`, {
+    method: "PUT",
+    body: JSON.stringify({ agents }),
+  }).then((body) =>
     body.agents.map((agent) => ({
       id: agent.id,
       name: agent.name,
       description: agent.shared ? "Shared with you" : "",
       selected: agent.selected,
+      calls: agent.calls ?? [],
     })),
   );
 }
@@ -209,6 +223,7 @@ function AgentWorkspace({
   loadingOlder,
   onLoadOlder,
   onSend,
+  onConfirmDatabase,
   onEdit,
   onStop,
   onFork,
@@ -233,6 +248,7 @@ function AgentWorkspace({
   loadingOlder: boolean;
   onLoadOlder: () => Promise<void>;
   onSend: (content: string, documents?: ChatDocumentDraft[]) => Promise<void>;
+  onConfirmDatabase?: (messageId: string) => Promise<void>;
   onEdit: (messageId: string, content: string) => Promise<void>;
   onStop: () => Promise<void>;
   onFork: (messageId: string) => Promise<void>;
@@ -262,6 +278,8 @@ function AgentWorkspace({
       loadingOlder={loadingOlder}
       onLoadOlder={onLoadOlder}
       onSend={onSend}
+      onConfirmDatabase={onConfirmDatabase}
+      databaseProposalMode="configure"
       onEdit={onEdit}
       onStop={onStop}
       onFork={onFork}
@@ -323,10 +341,10 @@ function AgentWorkspace({
             />
           </Tabs.Panel>
           <Tabs.Panel value="agents" className="intx-interface-tab">
-            <AppPickList
+            <AgentGrantList
               load={() => loadAgentAgents(agent.id)}
-              save={(ids) => saveAgentAgents(agent.id, ids)}
-              hint="Checked agents can be called from this agent's turns."
+              save={(agents) => saveAgentAgents(agent.id, agents)}
+              hint="Checked agents can be asked in plain language. Nested database calls run without a model turn. Checking an agent selects all of its calls."
               empty="No other agents are open to you."
               onError={onError}
             />
@@ -707,6 +725,17 @@ export function AgentsPage({
     return body.document;
   }
 
+  async function confirmDatabase(messageId: string) {
+    const agentId = selectedIdRef.current;
+    if (!agentId) return;
+    const saved = await api<{ calls: { name: string }[] }>(`/api/agents/${agentId}/database-proposal`, {
+      method: "POST",
+      body: JSON.stringify({ messageId }),
+    });
+    const names = saved.calls.map((call) => call.name).filter(Boolean).join(", ");
+    await sendContent(`Saved the database calls${names ? `: ${names}` : ""}.`);
+  }
+
   async function sendContent(content: string, documents?: ChatDocumentDraft[]) {
     const agentId = selectedIdRef.current;
     const trimmed = content.trim();
@@ -853,6 +882,7 @@ export function AgentsPage({
             loadingOlder={loadingOlder}
             onLoadOlder={loadOlderMessages}
             onSend={sendContent}
+            onConfirmDatabase={selected.role === "owner" ? confirmDatabase : undefined}
             onEdit={editMessage}
             onStop={stopSubmit}
             onFork={forkAt}

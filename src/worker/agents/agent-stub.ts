@@ -40,6 +40,23 @@ export async function runAgentStore(
   return stub.runStore(call.kind, call.statement, call.params);
 }
 
+/** Rows from one saved INSERT, UPDATE, or DELETE that uses RETURNING. */
+export async function writeAgentStore(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+  statement: string,
+  params: AgentSqlValue[],
+): Promise<{ rows: Record<string, string | number | null>[] } | { error: string }> {
+  try {
+    const stub = await agentStub(env, ownerId, agentId);
+    const text = await stub.returningStore(statement, params);
+    return rowsFromStore(text, "The call failed.");
+  } catch {
+    return { error: "The call failed." };
+  }
+}
+
 export async function queryAgentStore(
   env: Env,
   ownerId: string,
@@ -50,13 +67,20 @@ export async function queryAgentStore(
   try {
     const stub = await agentStub(env, ownerId, agentId);
     const text = await stub.queryStore(statement, params);
-    const parsed = JSON.parse(text) as { rows?: unknown; error?: unknown };
-    if (typeof parsed.error === "string") return { error: parsed.error };
-    if (!Array.isArray(parsed.rows)) return { error: "The query failed." };
-    return { rows: parsed.rows as Record<string, string | number | null>[] };
+    return rowsFromStore(text, "The query failed.");
   } catch {
     return { error: "The query failed." };
   }
+}
+
+function rowsFromStore(
+  text: string,
+  failed: string,
+): { rows: Record<string, string | number | null>[] } | { error: string } {
+  const parsed = JSON.parse(text) as { rows?: unknown; error?: unknown };
+  if (typeof parsed.error === "string") return { error: parsed.error };
+  if (!Array.isArray(parsed.rows)) return { error: failed };
+  return { rows: parsed.rows as Record<string, string | number | null>[] };
 }
 
 /** Null when the call is not document_read. */
@@ -90,6 +114,22 @@ export async function agentHasChat(env: Env, ownerId: string, agentId: string, m
     return await stub.hasChat(messageId);
   } catch {
     return false;
+  }
+}
+
+export async function readAgentChatMessage(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+  messageId: string,
+): Promise<{ role: "user" | "assistant"; content: string } | null> {
+  try {
+    const stub = await agentStub(env, ownerId, agentId);
+    const row = await stub.readChat(messageId);
+    if (!row || (row.role !== "user" && row.role !== "assistant")) return null;
+    return { role: row.role, content: row.content };
+  } catch {
+    return null;
   }
 }
 

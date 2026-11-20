@@ -156,10 +156,20 @@ test("a caller sees the widget, plain-text, or JSON reply shape", () => {
     agentCatalogLine({
       id: "agent-1",
       name: "Weather",
-      dbInputSchema: '{ "type": "object", "properties": { "city": { "type": "string" } } }',
-      dbOutputSchema: '{ "type": "array", "items": { "type": "object" } }',
+      dbCalls: [
+        {
+          name: "",
+          inputSchema: '{ "type": "object", "properties": { "city": { "type": "string" } } }',
+          outputSchema: '{ "type": "array", "items": { "type": "object" } }',
+        },
+        {
+          name: "add",
+          inputSchema: '{ "type": "object", "properties": { "name": { "type": "string" } } }',
+          outputSchema: '{ "type": "object", "properties": { "name": { "type": "string" } } }',
+        },
+      ],
     }),
-    /Database input:.*Database output:/,
+    /Database input:.*Database output:.*Database call add\./,
   );
   assert.match(withReplyShape("Compare two cities."), /\{"type":"text","content":"\.\.\."\}/);
   assert.match(withReplyShape("Compare two cities.", "text"), /Returns plain text\./);

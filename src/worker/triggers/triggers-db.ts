@@ -13,6 +13,8 @@ export type FunctionTool = {
   name: string;
   description: string;
   parameters: FunctionParameters;
+  /** When set, this tool runs that database call on the callee with no model turn. */
+  dbCallName?: string;
 };
 
 type TriggerRow = {

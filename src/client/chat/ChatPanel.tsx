@@ -40,6 +40,8 @@ import {
 } from "../../worker/chat/nova-transcript";
 import { api } from "../api";
 import { EmptyBody } from "../shell/EmptyBody";
+import { DatabaseProposal, type DatabaseProposalMode } from "./DatabaseProposal";
+import { readDatabaseProposal } from "../../widgets/database/proposal";
 import { isJsonObjectText, readWidgetReply, replyPlainText } from "../../widgets/registry";
 import { renderChatWidget } from "../../widgets/render";
 import { readSelectModel } from "../../widgets/select/model";
@@ -132,6 +134,8 @@ type ChatPanelProps = {
   loadingOlder?: boolean;
   onLoadOlder?: () => Promise<void>;
   onSend: (content: string, documents?: ChatDocumentDraft[]) => Promise<void>;
+  onConfirmDatabase?: (messageId: string) => Promise<void>;
+  databaseProposalMode?: DatabaseProposalMode;
   onEdit?: (messageId: string, content: string) => Promise<void>;
   onStop?: () => Promise<void>;
   onFork?: (messageId: string) => Promise<void>;
@@ -154,6 +158,8 @@ export function ChatPanel({
   loadingOlder = false,
   onLoadOlder,
   onSend,
+  onConfirmDatabase,
+  databaseProposalMode = "create-agent",
   onEdit,
   onStop,
   onFork,
@@ -847,6 +853,12 @@ export function ChatPanel({
                           messages[index + 1]?.role === "user" ? messages[index + 1]?.content : undefined
                         }
                         onSelect={(choice) => void sendContent(choice)}
+                        databaseProposalMode={databaseProposalMode}
+                        onConfirmDatabase={
+                          onConfirmDatabase && !message.id.startsWith("pending-")
+                            ? () => onConfirmDatabase(message.id)
+                            : undefined
+                        }
                       />
                     ) : null}
                     {message.documents && message.documents.length > 0 ? (
@@ -1241,6 +1253,7 @@ function isAppReply(message: ChatMessage): boolean {
 
 function selectionAskable(message: ChatMessage): boolean {
   if (message.role !== "assistant") return false;
+  if (readDatabaseProposal(message.content)) return false;
   const type = readWidgetReply(message.content)?.type;
   return type !== "app" && type !== SELECTION_WIDGET && type !== SELECT_WIDGET && type !== TASKS_WIDGET;
 }
@@ -1251,12 +1264,16 @@ function MessageBody({
   disabled,
   answered,
   onSelect,
+  databaseProposalMode = "create-agent",
+  onConfirmDatabase,
 }: {
   message: ChatMessage;
   apps?: MentionItem[];
   disabled?: boolean;
   answered?: string;
   onSelect?: (labels: string) => void;
+  databaseProposalMode?: DatabaseProposalMode;
+  onConfirmDatabase?: () => Promise<void>;
 }) {
   const renderChoice = (Widget: typeof SelectionWidget, model: SelectionModel) => (
     <Widget
@@ -1267,6 +1284,17 @@ function MessageBody({
     />
   );
   if (message.role === "assistant") {
+    const proposal = readDatabaseProposal(message.content);
+    if (proposal) {
+      return (
+        <DatabaseProposal
+          proposal={proposal}
+          mode={databaseProposalMode}
+          disabled={disabled || answered !== undefined}
+          onConfirm={answered === undefined ? onConfirmDatabase : undefined}
+        />
+      );
+    }
     const reply = readWidgetReply(message.content);
     if (reply?.type === "app" && typeof reply.content === "string") {
       return <AppReply appId={reply.content} input={reply.input ?? null} />;

@@ -365,7 +365,6 @@ function renderSidebarSections<T extends { name: string; createdAt: string; star
           className="intx-navlink"
           label={group.label}
           leftSection={<IconFolder size={18} stroke={1.5} />}
-          defaultOpened
         >
           {group.items.map((item) => renderItem(item))}
         </NavLink>
@@ -374,7 +373,7 @@ function renderSidebarSections<T extends { name: string; createdAt: string; star
         const links = group.items.map((item) => renderItem(item));
         if (!group.label) return <Box key={group.id || "flat"}>{links}</Box>;
         return (
-          <NavLink key={group.id} className="intx-navlink" label={group.label} leftSection={groupIcon(group)} defaultOpened>
+          <NavLink key={group.id} className="intx-navlink" label={group.label} leftSection={groupIcon(group)}>
             {links}
           </NavLink>
         );

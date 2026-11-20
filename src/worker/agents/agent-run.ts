@@ -15,10 +15,15 @@ import {
 import { readAgentStoreSchema, runAgentDocumentRead, runAgentStore, startAgentTurn } from "./agent-stub";
 import { AGENT_STORE_LABELS, AGENT_STORE_TOOLS } from "./agent-store";
 import { buildAgentSystemPrompt, type AgentReplyMode } from "../chat/chat-prompt";
+import { databaseProposalReply } from "../apps/app-database-proposal.ts";
 import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config";
 import { loadAgentEntityConfig } from "../chat/entity-config-load";
 import { interfacePromptForMessages } from "../apps/apps-db";
+import { selectAgentDbCall } from "./agent-db-call";
+import { readAgentDbCalls } from "./agent-db-call-db";
+import { runAgentDbContract } from "./agent-db-run";
 import { listSelectedAgentTools } from "./agent-callables";
+import { getAgentById } from "./agents-db";
 import type { ChatStep } from "../chat/chat-steps";
 import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "../llm/llm-complete";
 import type { RunProgress } from "../activities/run-progress";
@@ -97,7 +102,9 @@ export async function runTurn(
   ];
   const displayNames = new Map<string, string>([
     ...plugins.map((plugin) => [plugin.key, plugin.name] as const),
-    ...functions.map((fn) => [fn.name, fn.agentName] as const),
+    ...functions.map((fn) =>
+      [fn.name, fn.dbCallName ? `${fn.agentName} · ${fn.dbCallName}` : fn.agentName] as const,
+    ),
     ...AGENT_STORE_LABELS,
     [DOCUMENT_READ, DOCUMENT_READ_LABEL],
   ]);
@@ -138,6 +145,7 @@ export async function runTurn(
           storeSchema,
           Boolean(options.chatUserId),
           replyMode,
+          Boolean(options.chatUserId && options.chatUserId === options.ownerId),
         ),
         entityConfig,
       ),
@@ -379,6 +387,10 @@ function boundWidget(
   inputFields: ReadonlyMap<string, ResponseField[]>,
   allowedTypes: ReadonlySet<string>,
 ): string | null {
+  const proposal = databaseProposalReply(text);
+  if (proposal && "reply" in proposal) {
+    return proposal.reply.length <= MAX_OUTPUT ? proposal.reply : null;
+  }
   const json = acceptWidgetReply(text, appIds, inputFields, allowedTypes);
   if (!json) return null;
   if (json.length <= MAX_OUTPUT) return json;
@@ -416,6 +428,19 @@ async function executeToolCall(
   }
   const fn = functions.find((item) => item.name === call.name);
   if (!fn) throw new Error("This agent is not allowed to use that tool.");
+  if (fn.dbCallName) {
+    const owner = await getAgentById(env, fn.agentId);
+    if (!owner) return "Agent not found.";
+    const contract = selectAgentDbCall(await readAgentDbCalls(env, fn.agentId), fn.dbCallName);
+    if ("error" in contract) return contract.error;
+    const payload =
+      call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+        ? (call.arguments as Record<string, unknown>)
+        : {};
+    const ran = await runAgentDbContract(env, owner.owner_id, owner.id, contract, payload);
+    if ("error" in ran) return ran.error;
+    return ran.result;
+  }
   const result = await invokeAgent(env, {
     ownerId,
     agentId: fn.agentId,

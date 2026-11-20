@@ -6,6 +6,7 @@ import { readAppLocation, updateAppSearch } from "../extension-context";
 import { useExtension } from "../extension";
 import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
 import { AppFrame, interfaceFrameDoc } from "./AppFrame";
+import { AgentGrantList, type AgentGrant, type AgentGrantSave } from "./AgentGrantList";
 import { AppPickList, type AppPick } from "./AppPickList";
 import { AppSettings } from "./AppSettings";
 import { AppVersions, type AppVersionPick } from "./AppVersions";
@@ -62,18 +63,25 @@ type AppTurnBody = {
 };
 
 type ToolChoice = { key: string; name: string; description: string; selected: boolean };
-type AgentChoice = { id: string; name: string; selected: boolean; shared: boolean };
+type AgentChoice = {
+  id: string;
+  name: string;
+  selected: boolean;
+  shared: boolean;
+  calls: { name: string; selected: boolean }[];
+};
 
 function toolPick(tool: ToolChoice): AppPick {
   return { id: tool.key, name: tool.name, description: "", selected: tool.selected };
 }
 
-function agentPick(agent: AgentChoice): AppPick {
+function agentGrant(agent: AgentChoice): AgentGrant {
   return {
     id: agent.id,
     name: agent.name,
     description: agent.shared ? "Shared" : "",
     selected: agent.selected,
+    calls: agent.calls ?? [],
   };
 }
 
@@ -88,17 +96,17 @@ function saveTools(appId: string, ids: string[]): Promise<AppPick[]> {
   }).then((body) => body.tools.map(toolPick));
 }
 
-function loadAgents(appId: string): Promise<AppPick[]> {
+function loadAgents(appId: string): Promise<AgentGrant[]> {
   return api<{ agents: AgentChoice[] }>(`/api/apps/${appId}/agents`).then((body) =>
-    body.agents.map(agentPick),
+    body.agents.map(agentGrant),
   );
 }
 
-function saveAgents(appId: string, ids: string[]): Promise<AppPick[]> {
+function saveAgents(appId: string, agents: AgentGrantSave[]): Promise<AgentGrant[]> {
   return api<{ agents: AgentChoice[] }>(`/api/apps/${appId}/agents`, {
     method: "PUT",
-    body: JSON.stringify({ ids }),
-  }).then((body) => body.agents.map(agentPick));
+    body: JSON.stringify({ agents }),
+  }).then((body) => body.agents.map(agentGrant));
 }
 
 function appIdFromUrl(): string | null {
@@ -380,6 +388,20 @@ export function AppsPage({
     }
   }
 
+  async function onConfirmDatabase(messageId: string) {
+    const appId = selectedIdRef.current;
+    if (!appId) return;
+    const saved = await api<{ agentId: string; name: string; calls: { name: string }[]; created?: boolean }>(
+      `/api/apps/${appId}/database-agent`,
+      { method: "POST", body: JSON.stringify({ messageId }) },
+    );
+    const names = saved.calls.map((call) => call.name).filter(Boolean).join(", ");
+    const verb = saved.created === false ? "Updated" : "Created";
+    await onSend(
+      `${verb} agent ${saved.agentId} (${saved.name}). Database calls: ${names}. Write the page with intx.callAgentDb.`,
+    );
+  }
+
   async function onSend(content: string) {
     const appId = selectedIdRef.current;
     if (!appId || runningRef.current[appId]) return;
@@ -507,6 +529,7 @@ export function AppsPage({
                   loading={loadingChat}
                   busy={runningById[selectedId] === true}
                   onSend={onSend}
+                  onConfirmDatabase={onConfirmDatabase}
                   onEdit={onEdit}
                   onStop={async () => {
                     submitAbort.current?.abort();
@@ -536,10 +559,10 @@ export function AppsPage({
                 />
               </Tabs.Panel>
               <Tabs.Panel value="agents" className="intx-interface-tab">
-                <AppPickList
+                <AgentGrantList
                   load={() => loadAgents(selectedId)}
-                  save={(ids) => saveAgents(selectedId, ids)}
-                  hint="Checked agents can be called from this page."
+                  save={(agents) => saveAgents(selectedId, agents)}
+                  hint="Checked agents can be asked in plain language. Nested database calls can be called with intx.callAgentDb. Checking an agent selects all of its calls."
                   empty="No agents are open to you."
                   onError={setError}
                 />

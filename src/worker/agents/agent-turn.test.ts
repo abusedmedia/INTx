@@ -17,6 +17,16 @@ test("an empty schedule input is a scheduled run", () => {
   assert.deepEqual(resolveTurnInput("schedule", settings, ""), { input: "Scheduled run." });
 });
 
+test("a schedule test uses the given input", () => {
+  const settings = { ...emptyTriggerSettings(), scheduleEnabled: true, scheduleInput: "Saved." };
+  assert.deepEqual(resolveTurnInput("schedule", settings, " Check the queue. ", { scheduleTest: true }), {
+    input: "Check the queue.",
+  });
+  assert.deepEqual(resolveTurnInput("schedule", emptyTriggerSettings(), " ", { scheduleTest: true }), {
+    input: "Scheduled run.",
+  });
+});
+
 test("chat requires a message", () => {
   assert.deepEqual(resolveTurnInput("chat", emptyTriggerSettings(), "  "), {
     error: "Write a message of 4000 characters or fewer.",

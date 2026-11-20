@@ -74,6 +74,16 @@ describe("buildAgentSystemPrompt", () => {
     assert.match(prompt, /CREATE TABLE notes \(id TEXT\);\n\nYour final reply/);
   });
 
+  it("tells the owner how to propose database calls for apps", () => {
+    const prompt = buildAgentSystemPrompt("Be brief.", [], null, "", undefined, "", true, "widget", true);
+    assert.match(prompt, /"type":"database"/);
+    assert.match(prompt, /Confirm saves the table and the calls/);
+    assert.doesNotMatch(
+      buildAgentSystemPrompt("Be brief.", [], null, "", undefined, "", true, "widget", false),
+      /"type":"database"/,
+    );
+  });
+
   it("says when the agent has no tables and when the database could not be read", () => {
     assert.match(buildAgentSystemPrompt("Be brief.", [], null, "", undefined, ""), /This agent has no tables yet/);
     assert.match(
