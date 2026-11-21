@@ -75,6 +75,12 @@ export function documentTitleFromBody(body: string): string {
   return `${title.slice(0, MAX_DOCUMENT_TITLE - 1).trimEnd()}…`;
 }
 
+export function documentTitleFromFileName(name: string): string {
+  const base = name.replace(/^.*[/\\]/, "").trim() || "Attached file";
+  if (base.length <= MAX_DOCUMENT_TITLE) return base;
+  return `${base.slice(0, MAX_DOCUMENT_TITLE - 1).trimEnd()}…`;
+}
+
 /** Validates drafts from a chat send. Empty bodies are refused. */
 export function parseDocumentDrafts(
   value: unknown,

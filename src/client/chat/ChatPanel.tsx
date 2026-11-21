@@ -25,11 +25,12 @@ import {
   IconFileText,
   IconGitFork,
   IconMicrophone,
+  IconPaperclip,
   IconPencil,
   IconTool,
   IconX,
 } from "@tabler/icons-react";
-import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ChatDocumentMeta } from "../../worker/agents/agent-documents";
 import {
@@ -58,11 +59,16 @@ import { AppReply } from "./AppReply";
 import { ChatMessageText, MentionTextarea } from "./MentionTextarea";
 import type { MentionItem } from "./mentions";
 import {
+  ATTACH_DOCUMENT_ACCEPT,
+  extractDocumentFile,
   formatDocumentCharacters,
+  isExtractableDocumentFile,
+  isTextDocumentFile,
   pasteDocumentDecision,
+  readTextDocumentFile,
   type DraftDocument,
 } from "./paste-document";
-import { clipboardImages, pasteImageError } from "./paste-image";
+import { clipboardImages, PASTE_IMAGE_TYPES, pasteImageError } from "./paste-image";
 import { dictateStreamUrl, startLivePcm, type LivePcmSession } from "./live-pcm";
 import { absoluteTime, relativeTime } from "./relative-time";
 import { askAboutSelection, readSelectionAsk, selectionAskAnchor } from "./selection-ask";
@@ -180,6 +186,7 @@ export function ChatPanel({
   const [stopping, setStopping] = useState(false);
   const [pasted, setPasted] = useState<PastedImage[]>([]);
   const [draftDocuments, setDraftDocuments] = useState<DraftDocument[]>([]);
+  const [attaching, setAttaching] = useState(false);
   const [openedDocument, setOpenedDocument] = useState<OpenedDocument | null>(null);
   const [openingDocument, setOpeningDocument] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -211,6 +218,7 @@ export function ChatPanel({
   const dictatingRef = useRef(false);
   const clearingRef = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
   const askTextRef = useRef("");
   const pastedRef = useRef<PastedImage[]>([]);
   pastedRef.current = pasted;
@@ -382,6 +390,10 @@ export function ChatPanel({
 
   function forgetDocument(id: string) {
     setDraftDocuments((current) => current.filter((document) => document.id !== id));
+  }
+
+  function rememberDocument(title: string, body: string) {
+    setDraftDocuments((current) => [...current, { id: crypto.randomUUID(), title, body }]);
   }
 
   async function openDocument(documentId: string) {
@@ -641,7 +653,11 @@ export function ChatPanel({
     const files = clipboardImages(event.clipboardData);
     if (files.length > 0) {
       event.preventDefault();
-      if (busy || dictating || recording) return;
+      if (busy || dictating || recording || attaching) return;
+      if (documentsEnabled) {
+        void attachPickedFiles(files);
+        return;
+      }
       const accepted: File[] = [];
       let problem: string | null = null;
       for (const file of files) {
@@ -663,10 +679,56 @@ export function ChatPanel({
       return;
     }
     onError(null);
-    setDraftDocuments((current) => [
-      ...current,
-      { id: crypto.randomUUID(), title: decision.title, body: decision.body },
-    ]);
+    rememberDocument(decision.title, decision.body);
+  }
+
+  async function attachPickedFiles(files: File[]) {
+    if (files.length < 1 || busy || dictating || recording || attaching) return;
+    setAttaching(true);
+    onError(null);
+    try {
+      let documentCount = draftDocumentsRef.current.length;
+      let problem: string | null = null;
+      for (const file of files) {
+        if (!documentsEnabled) {
+          const next = pasteImageError(file);
+          if (next) problem ??= next;
+          else rememberImage(file);
+          continue;
+        }
+        if (isTextDocumentFile(file)) {
+          const decision = await readTextDocumentFile(file, documentCount);
+          if (decision.action === "error") {
+            problem ??= decision.error;
+            continue;
+          }
+          rememberDocument(decision.title, decision.body);
+          documentCount += 1;
+          continue;
+        }
+        if (isExtractableDocumentFile(file)) {
+          const decision = await extractDocumentFile(file, documentCount);
+          if (decision.action === "error") {
+            problem ??= decision.error;
+            continue;
+          }
+          rememberDocument(decision.title, decision.body);
+          documentCount += 1;
+          continue;
+        }
+        problem ??= "Attach a text, PDF, image, or Office file.";
+      }
+      onError(problem);
+    } finally {
+      setAttaching(false);
+    }
+  }
+
+  async function onAttachFiles(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    await attachPickedFiles(files);
   }
 
   async function onSubmit(event: FormEvent) {
@@ -1044,6 +1106,26 @@ export function ChatPanel({
                   ]}
                 />
               ) : null}
+              <input
+                ref={attachInputRef}
+                type="file"
+                multiple
+                hidden
+                accept={documentsEnabled ? ATTACH_DOCUMENT_ACCEPT : PASTE_IMAGE_TYPES.join(",")}
+                onChange={(event) => void onAttachFiles(event)}
+              />
+              <ActionIcon
+                type="button"
+                variant="default"
+                color="gray"
+                size="input-sm"
+                loading={attaching}
+                disabled={busy || dictating || recording}
+                aria-label={documentsEnabled ? "Attach a file" : "Attach an image"}
+                onClick={() => attachInputRef.current?.click()}
+              >
+                <IconPaperclip size={16} stroke={1.5} />
+              </ActionIcon>
               <ActionIcon
                 type="button"
                 variant={recording ? "filled" : "default"}

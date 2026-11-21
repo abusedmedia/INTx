@@ -52,6 +52,7 @@ import { listAgentCallableChoices, saveAgentCallableChoices } from "./agents/age
 import { replyAgentInstructionsAssist } from "./agents/agent-prompt-assist";
 import { readAgentGrants } from "./apps/app-selection";
 import { transcribeAudio } from "./chat/dictate";
+import { extractDocument } from "./chat/extract";
 import {
   openNovaDictationSocket,
   readLiveDictation,
@@ -611,6 +612,28 @@ app.post("/api/dictate", async (c) => {
     return c.json({ text });
   } catch (error) {
     const message = error instanceof Error ? error.message : "The recording could not be transcribed.";
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.post("/api/extract", async (c) => {
+  const form = await c.req.formData();
+  const upload = form.get("file");
+  if (!isUpload(upload)) {
+    return c.json({ error: "Send a file to convert." }, 400);
+  }
+  const named = upload as Blob & { name?: unknown };
+  const name = typeof named.name === "string" && named.name.trim() ? named.name : "document";
+  try {
+    const document = await extractDocument(c.env, {
+      name,
+      type: upload.type,
+      size: upload.size,
+      blob: upload,
+    });
+    return c.json(document);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The file could not be converted.";
     return c.json({ error: message }, 400);
   }
 });
