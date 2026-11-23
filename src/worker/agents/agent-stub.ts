@@ -1,7 +1,7 @@
 import { getAgentByName } from "agents";
 import { documentReadCall } from "./agent-documents.ts";
 import { agentObjectName } from "./agent-name";
-import { storeCall, type AgentSqlValue } from "./agent-store";
+import { storeCall, type AgentSqlValue, type OwnedTable } from "./agent-store";
 import { deleteAgentForOwner, getAgentForOwner } from "./agents-db";
 import type { TurnRequest, TurnStart } from "./agent-turn";
 import type { PlatformAgent } from "./agent";
@@ -20,6 +20,20 @@ export async function readAgentStoreSchema(env: Env, ownerId: string, agentId: s
   try {
     const stub = await agentStub(env, ownerId, agentId);
     return await stub.readStoreSchema();
+  } catch {
+    return null;
+  }
+}
+
+/** Null when the agent's private database cannot be read. */
+export async function readAgentStoreTables(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+): Promise<OwnedTable[] | null> {
+  try {
+    const stub = await agentStub(env, ownerId, agentId);
+    return await stub.readStoreTables();
   } catch {
     return null;
   }

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   AGENT_STORE_TOOLS,
   readOwnedSchema,
+  readOwnedTables,
   runOwnedStatement,
   storeCall,
   storePrompt,
@@ -124,6 +125,28 @@ describe("agent store", () => {
     }
   });
 
+  it("lists custom tables and columns and skips reserved names", () => {
+    const sql = memorySql();
+    try {
+      sql.exec("CREATE TABLE cf_intx_chat (id TEXT)");
+      sql.exec('CREATE TABLE "odd name" (city TEXT, open INTEGER)');
+      result(sql, "schema", "CREATE TABLE places (city TEXT, name TEXT, open INTEGER)");
+      assert.deepEqual(readOwnedTables(sql), [
+        { name: "odd name", columns: [{ name: "city", type: "TEXT" }, { name: "open", type: "INTEGER" }] },
+        {
+          name: "places",
+          columns: [
+            { name: "city", type: "TEXT" },
+            { name: "name", type: "TEXT" },
+            { name: "open", type: "INTEGER" },
+          ],
+        },
+      ]);
+    } finally {
+      sql.close();
+    }
+  });
+
   it("refuses the object's own tables and catalog lookups", () => {
     const sql = memorySql();
     try {
@@ -133,6 +156,9 @@ describe("agent store", () => {
       sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT)");
       assert.doesNotMatch(readOwnedSchema(sql), /cf_agents_state|_cf_KV|__miniflare/);
       assert.match(readOwnedSchema(sql), /CREATE TABLE notes/);
+      assert.deepEqual(readOwnedTables(sql), [
+        { name: "notes", columns: [{ name: "id", type: "INTEGER" }, { name: "name", type: "TEXT" }] },
+      ]);
 
       const reserved = "A name cannot start with cf_, _cf_, sqlite_, __, or pragma.";
       assert.equal(result(sql, "query", "SELECT * FROM cf_agents_state").error, reserved);

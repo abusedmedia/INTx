@@ -41,7 +41,7 @@ export function instanceAsPlugin(template: ToolPlugin, row: ToolInstanceRecord, 
     parameters: template.parametersFor ? template.parametersFor(values) : template.parameters,
     code: template.code,
     run(args, env, _settings, context?: ToolCallContext) {
-      if (template.key === BRIDGE_PLUGIN_KEY) return runBridgeTool(env, values, context);
+      if (template.key === BRIDGE_PLUGIN_KEY) return runBridgeTool(env, values, args, context);
       return template.run(args, env, values, context);
     },
   };

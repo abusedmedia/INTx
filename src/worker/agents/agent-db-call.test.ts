@@ -98,6 +98,29 @@ test("saves a select, its input, and its output", () => {
   if ("error" in asObjects) throw new Error(asObjects.error);
   assert.match(asObjects.call.outputSchema, /"priority"/);
   assert.match(asObjects.call.outputSchema, /"required": \[\s*"id"\s*\]/);
+  const asInteger = readAgentDbCallInput({
+    name: "list_page",
+    enabled: true,
+    inputSchema: {
+      type: "object",
+      properties: { after_id: { type: "integer" } },
+      required: ["after_id"],
+    },
+    outputSchema: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { id: { type: "integer" }, joke: { type: "string" } },
+        required: ["id", "joke"],
+      },
+    },
+    statement: "SELECT id, joke FROM jokes WHERE id > ? ORDER BY id LIMIT 50",
+    params: ["after_id"],
+  });
+  if ("error" in asInteger) throw new Error(asInteger.error);
+  assert.match(asInteger.call.inputSchema, /"type": "number"/);
+  assert.doesNotMatch(asInteger.call.inputSchema, /"integer"/);
+  assert.match(asInteger.call.outputSchema, /"type": "number"/);
   const noInput = readAgentDbCallInput({
     enabled: true,
     inputSchema: "",

@@ -35,8 +35,13 @@ export async function callFromApp(
         const result = await finishService(env, INTERFACE_STORE_KEY, stored);
         return { result: result.slice(0, MAX_RESULT) };
       }
-      const result = await noteToolResult(env, resolveFollowKey(plugin, plugin.key), "app", call.args, () =>
-        runPlugin(plugin, call.args, env, { userId: storeUserId }),
+      const result = await noteToolResult(
+        env,
+        resolveFollowKey(plugin, plugin.key),
+        "app",
+        call.args,
+        () => runPlugin(plugin, call.args, env, { userId: storeUserId }),
+        storeUserId,
       );
       return { result: result.slice(0, MAX_RESULT) };
     } catch (error) {

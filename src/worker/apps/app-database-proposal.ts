@@ -5,6 +5,67 @@ import { MAX_AGENT_INSTRUCTIONS } from "../agents/agents-defaults.ts";
 
 const DATABASE_PROPOSAL = "database";
 const AGENT_ID = /^[A-Za-z0-9-]{1,80}$/;
+const LOOKS_LIKE_DATABASE = /"type"\s*:\s*"database"/;
+
+/** Nested JSON Schema objects — not stringified JSON — so the reply stays valid JSON. */
+export const DATABASE_PROPOSAL_EXAMPLE = JSON.stringify({
+  type: DATABASE_PROPOSAL,
+  content: {
+    name: "Places",
+    instructions: "what the records are",
+    statement: "CREATE TABLE places (id INTEGER PRIMARY KEY, name TEXT)",
+    calls: [
+      {
+        name: "list",
+        inputSchema: {
+          type: "object",
+          properties: {
+            after_id: { type: "number", description: "Use 0 for the first page, then the last returned id." },
+          },
+          required: ["after_id"],
+        },
+        outputSchema: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { id: { type: "number" }, name: { type: "string" } },
+            required: ["id", "name"],
+          },
+        },
+        statement: "SELECT id, name FROM places WHERE id > ? ORDER BY id LIMIT 50",
+        params: ["after_id"],
+      },
+    ],
+  },
+});
+
+const SCHEMA_OBJECTS =
+  "inputSchema and outputSchema are JSON Schema objects nested in the reply. Do not write them as strings, and do not escape their quotes.";
+
+const SCHEMA_FIELD_TYPES =
+  'Each schema field type is "string", "number", or "boolean". Use "number" for ids and counts, not "integer".';
+
+/** Shared shape line for agent and app builder prompts. */
+export function databaseProposalShapePrompt(options?: { nameHint?: string }): string {
+  const nameHint = options?.nameHint ?? "the agent name, at most 80 characters";
+  return [
+    `The proposal is ${DATABASE_PROPOSAL_EXAMPLE}.`,
+    `name is ${nameHint}. instructions describe the records. statement is one CREATE TABLE.`,
+    "Each call has name, inputSchema, outputSchema, statement, and params.",
+    SCHEMA_OBJECTS,
+    SCHEMA_FIELD_TYPES,
+    "A call statement is one SELECT, or one INSERT, UPDATE, or DELETE that uses RETURNING.",
+  ].join(" ");
+}
+
+/** Correction when a turn almost produced a database proposal but the JSON was invalid. */
+export function databaseProposalCorrection(text: string): string | null {
+  if (!LOOKS_LIKE_DATABASE.test(text)) return null;
+  const read = databaseProposalReply(text);
+  if (read && "error" in read) return read.error;
+  if (read && "reply" in read) return null;
+  return `Reply with only the database proposal JSON. ${SCHEMA_OBJECTS}`;
+}
 
 export type DatabaseProposal = {
   name: string;
@@ -29,6 +90,9 @@ export function databaseProposalReply(text: string): { reply: string } | { error
   });
   if (reply) return { reply };
   if (invalid) return { error: invalid };
+  if (LOOKS_LIKE_DATABASE.test(text)) {
+    return { error: `Send a valid database proposal. ${SCHEMA_OBJECTS}` };
+  }
   return null;
 }
 

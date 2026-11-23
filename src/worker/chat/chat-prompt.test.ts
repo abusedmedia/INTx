@@ -77,6 +77,12 @@ describe("buildAgentSystemPrompt", () => {
   it("tells the owner how to propose database calls for apps", () => {
     const prompt = buildAgentSystemPrompt("Be brief.", [], null, "", undefined, "", true, "widget", true);
     assert.match(prompt, /"type":"database"/);
+    assert.match(prompt, /inputSchema and outputSchema are JSON Schema objects/);
+    assert.match(prompt, /Do not write them as strings/);
+    assert.match(prompt, /Use "number" for ids and counts, not "integer"/);
+    assert.match(prompt, /"after_id":\{"type":"number"/);
+    assert.match(prompt, /"inputSchema":\{"type":"object"/);
+    assert.doesNotMatch(prompt, /"inputSchema":"\{/);
     assert.match(prompt, /Confirm saves the table and the calls/);
     assert.doesNotMatch(
       buildAgentSystemPrompt("Be brief.", [], null, "", undefined, "", true, "widget", false),

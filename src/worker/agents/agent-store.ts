@@ -127,6 +127,16 @@ export function storeCall(
   return { kind, statement: args.statement, params: params.values };
 }
 
+export type OwnedColumn = {
+  name: string;
+  type: string;
+};
+
+export type OwnedTable = {
+  name: string;
+  columns: OwnedColumn[];
+};
+
 export function readOwnedSchema(sql: StoreSql): string {
   const cursor = sql.exec(
     `SELECT name, sql FROM sqlite_schema
@@ -141,6 +151,33 @@ export function readOwnedSchema(sql: StoreSql): string {
     lines.push(`${create.replace(/;+\s*$/, "")};`);
   }
   return clipSchema(lines.join("\n"), PROMPT_SCHEMA_LIMIT);
+}
+
+/** Custom tables only; reserved chat and platform names stay out. */
+export function readOwnedTables(sql: StoreSql): OwnedTable[] {
+  const cursor = sql.exec(
+    `SELECT name FROM sqlite_schema
+     WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+     ORDER BY name`,
+  );
+  const tables: OwnedTable[] = [];
+  for (const row of cursor.toArray()) {
+    const name = typeof row.name === "string" ? row.name : "";
+    if (!name || reservedIdent(name)) continue;
+    const columns: OwnedColumn[] = [];
+    for (const col of sql.exec(`PRAGMA table_info(${quoteIdent(name)})`).toArray()) {
+      const colName = typeof col.name === "string" ? col.name : "";
+      if (!colName) continue;
+      const type = typeof col.type === "string" ? col.type.trim() : "";
+      columns.push({ name: colName, type });
+    }
+    tables.push({ name, columns });
+  }
+  return tables;
+}
+
+function quoteIdent(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
 }
 
 export function runOwnedStatement(

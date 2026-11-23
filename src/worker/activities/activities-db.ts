@@ -34,7 +34,7 @@ export type ActivityRun = {
   trigger: string;
   /** How the run started, including the person or agent when one did. */
   launcher: string;
-  /** Person or agent that started the run, empty for Schedule and API. */
+  /** Person or agent that started the run; empty for Schedule and API (tools still act as the agent owner). */
   startedBy: string;
   input: string;
   output: string;

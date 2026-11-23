@@ -25,6 +25,16 @@ type DatabaseCall = {
   params: string[];
 };
 
+type OwnedColumn = {
+  name: string;
+  type: string;
+};
+
+type OwnedTable = {
+  name: string;
+  columns: OwnedColumn[];
+};
+
 type Draft = DatabaseCall & { paramsText: string; key: string };
 
 type TestState = {
@@ -74,8 +84,23 @@ const OUTPUT_PLACEHOLDER = `{
   }
 }`;
 
-async function readJson(response: Response): Promise<{ error?: string; database?: DatabaseCall[] }> {
-  return (await response.json().catch(() => ({}))) as { error?: string; database?: DatabaseCall[] };
+async function readJson(response: Response): Promise<{
+  error?: string;
+  database?: DatabaseCall[];
+  tables?: OwnedTable[];
+  tablesError?: string;
+}> {
+  return (await response.json().catch(() => ({}))) as {
+    error?: string;
+    database?: DatabaseCall[];
+    tables?: OwnedTable[];
+    tablesError?: string;
+  };
+}
+
+function columnLabel(column: OwnedColumn): string {
+  const type = column.type.trim();
+  return type ? `${column.name} (${type})` : column.name;
 }
 
 function draftFrom(call: DatabaseCall, key: string): Draft {
@@ -91,6 +116,8 @@ function callLabel(call: Draft): string {
 
 export function AgentDatabase({ agentId }: { agentId: string }) {
   const [calls, setCalls] = useState<Draft[]>([]);
+  const [tables, setTables] = useState<OwnedTable[]>([]);
+  const [tablesError, setTablesError] = useState<string | null>(null);
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
   const [tests, setTests] = useState<Record<string, TestState>>({});
   const [ready, setReady] = useState(false);
@@ -102,12 +129,17 @@ export function AgentDatabase({ agentId }: { agentId: string }) {
     setReady(false);
     setOpenKeys({});
     setTests({});
+    setTables([]);
+    setTablesError(null);
+    setError(null);
     fetch(`/api/agents/${agentId}/database`)
       .then(async (response) => {
         const body = await readJson(response);
         if (!response.ok) throw new Error(body.error ?? "The database calls could not be loaded.");
         if (cancelled) return;
         setCalls((body.database ?? []).map((call, index) => draftFrom(call, `${call.name || "call"}:${index}`)));
+        setTables(Array.isArray(body.tables) ? body.tables : []);
+        setTablesError(typeof body.tablesError === "string" ? body.tablesError : null);
         setReady(true);
       })
       .catch((err: unknown) => {
@@ -270,6 +302,39 @@ export function AgentDatabase({ agentId }: { agentId: string }) {
         ) : null}
         {ready ? (
           <>
+            <Stack gap={6}>
+              <Text size="sm" fw={500}>
+                Private tables
+              </Text>
+              {tablesError ? (
+                <Text size="sm" c="red">
+                  {tablesError}
+                </Text>
+              ) : tables.length === 0 ? (
+                <Text size="sm" c="dimmed">
+                  No custom tables yet. Chat can create them, or Confirm on a database proposal.
+                </Text>
+              ) : (
+                <Stack gap={6}>
+                  {tables.map((table) => (
+                    <Paper key={table.name} px="xs" py={6} radius="md" withBorder bg="var(--mantine-color-gray-0)">
+                      <Text size="sm" fw={600} ff="monospace">
+                        {table.name}
+                      </Text>
+                      {table.columns.length === 0 ? (
+                        <Text size="xs" c="dimmed">
+                          No columns.
+                        </Text>
+                      ) : (
+                        <Text size="xs" c="dimmed" ff="monospace">
+                          {table.columns.map(columnLabel).join(", ")}
+                        </Text>
+                      )}
+                    </Paper>
+                  ))}
+                </Stack>
+              )}
+            </Stack>
             <Text size="sm" c="dimmed">
               An app or agent that grants a call runs it by name with intx.callAgentDb (or as a tool on another agent). INTx runs that statement
               and returns the output. No model turn runs.

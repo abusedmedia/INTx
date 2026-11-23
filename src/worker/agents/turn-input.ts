@@ -47,3 +47,12 @@ export function turnVisitError(agentId: string, visited: readonly string[]): str
   }
   return null;
 }
+
+/**
+ * Person for bridges and other person-scoped tools.
+ * Schedule and API keep Activities launcher empty and act as the agent owner.
+ */
+export function turnCallUserId(trigger: TurnTrigger, launcherUserId: string, ownerId: string): string {
+  if (trigger === "schedule" || trigger === "api") return ownerId;
+  return launcherUserId;
+}

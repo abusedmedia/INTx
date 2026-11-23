@@ -15,7 +15,7 @@ import {
 import { readAgentStoreSchema, runAgentDocumentRead, runAgentStore, startAgentTurn } from "./agent-stub";
 import { AGENT_STORE_LABELS, AGENT_STORE_TOOLS } from "./agent-store";
 import { buildAgentSystemPrompt, type AgentReplyMode } from "../chat/chat-prompt";
-import { databaseProposalReply } from "../apps/app-database-proposal.ts";
+import { databaseProposalCorrection, databaseProposalReply } from "../apps/app-database-proposal.ts";
 import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config";
 import { loadAgentEntityConfig } from "../chat/entity-config-load";
 import { interfacePromptForMessages } from "../apps/apps-db";
@@ -361,9 +361,10 @@ async function widgetAnswer(
   const accepted = boundWidget(draft, appIds, inputFields, allowedTypes);
   if (accepted) return accepted;
   const correction =
-    inputFields.size > 0
+    databaseProposalCorrection(draft) ??
+    (inputFields.size > 0
       ? "Reply with only the JSON object. When you include input, use the fields listed for that app and no others."
-      : "Reply with only the JSON object.";
+      : "Reply with only the JSON object.");
   const continued: LlmTurnMessage[] = draft.trim()
     ? [
         ...messages,
@@ -422,8 +423,13 @@ async function executeToolCall(
   if (document !== null) return document;
   const plugin = plugins.find((item) => item.key === call.name);
   if (plugin) {
-    return noteToolResult(env, resolveFollowKey(plugin, plugin.key), "agent", call.arguments, () =>
-      runPlugin(plugin, call.arguments, env, { userId: callUserId }),
+    return noteToolResult(
+      env,
+      resolveFollowKey(plugin, plugin.key),
+      "agent",
+      call.arguments,
+      () => runPlugin(plugin, call.arguments, env, { userId: callUserId }),
+      callUserId,
     );
   }
   const fn = functions.find((item) => item.name === call.name);

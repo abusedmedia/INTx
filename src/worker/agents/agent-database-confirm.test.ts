@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { databaseProposalReply, proposalFrom } from "../apps/app-database-proposal.ts";
+import {
+  databaseProposalCorrection,
+  databaseProposalReply,
+  databaseProposalShapePrompt,
+  proposalFrom,
+} from "../apps/app-database-proposal.ts";
 
 const proposal = {
   type: "database",
@@ -119,4 +124,64 @@ test("accepts schema objects and nullable field types in a proposal", () => {
   assert.equal("error" in stored, false);
   if ("error" in stored) return;
   assert.equal(stored.calls[0]?.name, "list_tasks");
+});
+
+test("accepts integer as number in a proposal schema", () => {
+  const withInteger = {
+    type: "database",
+    content: {
+      name: "Jokes Inventor",
+      instructions: "Joke records with an id and text.",
+      statement: "CREATE TABLE jokes (id INTEGER PRIMARY KEY, joke TEXT NOT NULL)",
+      calls: [
+        {
+          name: "list_all_records",
+          inputSchema: {
+            type: "object",
+            properties: { after_id: { type: "integer" } },
+            required: ["after_id"],
+          },
+          outputSchema: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { id: { type: "integer" }, joke: { type: "string" } },
+              required: ["id", "joke"],
+            },
+          },
+          statement: "SELECT id, joke FROM jokes WHERE id > ? ORDER BY id LIMIT 50",
+          params: ["after_id"],
+        },
+      ],
+    },
+  };
+  const turned = databaseProposalReply(JSON.stringify(withInteger));
+  assert.ok(turned && "reply" in turned);
+  if (!turned || !("reply" in turned)) return;
+  const stored = proposalFrom(turned.reply);
+  assert.equal("error" in stored, false);
+  if ("error" in stored) return;
+  assert.equal(stored.calls[0]?.name, "list_all_records");
+  assert.match(stored.calls[0]?.inputSchema ?? "", /"type": "number"/);
+});
+
+test("rejects schemas written as unescaped JSON strings", () => {
+  const broken =
+    '{"type":"database","content":{"name":"Jokes Inventor","instructions":"Records of jokes.","statement":"CREATE TABLE jokes (id INTEGER PRIMARY KEY, joke TEXT NOT NULL)","calls":[{"name":"list_all_records","inputSchema":"{"type":"object","properties":{}}","outputSchema":"{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"joke":{"type":"string"}},"required":["id","joke"]}}","statement":"SELECT id, joke FROM jokes ORDER BY id","params":[]}]}}';
+  const turned = databaseProposalReply(broken);
+  assert.ok(turned && "error" in turned);
+  if (!turned || !("error" in turned)) return;
+  assert.match(turned.error, /JSON Schema objects/);
+  const correction = databaseProposalCorrection(broken);
+  assert.ok(correction);
+  assert.match(correction ?? "", /JSON Schema objects/);
+});
+
+test("shape prompt nests schema objects instead of stringifying them", () => {
+  const prompt = databaseProposalShapePrompt();
+  assert.match(prompt, /"inputSchema":\{"type":"object"/);
+  assert.doesNotMatch(prompt, /"inputSchema":"\{/);
+  assert.match(prompt, /Do not write them as strings/);
+  assert.match(prompt, /Use "number" for ids and counts, not "integer"/);
+  assert.match(prompt, /"type":"number"/);
 });

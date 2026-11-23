@@ -1,3 +1,5 @@
+import { recordAppAccess, saveAppEvent } from "../activities/app-accesses-db";
+import { readAppAccessSource, readTrackedSource } from "../activities/activity-args";
 import type { Hono } from "hono";
 import type { AppEnv } from "../auth/auth";
 import { callFromApp } from "./app-call";
@@ -259,7 +261,30 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     const opened = await openInterface(c.env, c.get("user").id, c.req.param("appId"));
     if (!opened) return c.json({ error: "App not found." }, 404);
     if ("error" in opened) return c.json({ error: opened.error }, 400);
+    const source = readAppAccessSource(c.req.query("source"), "apps");
+    try {
+      await recordAppAccess(c.env, { appId: opened.record.id, userId: c.get("user").id, source });
+    } catch {
+      // An access row does not block the page.
+    }
     return c.json(await interfaceTurnBody(c.env, opened.record, opened));
+  });
+
+  app.post("/api/apps/:appId/activity", async (c) => {
+    const opened = await openInterface(c.env, c.get("user").id, c.req.param("appId"));
+    if (!opened) return c.json({ error: "App not found." }, 404);
+    if ("error" in opened) return c.json({ error: opened.error }, 400);
+    const body = await c.req.json().catch(() => null);
+    const name = body && typeof body === "object" && "name" in body ? body.name : undefined;
+    const sourceValue = body && typeof body === "object" && "source" in body ? body.source : undefined;
+    const saved = await saveAppEvent(c.env, {
+      appId: opened.record.id,
+      userId: c.get("user").id,
+      source: readTrackedSource(sourceValue),
+      name,
+    });
+    if ("error" in saved) return c.json({ error: saved.error }, 400);
+    return c.json(saved);
   });
 
   app.post("/api/apps/:appId/database-agent", async (c) => {

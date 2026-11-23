@@ -13,6 +13,7 @@ import { MAX_TRIGGER_INPUT, type TriggerSettings } from "../triggers/triggers";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "../chat/chat-steps";
 import {
   resolveTurnInput,
+  turnCallUserId,
   turnInputMessageId,
   turnVisitError,
   type TurnTrigger,
@@ -146,7 +147,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       messages,
       visited: run.visited,
       chatUserId: run.trigger === "chat" ? run.launcherUserId || undefined : undefined,
-      callUserId: run.launcherUserId || "",
+      callUserId: turnCallUserId(run.trigger, run.launcherUserId, agent.owner_id),
       signal: controller.signal,
       onProgress: (progress) => writer.update(progress),
     });

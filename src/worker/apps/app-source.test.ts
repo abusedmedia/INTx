@@ -198,6 +198,8 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /import ReactECharts from "echarts-for-react"/);
   assert.match(prompt, /import \* as echarts from "echarts"/);
   assert.match(prompt, /intx\.callTool/);
+  assert.match(prompt, /intx\.activity\(name\)/);
+  assert.match(prompt, /Opening the page is already recorded/);
   assert.match(prompt, /The promise resolves to a string/);
   assert.match(prompt, /call JSON\.parse before reading a field/);
   assert.match(prompt, /Do not use a property on the string itself/);
@@ -210,6 +212,12 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /does not start a model turn/);
   assert.match(prompt, /collection of records/);
   assert.match(prompt, /"type":"database"/);
+  assert.match(prompt, /inputSchema and outputSchema are JSON Schema objects/);
+  assert.match(prompt, /Do not write them as strings/);
+  assert.match(prompt, /Use "number" for ids and counts, not "integer"/);
+  assert.match(prompt, /"after_id":\{"type":"number"/);
+  assert.match(prompt, /"inputSchema":\{"type":"object"/);
+  assert.doesNotMatch(prompt, /"inputSchema":"\{/);
   assert.match(prompt, /already names one or more agents with database calls/);
   assert.match(prompt, /Create a new agent/);
   assert.match(prompt, /agentId set to that agent's id/);

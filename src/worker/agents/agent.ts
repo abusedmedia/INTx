@@ -24,10 +24,12 @@ import {
 import { parseAgentObjectName } from "./agent-name";
 import {
   readOwnedSchema,
+  readOwnedTables,
   runOwnedQuery,
   runOwnedReturning,
   runOwnedStatement,
   type AgentSqlValue,
+  type OwnedTable,
   type StoreKind,
 } from "./agent-store";
 import { adoptLegacyChat } from "../chat/chat-store";
@@ -227,6 +229,10 @@ export class PlatformAgent extends Agent<Env, AgentState> {
 
   async readStoreSchema(): Promise<string> {
     return readOwnedSchema(this.ctx.storage.sql);
+  }
+
+  async readStoreTables(): Promise<OwnedTable[]> {
+    return readOwnedTables(this.ctx.storage.sql);
   }
 
   async runStore(kind: StoreKind, statement: string, params: AgentSqlValue[]): Promise<string> {

@@ -2,6 +2,10 @@ import { BRIDGE_PLUGIN_KEY, bridgeSurface } from "../../tools/bridge/tool.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
 import type { ToolCallContext, ToolSettingValue } from "../../tools/types.ts";
+import { readActivityListArgs } from "../activities/activity-args.ts";
+import { listOwnedAgentActivity } from "../activities/agent-activity.ts";
+import { readOwnedAppActivity } from "../activities/app-accesses-db.ts";
+import { enabledToolKeys, readToolActivity } from "../activities/tool-runs-db.ts";
 
 export { BRIDGE_PLUGIN_KEY };
 
@@ -10,6 +14,7 @@ const NEED_PERSON = "This bridge needs the signed-in person.";
 export async function runBridgeTool(
   env: Env,
   values: Record<string, ToolSettingValue>,
+  args: Record<string, unknown> = {},
   context?: ToolCallContext,
 ): Promise<string> {
   const surface = bridgeSurface(values);
@@ -26,7 +31,6 @@ export async function runBridgeTool(
 
   if (surface === "Agents") {
     if (!userId) return JSON.stringify({ error: NEED_PERSON });
-    // Dynamic import keeps Node tests off worker modules that use extensionless paths.
     const { listAgentsForUser } = await import("../agents/agents-db.ts");
     const agents = await listAgentsForUser(env, userId);
     return JSON.stringify({
@@ -44,7 +48,6 @@ export async function runBridgeTool(
   }
 
   if (surface === "Tools") {
-    // Dynamic import avoids a cycle with tools.ts → tool-instances → bridge-run.
     const { loadToolCatalog } = await import("./tools.ts");
     const catalog = await loadToolCatalog(env);
     const tools = catalog.tools
@@ -59,6 +62,52 @@ export async function runBridgeTool(
         };
       });
     return JSON.stringify({ tools });
+  }
+
+  if (surface === "Agent Activity") {
+    if (!userId) return JSON.stringify({ error: NEED_PERSON });
+    const filter = readActivityListArgs(args, "agentId");
+    if ("error" in filter) return JSON.stringify(filter);
+    const activity = await listOwnedAgentActivity(env, userId, filter);
+    return JSON.stringify({ total: activity.total, runs: activity.runs });
+  }
+
+  if (surface === "App Activity") {
+    if (!userId) return JSON.stringify({ error: NEED_PERSON });
+    const filter = readActivityListArgs(args, "appId");
+    if ("error" in filter) return JSON.stringify(filter);
+    const activity = await readOwnedAppActivity(env, userId, filter);
+    return JSON.stringify(activity);
+  }
+
+  if (surface === "Tool Activity") {
+    const filter = readActivityListArgs(args, "toolKey");
+    if ("error" in filter) return JSON.stringify(filter);
+    const keys = await enabledToolKeys(env);
+    if (filter.id) {
+      if (!keys.has(filter.id)) return JSON.stringify({ error: "That tool is not available." });
+      const detail = await readToolActivity(env, filter.id, filter.limit, filter.since);
+      return JSON.stringify(
+        detail ?? {
+          tool: { key: filter.id, name: filter.id },
+          totals: { calls: 0, errors: 0, byTrigger: [] },
+          runs: [],
+        },
+      );
+    }
+    const listed = [];
+    for (const key of keys) {
+      const detail = await readToolActivity(env, key, filter.limit, filter.since);
+      if (!detail || detail.totals.calls === 0) continue;
+      listed.push({
+        key: detail.tool.key,
+        name: detail.tool.name,
+        calls: detail.totals.calls,
+        errors: detail.totals.errors,
+        runs: detail.runs,
+      });
+    }
+    return JSON.stringify({ tools: listed });
   }
 
   return JSON.stringify({ error: "Choose a surface." });

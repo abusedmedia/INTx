@@ -267,6 +267,10 @@ function AgentWorkspace({
   onTriggers: (triggers: AgentTriggerFlags) => void;
   editing: boolean;
 }) {
+  const [asideTab, setAsideTab] = useState<string | null>("settings");
+  useEffect(() => {
+    setAsideTab("settings");
+  }, [agent.id]);
   const chat = (
     <ChatPanel
       key={agent.id}
@@ -298,7 +302,8 @@ function AgentWorkspace({
       aside={
         <Tabs
           key={agent.id}
-          defaultValue="settings"
+          value={asideTab}
+          onChange={setAsideTab}
           keepMounted
           keepMountedMode="display-none"
           className="intx-interface-tabs"
@@ -353,7 +358,7 @@ function AgentWorkspace({
             <AgentTriggers agentId={agent.id} onSaved={onTriggers} />
           </Tabs.Panel>
           <Tabs.Panel value="database" className="intx-interface-tab">
-            <AgentDatabase agentId={agent.id} />
+            {asideTab === "database" ? <AgentDatabase agentId={agent.id} /> : null}
           </Tabs.Panel>
         </Tabs>
       }

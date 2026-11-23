@@ -1,6 +1,8 @@
 import type { Hono } from "hono";
 import { listActivityAgents, listActivityLaunchers, listActivityOwners, readActivity } from "./activities-db";
+import { appActivityScope, listAppActivity, listAppActivityOwners, readAppActivity } from "./app-accesses-db";
 import { parseActivityQuery } from "./activities";
+import { enabledToolKeys, listToolActivity, readToolActivity } from "./tool-runs-db";
 import { userIsAdmin, type AppEnv } from "../auth/auth";
 
 /** Admins may filter by any owner. Everyone else is locked to their own agents. */
@@ -14,6 +16,40 @@ function activityOwnerScope(
 }
 
 export function mountActivityRoutes(app: Hono<AppEnv>): void {
+  app.get("/api/activities/apps", async (c) => {
+    const user = c.get("user");
+    const query = parseActivityQuery(c.req.query("owner"), undefined);
+    const { admin, ownerId } = activityOwnerScope(c.env, user, query.ownerId);
+    const scope = appActivityScope(admin, admin ? ownerId : "", user.id);
+    const [owners, apps] = await Promise.all([
+      admin ? listAppActivityOwners(c.env) : Promise.resolve([]),
+      listAppActivity(c.env, scope),
+    ]);
+    return c.json({ owners, apps });
+  });
+
+  app.get("/api/activities/apps/:appId", async (c) => {
+    const user = c.get("user");
+    const query = parseActivityQuery(c.req.query("owner"), undefined);
+    const { admin, ownerId } = activityOwnerScope(c.env, user, query.ownerId);
+    const scope = appActivityScope(admin, admin ? ownerId : "", user.id);
+    const detail = await readAppActivity(c.env, c.req.param("appId"), scope);
+    if (!detail) return c.json({ error: "App not found." }, 404);
+    return c.json(detail);
+  });
+
+  app.get("/api/activities/tools", async (c) => {
+    return c.json({ tools: await listToolActivity(c.env) });
+  });
+
+  app.get("/api/activities/tools/:toolKey", async (c) => {
+    const toolKey = c.req.param("toolKey");
+    if (!(await enabledToolKeys(c.env)).has(toolKey)) return c.json({ error: "Tool not found." }, 404);
+    const detail = await readToolActivity(c.env, toolKey);
+    if (!detail) return c.json({ error: "Tool not found." }, 404);
+    return c.json(detail);
+  });
+
   app.get("/api/activities", async (c) => {
     const user = c.get("user");
     const query = parseActivityQuery(c.req.query("owner"), c.req.query("launcher"));

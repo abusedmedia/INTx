@@ -308,18 +308,27 @@ function schemaText(value: unknown): string | null {
   return null;
 }
 
+function schemaFieldType(value: unknown): DbFieldType | null {
+  if (value === "integer") return "number";
+  if (typeof value === "string" && FIELD_TYPES.has(value)) return value as DbFieldType;
+  return null;
+}
+
 function fieldType(value: unknown): { type: DbFieldType; nullable: boolean } | null {
   if (typeof value === "string") {
-    if (!FIELD_TYPES.has(value)) return null;
-    return { type: value as DbFieldType, nullable: false };
+    const type = schemaFieldType(value);
+    if (!type) return null;
+    return { type, nullable: false };
   }
   if (!Array.isArray(value) || value.length !== 2) return null;
   const [first, second] = value;
-  if (first === "null" && typeof second === "string" && FIELD_TYPES.has(second)) {
-    return { type: second as DbFieldType, nullable: true };
+  if (first === "null") {
+    const type = schemaFieldType(second);
+    return type ? { type, nullable: true } : null;
   }
-  if (second === "null" && typeof first === "string" && FIELD_TYPES.has(first)) {
-    return { type: first as DbFieldType, nullable: true };
+  if (second === "null") {
+    const type = schemaFieldType(first);
+    return type ? { type, nullable: true } : null;
   }
   return null;
 }

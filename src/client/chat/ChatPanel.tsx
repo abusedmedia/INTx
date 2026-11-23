@@ -396,6 +396,18 @@ export function ChatPanel({
     setDraftDocuments((current) => [...current, { id: crypto.randomUUID(), title, body }]);
   }
 
+  function rememberDocuments(documents: Array<{ title: string; body: string }>) {
+    if (documents.length < 1) return;
+    setDraftDocuments((current) => [
+      ...current,
+      ...documents.map((document) => ({
+        id: crypto.randomUUID(),
+        title: document.title,
+        body: document.body,
+      })),
+    ]);
+  }
+
   async function openDocument(documentId: string) {
     if (!onLoadDocument || openingDocument) return;
     setOpeningDocument(true);
@@ -689,11 +701,13 @@ export function ChatPanel({
     try {
       let documentCount = draftDocumentsRef.current.length;
       let problem: string | null = null;
+      const attached: Array<{ title: string; body: string }> = [];
+      const images: File[] = [];
       for (const file of files) {
         if (!documentsEnabled) {
           const next = pasteImageError(file);
           if (next) problem ??= next;
-          else rememberImage(file);
+          else images.push(file);
           continue;
         }
         if (isTextDocumentFile(file)) {
@@ -702,7 +716,7 @@ export function ChatPanel({
             problem ??= decision.error;
             continue;
           }
-          rememberDocument(decision.title, decision.body);
+          attached.push({ title: decision.title, body: decision.body });
           documentCount += 1;
           continue;
         }
@@ -712,12 +726,14 @@ export function ChatPanel({
             problem ??= decision.error;
             continue;
           }
-          rememberDocument(decision.title, decision.body);
+          attached.push({ title: decision.title, body: decision.body });
           documentCount += 1;
           continue;
         }
         problem ??= "Attach a text, PDF, image, or Office file.";
       }
+      rememberDocuments(attached);
+      for (const file of images) rememberImage(file);
       onError(problem);
     } finally {
       setAttaching(false);

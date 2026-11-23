@@ -67,6 +67,7 @@ export function PublicApp({ path }: { path: string }) {
       <AppFrame
         appId={id ?? ""}
         callsPath={id ? `/api/pub/${id}/calls` : undefined}
+        activitySource="public"
         title={page.name}
         doc={frame.doc}
         className="intx-interface-frame"

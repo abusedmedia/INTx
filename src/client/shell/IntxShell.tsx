@@ -10,6 +10,7 @@ import {
   Menu,
   NavLink,
   ScrollArea,
+  SegmentedControl,
   Select,
   Stack,
   Text,
@@ -238,11 +239,15 @@ type ActivityAgentItem = {
 
 type ActivityOption = { id: string; label: string };
 
+export type ActivityKind = "agents" | "apps" | "tools";
+
 type ActivitiesShellProps = {
   section: "activities";
   user: ShellUser;
   admin: boolean;
   sections: AppSection[];
+  kind: ActivityKind;
+  onKind: (kind: ActivityKind) => void;
   owners: { id: string; email: string; name: string }[];
   launchers: ActivityOption[];
   ownerId: string;
@@ -879,7 +884,18 @@ export function IntxShell(
             onNavigate={closeNavIfMobile}
             gap="xs"
           >
-            {activitiesProps.admin ? (
+            <SegmentedControl
+              fullWidth
+              size="xs"
+              value={activitiesProps.kind}
+              data={[
+                { label: "Agents", value: "agents" },
+                { label: "Apps", value: "apps" },
+                { label: "Tools", value: "tools" },
+              ]}
+              onChange={(value) => activitiesProps.onKind(value as "agents" | "apps" | "tools")}
+            />
+            {activitiesProps.admin && activitiesProps.kind !== "tools" ? (
               <Select
                 label="Owner"
                 size="xs"
@@ -897,6 +913,7 @@ export function IntxShell(
                 }}
               />
             ) : null}
+            {activitiesProps.kind === "agents" ? (
             <Select
               label="Launcher"
               size="xs"
@@ -913,7 +930,8 @@ export function IntxShell(
                 if (value) activitiesProps.onLauncher(value);
               }}
             />
-            <ScrollArea flex={1} type="auto" offsetScrollbars>
+            ) : null}
+            <ScrollArea flex={1} mih={0} type="auto" offsetScrollbars>
               {activitiesProps.loadingAgents ? (
                 <Center py="md">
                   <Loader size="sm" />

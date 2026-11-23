@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  INTX_CALL_ACTIVITY,
   INTX_FIT,
   INTX_REPLY,
   INTX_THEME,
@@ -60,6 +61,7 @@ export function AppFrame({
   notifyTheme = false,
   fitContent = false,
   callsPath,
+  activitySource = "apps",
 }: {
   appId: string;
   title: string;
@@ -69,15 +71,18 @@ export function AppFrame({
   notifyTheme?: boolean;
   fitContent?: boolean;
   callsPath?: string;
+  activitySource?: "apps" | "chat" | "public";
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const appIdRef = useRef(appId);
   const callsPathRef = useRef(callsPath);
+  const activitySourceRef = useRef(activitySource);
   const fitRef = useRef(fitContent);
   const { accent } = useAccent();
   const [height, setHeight] = useState<number | null>(null);
   appIdRef.current = appId;
   callsPathRef.current = callsPath;
+  activitySourceRef.current = activitySource;
   fitRef.current = fitContent;
 
   useEffect(() => {
@@ -101,15 +106,22 @@ export function AppFrame({
       const call = event.data;
       const target = frame;
       const id = appIdRef.current;
-      void api<{ result: string }>(callsPathRef.current ?? `/api/apps/${id}/calls`, {
+      const calls = callsPathRef.current ?? `/api/apps/${id}/calls`;
+      const activity = calls.endsWith("/calls") ? `${calls.slice(0, -"calls".length)}activity` : `/api/apps/${id}/activity`;
+      const path = call.kind === INTX_CALL_ACTIVITY ? activity : calls;
+      const body =
+        call.kind === INTX_CALL_ACTIVITY
+          ? { name: call.name ?? "", source: activitySourceRef.current }
+          : {
+              kind: call.kind,
+              name: call.name,
+              args: call.args,
+              agentId: call.agentId,
+              input: call.input,
+            };
+      void api<{ result: string }>(path, {
         method: "POST",
-        body: JSON.stringify({
-          kind: call.kind,
-          name: call.name,
-          args: call.args,
-          agentId: call.agentId,
-          input: call.input,
-        }),
+        body: JSON.stringify(body),
       }).then(
         (body) => {
           if (frameRef.current?.contentWindow !== target) return;

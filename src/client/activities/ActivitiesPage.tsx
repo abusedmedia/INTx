@@ -20,6 +20,8 @@ import {
 import { IconChevronLeft, IconChevronRight, IconTool } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, messageOf } from "../api";
+import { ActivityFeed } from "./ActivityFeed";
+import type { ActivityKind } from "../shell/IntxShell";
 import { AppReply } from "../chat/AppReply";
 import { absoluteTime, formatDuration, relativeTime } from "../chat/relative-time";
 import type { AppSection } from "../sections";
@@ -82,6 +84,46 @@ type ActivityRun = {
 };
 type Catalog = { owners: ActivityOwner[]; launchers: ActivityLauncher[]; agents: ActivityAgent[] };
 type Detail = { agent: { id: string; name: string; ownerEmail: string; ownerName: string }; runs: ActivityRun[] };
+type AppActivityItem = {
+  id: string;
+  name: string;
+  ownerEmail: string;
+  builtIn: boolean;
+  opens: number;
+  people: number;
+  publicOpens: number;
+  lastAt: string;
+};
+type AppCatalog = { owners: ActivityOwner[]; apps: AppActivityItem[] };
+type AppAccess = { id: string; email: string; name: string; source: string; event?: string; createdAt: string };
+type AppDetail = {
+  app: { id: string; name: string; ownerEmail: string; builtIn: boolean };
+  totals: { opens: number; people: number; publicOpens: number };
+  accesses: AppAccess[];
+};
+type ToolActivityItem = { key: string; name: string; calls: number; errors: number; lastAt: string };
+type ToolCatalog = { tools: ToolActivityItem[] };
+type ToolRun = { id: string; email: string; name: string; trigger: string; status: string; error: string | null; createdAt: string };
+type ToolDetail = {
+  tool: { key: string; name: string };
+  totals: { calls: number; errors: number; byTrigger: { trigger: string; calls: number; errors: number }[] };
+  runs: ToolRun[];
+};
+
+function sourceLabel(source: string): string {
+  if (source === "chat") return "Chat";
+  if (source === "public") return "Public";
+  return "Apps";
+}
+
+function accessLabel(source: string, event: string): string {
+  const where = sourceLabel(source);
+  return event ? `${event} · ${where}` : where;
+}
+
+function personLabel(name: string, email: string): string {
+  return name || email || "Anonymous";
+}
 
 function activityQuery(ownerId: string, launcherId: string): string {
   const params = new URLSearchParams();
@@ -89,6 +131,81 @@ function activityQuery(ownerId: string, launcherId: string): string {
   if (launcherId !== "all") params.set("launcher", launcherId);
   const text = params.toString();
   return text ? `?${text}` : "";
+}
+
+function PlatformActivity({
+  kind,
+  loaded,
+  error,
+  selected,
+  app,
+  tool,
+}: {
+  kind: "apps" | "tools";
+  loaded: boolean;
+  error: string | null;
+  selected: boolean;
+  app: AppDetail | null;
+  tool: ToolDetail | null;
+}) {
+  return (
+    <Box className={selected ? "intx-page intx-page--interface" : "intx-page intx-page--empty"}>
+      {error ? (
+        <Alert color="red" title="Something went wrong" m="sm">
+          {error}
+        </Alert>
+      ) : null}
+      {!selected || (kind === "apps" ? !app : !tool) ? (
+        <EmptyBody
+          picture="agent"
+          sentence={
+            !loaded || selected
+              ? "Loading activity."
+              : kind === "apps"
+                ? "An app open shows up here when someone opens the page, including a public link."
+                : "A tool call shows up here after Test, a schedule, an API call, an agent, an app, or MCP."
+          }
+        />
+      ) : (
+        <Box className="intx-interface-stage intx-activity-stage">
+          <ScrollArea type="auto" offsetScrollbars>
+            {kind === "apps" && app ? (
+              <ActivityFeed
+                title={app.app.name}
+                subtitle={app.app.builtIn ? "Built in" : app.app.ownerEmail}
+                totals={[
+                  { label: "Opens", value: String(app.totals.opens) },
+                  { label: "People", value: String(app.totals.people) },
+                  { label: "Public", value: String(app.totals.publicOpens) },
+                ]}
+                rows={app.accesses.map((row) => ({
+                  id: row.id,
+                  primary: personLabel(row.name, row.email),
+                  secondary: `${accessLabel(row.source, row.event ?? "")} · ${absoluteTime(row.createdAt)}`,
+                }))}
+                empty="No opens in this list."
+              />
+            ) : tool ? (
+              <ActivityFeed
+                title={tool.tool.name}
+                subtitle={tool.totals.byTrigger.map((item) => `${item.trigger} ${item.calls}`).join(" · ")}
+                totals={[
+                  { label: "Calls", value: String(tool.totals.calls) },
+                  { label: "Failed", value: String(tool.totals.errors) },
+                ]}
+                rows={tool.runs.map((row) => ({
+                  id: row.id,
+                  primary: `${personLabel(row.name, row.email)} · ${row.trigger} · ${statusLabel(row.status)}`,
+                  secondary: [absoluteTime(row.createdAt), row.error ?? ""].filter(Boolean).join(" · "),
+                }))}
+                empty="No calls in this list."
+              />
+            ) : null}
+          </ScrollArea>
+        </Box>
+      )}
+    </Box>
+  );
 }
 
 function statusLabel(status: string): string {
@@ -167,6 +284,7 @@ export function ActivitiesPage({
   admin: boolean;
   sections: AppSection[];
 }) {
+  const [kind, setKind] = useState<ActivityKind>("agents");
   const [ownerId, setOwnerId] = useState("all");
   const [launcherId, setLauncherId] = useState("all");
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -174,6 +292,14 @@ export function ActivitiesPage({
   const [detail, setDetail] = useState<Detail | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [appCatalog, setAppCatalog] = useState<AppCatalog | null>(null);
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
+  const [appDetail, setAppDetail] = useState<AppDetail | null>(null);
+  const [loadedApps, setLoadedApps] = useState(false);
+  const [toolCatalog, setToolCatalog] = useState<ToolCatalog | null>(null);
+  const [selectedToolKey, setSelectedToolKey] = useState<string | null>(null);
+  const [toolDetail, setToolDetail] = useState<ToolDetail | null>(null);
+  const [loadedTools, setLoadedTools] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState(true);
   const [asideTab, setAsideTab] = useState<string | null>("details");
@@ -184,6 +310,7 @@ export function ActivitiesPage({
   useEffect(() => {
     let cancel = false;
     let timer = 0;
+    if (kind !== "agents") return;
     async function pull() {
       try {
         const body = await api<Catalog>(`/api/activities${query}`);
@@ -217,10 +344,10 @@ export function ActivitiesPage({
       cancel = true;
       window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, kind]);
 
   useEffect(() => {
-    if (!catalog) return;
+    if (kind !== "agents" || !catalog) return;
     if (ownerId !== "all" && !catalog.owners.some((owner) => owner.id === ownerId)) setOwnerId("all");
     if (launcherId !== "all" && !catalog.launchers.some((launcher) => launcher.id === launcherId)) {
       setLauncherId("all");
@@ -228,10 +355,10 @@ export function ActivitiesPage({
     setSelectedAgentId((current) =>
       current && catalog.agents.some((agent) => agent.id === current) ? current : null,
     );
-  }, [catalog, ownerId, launcherId]);
+  }, [catalog, ownerId, launcherId, kind]);
 
   useEffect(() => {
-    if (!selectedAgentId) {
+    if (kind !== "agents" || !selectedAgentId) {
       setDetail(null);
       return;
     }
@@ -270,7 +397,7 @@ export function ActivitiesPage({
       cancel = true;
       window.clearTimeout(timer);
     };
-  }, [selectedAgentId, query]);
+  }, [selectedAgentId, query, kind]);
 
   const detailRunning = detail?.runs.some((run) => run.status === "running") ?? false;
   useEffect(() => {
@@ -279,17 +406,160 @@ export function ActivitiesPage({
     return () => window.clearInterval(timer);
   }, [detailRunning]);
 
+  const ownerOnly = ownerId === "all" ? "" : `?owner=${encodeURIComponent(ownerId)}`;
+
+  useEffect(() => {
+    if (kind !== "apps") return;
+    let cancel = false;
+    api<AppCatalog>(`/api/activities/apps${ownerOnly}`)
+      .then((body) => {
+        if (cancel) return;
+        setAppCatalog(body);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!cancel) setError(messageOf(err));
+      })
+      .finally(() => {
+        if (!cancel) setLoadedApps(true);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [kind, ownerOnly]);
+
+  useEffect(() => {
+    if (kind !== "apps") return;
+    if (!appCatalog) return;
+    if (ownerId !== "all" && !appCatalog.owners.some((owner) => owner.id === ownerId)) setOwnerId("all");
+    setSelectedAppId((current) => (current && appCatalog.apps.some((app) => app.id === current) ? current : null));
+  }, [appCatalog, ownerId, kind]);
+
+  useEffect(() => {
+    if (kind !== "apps" || !selectedAppId) {
+      setAppDetail(null);
+      return;
+    }
+    let cancel = false;
+    const appId = selectedAppId;
+    api<AppDetail>(`/api/activities/apps/${appId}${ownerOnly}`)
+      .then((body) => {
+        if (!cancel) setAppDetail(body);
+      })
+      .catch((err: unknown) => {
+        if (cancel) return;
+        setAppDetail(null);
+        if (messageOf(err) !== "App not found.") setError(messageOf(err));
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [kind, selectedAppId, ownerOnly]);
+
+  useEffect(() => {
+    if (kind !== "tools") return;
+    let cancel = false;
+    api<ToolCatalog>("/api/activities/tools")
+      .then((body) => {
+        if (cancel) return;
+        setToolCatalog(body);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!cancel) setError(messageOf(err));
+      })
+      .finally(() => {
+        if (!cancel) setLoadedTools(true);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [kind]);
+
+  useEffect(() => {
+    if (kind !== "tools" || !toolCatalog) return;
+    setSelectedToolKey((current) =>
+      current && toolCatalog.tools.some((tool) => tool.key === current) ? current : null,
+    );
+  }, [toolCatalog, kind]);
+
+  useEffect(() => {
+    if (kind !== "tools" || !selectedToolKey) {
+      setToolDetail(null);
+      return;
+    }
+    let cancel = false;
+    const toolKey = selectedToolKey;
+    api<ToolDetail>(`/api/activities/tools/${encodeURIComponent(toolKey)}`)
+      .then((body) => {
+        if (!cancel) setToolDetail(body);
+      })
+      .catch((err: unknown) => {
+        if (cancel) return;
+        setToolDetail(null);
+        if (messageOf(err) !== "Tool not found.") setError(messageOf(err));
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [kind, selectedToolKey]);
+
   const agents = catalog?.agents ?? [];
+  const apps = appCatalog?.apps ?? [];
+  const tools = toolCatalog?.tools ?? [];
+  const listLoaded = kind === "agents" ? loaded : kind === "apps" ? loadedApps : loadedTools;
+  const listItems =
+    kind === "agents"
+      ? agents.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          description: [
+            admin ? agent.ownerEmail : "",
+            agent.running ? "Running" : statusLabel(agent.lastStatus),
+            relativeTime(agent.lastRunAt, now),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          running: agent.running,
+        }))
+      : kind === "apps"
+        ? apps.map((app) => ({
+            id: app.id,
+            name: app.name,
+            description: [
+              admin ? app.ownerEmail : "",
+              `${app.opens} opens`,
+              relativeTime(app.lastAt, now),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            running: false,
+          }))
+        : tools.map((tool) => ({
+            id: tool.key,
+            name: tool.name,
+            description: [`${tool.calls} calls`, tool.errors ? `${tool.errors} failed` : "", relativeTime(tool.lastAt, now)]
+              .filter(Boolean)
+              .join(" · "),
+            running: false,
+          }));
+  const selectedId = kind === "agents" ? selectedAgentId : kind === "apps" ? selectedAppId : selectedToolKey;
   const agentDetail = detail?.agent.id === selectedAgentId ? detail : null;
   const selectedRun = agentDetail?.runs.find((run) => run.id === selectedRunId) ?? null;
   const activeAsideTab = selectedRun ? asideTab : "details";
   const emptyLabel =
-    catalog &&
-    agents.length === 0 &&
-    launcherId === "all" &&
-    (admin ? ownerId === "all" && catalog.owners.length === 0 : catalog.launchers.length === 0)
-      ? "No runs yet."
-      : "No agents match these filters.";
+    kind === "apps"
+      ? apps.length === 0
+        ? "No app opens yet."
+        : "No apps match this owner."
+      : kind === "tools"
+        ? "No tool calls yet."
+        : catalog &&
+            agents.length === 0 &&
+            launcherId === "all" &&
+            (admin ? ownerId === "all" && catalog.owners.length === 0 : catalog.launchers.length === 0)
+          ? "No runs yet."
+          : "No agents match these filters.";
 
   return (
     <IntxShell
@@ -297,7 +567,12 @@ export function ActivitiesPage({
       user={user}
       admin={admin}
       sections={sections}
-      owners={catalog?.owners ?? []}
+      kind={kind}
+      onKind={(next) => {
+        setKind(next);
+        setError(null);
+      }}
+      owners={kind === "apps" ? (appCatalog?.owners ?? []) : (catalog?.owners ?? [])}
       launchers={catalog?.launchers ?? []}
       ownerId={ownerId}
       launcherId={launcherId}
@@ -309,27 +584,28 @@ export function ActivitiesPage({
         setLauncherId(id);
         setSelectedRunId(null);
       }}
-      agents={agents.map((agent) => ({
-        id: agent.id,
-        name: agent.name,
-        description: [
-          admin ? agent.ownerEmail : "",
-          agent.running ? "Running" : statusLabel(agent.lastStatus),
-          relativeTime(agent.lastRunAt, now),
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        running: agent.running,
-      }))}
-      loadingAgents={!loaded}
+      agents={listItems}
+      loadingAgents={!listLoaded}
       emptyLabel={emptyLabel}
-      selectedAgentId={selectedAgentId}
+      selectedAgentId={selectedId}
       onSelectAgent={(id) => {
-        setSelectedAgentId(id);
+        if (kind === "apps") setSelectedAppId(id);
+        else if (kind === "tools") setSelectedToolKey(id);
+        else setSelectedAgentId(id);
         setSelectedRunId(null);
         setAsideOpen(true);
       }}
     >
+      {kind === "apps" || kind === "tools" ? (
+        <PlatformActivity
+          kind={kind}
+          loaded={listLoaded}
+          error={error}
+          selected={Boolean(selectedId)}
+          app={appDetail?.app.id === selectedAppId ? appDetail : null}
+          tool={toolDetail?.tool.key === selectedToolKey ? toolDetail : null}
+        />
+      ) : (
       <Box className={selectedAgentId ? "intx-page intx-page--interface" : "intx-page intx-page--empty"}>
         {error ? (
           <Alert color="red" title="Something went wrong" m="sm">
@@ -457,6 +733,7 @@ export function ActivitiesPage({
           </InterfaceWorkspace>
         )}
       </Box>
+      )}
     </IntxShell>
   );
 }

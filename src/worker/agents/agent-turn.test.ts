@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveTurnInput, turnInputMessageId, turnVisitError } from "./turn-input.ts";
+import { resolveTurnInput, turnCallUserId, turnInputMessageId, turnVisitError } from "./turn-input.ts";
 import { emptyTriggerSettings } from "../triggers/triggers.ts";
 
 test("a disabled schedule does not start a turn", () => {
@@ -60,4 +60,12 @@ test("a function call stays inside the call chain", () => {
 
 test("a chat input message id is stable for the run", () => {
   assert.equal(turnInputMessageId("run-1"), "run-1:input");
+});
+
+test("schedule and API tool calls act as the agent owner", () => {
+  assert.equal(turnCallUserId("schedule", "", "owner-1"), "owner-1");
+  assert.equal(turnCallUserId("api", "", "owner-1"), "owner-1");
+  assert.equal(turnCallUserId("chat", "user-9", "owner-1"), "user-9");
+  assert.equal(turnCallUserId("mcp", "user-9", "owner-1"), "user-9");
+  assert.equal(turnCallUserId("function", "", "owner-1"), "");
 });

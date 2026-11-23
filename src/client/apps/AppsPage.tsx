@@ -199,7 +199,7 @@ export function AppsPage({
     let cancelled = false;
     setLoadingChat(!messagesRef.current[appId]);
     setError(null);
-    api<AppTurnBody>(`/api/apps/${appId}`)
+    api<AppTurnBody>(`/api/apps/${appId}?source=apps`)
       .then((body) => {
         if (cancelled || runningRef.current[appId]) return;
         applyTurn(appId, body);

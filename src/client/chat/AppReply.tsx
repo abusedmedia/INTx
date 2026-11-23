@@ -30,7 +30,7 @@ export function AppReply({
     let cancel = false;
     setPage(null);
     setError(null);
-    api<{ app: InterfacePage }>(`/api/apps/${appId}`)
+    api<{ app: InterfacePage }>(`/api/apps/${appId}?source=chat`)
       .then((body) => {
         if (!cancel) setPage(body.app);
       })
@@ -58,6 +58,7 @@ export function AppReply({
           className="intx-interface-chat-frame"
           frameKey={page.updatedAt}
           notifyTheme={frame.theme}
+          activitySource="chat"
           fitContent
         />
       ) : page ? (

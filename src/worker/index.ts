@@ -8,7 +8,7 @@ import { readAgentDbCalls, writeAgentDbCalls } from "./agents/agent-db-call-db";
 import { readAgentDbCallInput, readAgentDbCallsInput } from "./agents/agent-db-call";
 import { confirmAgentDatabaseProposal } from "./agents/agent-database-confirm";
 import { runAgentDbContract } from "./agents/agent-db-run";
-import { deleteOwnedAgent, ensureAgentChat, startAgentTurn } from "./agents/agent-stub";
+import { deleteOwnedAgent, ensureAgentChat, readAgentStoreTables, startAgentTurn } from "./agents/agent-stub";
 import { agentIsRunning, readChatActivity, readRun } from "./activities/runs-db";
 import {
   createAgent,
@@ -384,7 +384,12 @@ app.get("/api/agents/:agentId/database", async (c) => {
   const agentId = c.req.param("agentId");
   const agent = await getAgentForOwner(c.env, user.id, agentId);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
-  return c.json({ database: await readAgentDbCalls(c.env, agentId) });
+  const tables = await readAgentStoreTables(c.env, user.id, agentId);
+  return c.json({
+    database: await readAgentDbCalls(c.env, agentId),
+    tables: tables ?? [],
+    ...(tables === null ? { tablesError: "The private database could not be read." } : {}),
+  });
 });
 
 app.put("/api/agents/:agentId/database", async (c) => {

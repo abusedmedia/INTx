@@ -1,5 +1,6 @@
 import { jsonSchemaPrompt, type ResponseSchema } from "../../response-model.ts";
 import { widgetPrompt } from "../../widgets/registry.ts";
+import { databaseProposalShapePrompt } from "../apps/app-database-proposal.ts";
 import { storePrompt } from "../agents/agent-store.ts";
 
 const FALLBACK_INSTRUCTIONS = "You are a helpful assistant. Answer clearly and concisely.";
@@ -39,7 +40,12 @@ export function buildAgentSystemPrompt(
   if (databaseCalls && mode === "widget") {
     parts.push(
       "",
-      "When the person asks to expose this agent's database for apps, or to add named database calls, the reply is a database proposal and nothing else. Do not create the table with agent_schema in that turn. The proposal is {\"type\":\"database\",\"content\":{\"name\":\"this agent's name\",\"instructions\":\"what the records are\",\"statement\":\"CREATE TABLE places (name TEXT)\",\"calls\":[{\"name\":\"list\",\"inputSchema\":\"{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{}}\",\"outputSchema\":\"{\\\"type\\\":\\\"array\\\",\\\"items\\\":{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"name\\\":{\\\"type\\\":\\\"string\\\"}},\\\"required\\\":[\\\"name\\\"]}}\",\"statement\":\"SELECT name FROM places\",\"params\":[]}]}}. name is this agent's name, at most 80 characters. instructions describe the records. statement is one CREATE TABLE. Each call has name, inputSchema, outputSchema, statement, and params. A call statement is one SELECT, or one INSERT, UPDATE, or DELETE that uses RETURNING. Confirm saves the table and the calls. Do not claim the calls are saved until they confirm.",
+      [
+        "When the person asks to expose this agent's database for apps, or to add named database calls, the reply is a database proposal and nothing else.",
+        "Do not create the table with agent_schema in that turn.",
+        databaseProposalShapePrompt({ nameHint: "this agent's name, at most 80 characters" }),
+        "Confirm saves the table and the calls. Do not claim the calls are saved until they confirm.",
+      ].join(" "),
     );
   }
   const reply =

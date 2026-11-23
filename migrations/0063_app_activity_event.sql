@@ -1,0 +1,1 @@
+ALTER TABLE app_accesses ADD COLUMN event TEXT NOT NULL DEFAULT '';
