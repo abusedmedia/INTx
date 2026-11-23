@@ -1,6 +1,6 @@
 import { getAgentByName } from "agents";
 import { documentReadCall } from "./agent-documents.ts";
-import { agentObjectName } from "./agent-name";
+import { agentObjectName } from "./agent-name.ts";
 import { storeCall, type AgentSqlValue, type OwnedTable } from "./agent-store";
 import { deleteAgentForOwner, getAgentForOwner } from "./agents-db";
 import type { TurnRequest, TurnStart } from "./agent-turn";

@@ -60,12 +60,21 @@ type ActivityToolCall = {
   input: string;
   output: string;
 };
+type ActivityTurnUsage = {
+  provider: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costUsd: number | null;
+};
 type ActivityTurn = {
   turn: number;
   thought: string;
   text: string;
   reply: string;
   tools: ActivityToolCall[];
+  usage: ActivityTurnUsage | null;
 };
 type ActivityRun = {
   id: string;
@@ -81,6 +90,12 @@ type ActivityRun = {
   tools: string[] | null;
   turns: number | null;
   turnTools: ActivityTurn[] | null;
+  provider: string;
+  model: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  costUsd: number | null;
 };
 type Catalog = { owners: ActivityOwner[]; launchers: ActivityLauncher[]; agents: ActivityAgent[] };
 type Detail = { agent: { id: string; name: string; ownerEmail: string; ownerName: string }; runs: ActivityRun[] };
@@ -251,6 +266,37 @@ function durationLabel(run: ActivityRun, nowMs: number): string {
 function turnsLabel(run: ActivityRun): string {
   if (run.turns !== null) return String(run.turns);
   return run.status === "running" ? "0" : "Not recorded";
+}
+
+function formatTokenCount(value: number): string {
+  return value.toLocaleString();
+}
+
+function formatCostUsd(value: number): string {
+  if (value >= 1) return `$${value.toFixed(2)}`;
+  if (value >= 0.01) return `$${value.toFixed(4)}`;
+  return `$${value.toFixed(6)}`;
+}
+
+function modelLabel(provider: string, model: string): string {
+  const id = model.trim();
+  if (!id) return "Not recorded";
+  const who = provider.trim();
+  return who ? `${who} · ${id}` : id;
+}
+
+function tokensLabel(prompt: number | null, completion: number | null, total: number | null): string {
+  if (total === null && prompt === null && completion === null) return "Not recorded";
+  if (prompt !== null && completion !== null) {
+    return `${formatTokenCount(prompt)} in · ${formatTokenCount(completion)} out · ${formatTokenCount(total ?? prompt + completion)} total`;
+  }
+  if (total !== null) return `${formatTokenCount(total)} total`;
+  return "Not recorded";
+}
+
+function costLabel(costUsd: number | null): string {
+  if (costUsd === null) return "Not recorded";
+  return formatCostUsd(costUsd);
 }
 
 function turnOptionLabel(turn: ActivityTurn): string {
@@ -794,6 +840,9 @@ function RunDetails({
       <Field label="Finished">{run.finishedAt ? absoluteTime(run.finishedAt) : "Still going"}</Field>
       <Field label="Duration">{durationLabel(run, now)}</Field>
       <Field label="Turns">{turnsLabel(run)}</Field>
+      <Field label="Model">{modelLabel(run.provider, run.model)}</Field>
+      <Field label="Tokens">{tokensLabel(run.promptTokens, run.completionTokens, run.totalTokens)}</Field>
+      <Field label="Cost">{costLabel(run.costUsd)}</Field>
       <Field label="Tools">
         {tools === null ? (
           <Text size="sm" c="dimmed">
@@ -924,6 +973,15 @@ function RunTurns({ run }: { run: ActivityRun }) {
             </Field>
           ) : null}
           {active.reply ? <ReplyField label="Reply" text={active.reply} /> : null}
+          <Field label="Model">
+            {active.usage ? modelLabel(active.usage.provider, active.usage.model) : "Not recorded"}
+          </Field>
+          <Field label="Tokens">
+            {active.usage
+              ? tokensLabel(active.usage.promptTokens, active.usage.completionTokens, active.usage.totalTokens)
+              : "Not recorded"}
+          </Field>
+          <Field label="Cost">{active.usage ? costLabel(active.usage.costUsd) : "Not recorded"}</Field>
           <Field label="Tools">
             <Text size="xs" c="dimmed" mb={active.tools.length > 0 ? 6 : 0}>
               {turnToolsLabel(active.tools.length)}

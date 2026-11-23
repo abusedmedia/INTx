@@ -7,7 +7,7 @@ import { appendChatMessage, listChatMessages, modelMessages } from "../chat/chat
 import { writeChatRow } from "../chat/chat-store";
 import type { AgentReplyMode } from "../chat/chat-prompt";
 import { createProgressWriter } from "../activities/run-progress";
-import { finishRun, insertRun, readRun, writeRunProgress } from "../activities/runs-db";
+import { finishRun, insertRun, readRun, writeRunProgress, type RunEconomics } from "../activities/runs-db";
 import { readTriggers } from "../triggers/triggers-db";
 import { MAX_TRIGGER_INPUT, type TriggerSettings } from "../triggers/triggers";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "../chat/chat-steps";
@@ -43,8 +43,17 @@ export type TurnStart = {
 };
 
 export type TurnOutcome =
-  | { ok: true; text: string; steps: ChatStep[]; thought: string }
-  | { ok: false; error: string };
+  | { ok: true; text: string; steps: ChatStep[]; thought: string; economics: RunEconomics }
+  | { ok: false; error: string; economics?: RunEconomics | null };
+
+const EMPTY_ECONOMICS: RunEconomics = {
+  provider: "",
+  model: "",
+  promptTokens: null,
+  completionTokens: null,
+  totalTokens: null,
+  costUsd: null,
+};
 
 export async function openTurn(
   env: Env,
@@ -116,7 +125,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
   if (!run) return { ok: false, error: "The run was not found." };
   if (run.status !== "running") {
     return run.status === "done"
-      ? { ok: true, text: run.output, steps: [], thought: "" }
+      ? { ok: true, text: run.output, steps: [], thought: "", economics: EMPTY_ECONOMICS }
       : { ok: false, error: run.error ?? "The run failed." };
   }
   const agent = await getAgentById(env, run.agentId);
@@ -156,6 +165,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       text: result.text,
       steps: parseChatSteps(serializeChatSteps(result.steps)),
       thought: result.thought.slice(0, 8000),
+      economics: result.economics,
     };
   } catch (error) {
     if (isAbortError(error) || controller.signal.aborted) return { ok: false, error: "Stopped." };
@@ -240,6 +250,7 @@ export async function saveTurnResult(
     outcome.ok ? "done" : "error",
     outcome.ok ? null : text,
     outcome.ok ? outcome.text : "",
+    outcome.ok ? outcome.economics : (outcome.economics ?? null),
   );
   if (!saved || !isWebhookTrigger(run.trigger)) return;
   await deliverWebhook(env, run.agentId, {

@@ -189,6 +189,7 @@ function pagePrompt(current: InterfacePage | null): string {
   if (current?.source) {
     page = [
       "The current component source follows. Change only what the person asks for, and return the whole source.",
+      "When the message includes the source of a selected part of the page, change that source and keep the rest of this source.",
       "```tsx",
       current.source,
       "```",

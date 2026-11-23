@@ -5,14 +5,21 @@ import { deleteOwnedAgent, runAgentStore } from "../agents/agent-stub.ts";
 import { STORE_SCHEMA } from "../agents/agent-store.ts";
 import { createAgent, getAgentById, getAgentForOwner, updateAgentForOwner } from "../agents/agents-db.ts";
 import { proposalFrom, type DatabaseProposal } from "./app-database-proposal.ts";
-import { listAppMessages, readAppFocus, writeAppAgents } from "./apps-db.ts";
+import { listAppMessages, readApp, readAppFocus, writeAppAgents } from "./apps-db.ts";
+
+export type ApplyDatabaseResult =
+  | { agentId: string; name: string; calls: { name: string }[]; created: boolean }
+  | {
+      error: string;
+      agents?: { id: string; name: string }[];
+    };
 
 export async function confirmDatabaseProposal(
   env: Env,
   ownerId: string,
   appId: string,
   messageId: string,
-): Promise<{ agentId: string; name: string; calls: { name: string }[]; created: boolean } | { error: string }> {
+): Promise<ApplyDatabaseResult> {
   if (!/^[A-Za-z0-9-]{1,80}$/.test(messageId)) return { error: "That proposal was not found." };
   const messages = await listAppMessages(env, appId);
   const message = messages.find((item) => item.id === messageId && item.role === "assistant");
@@ -36,18 +43,68 @@ export async function confirmDatabaseProposal(
   }
 
   if (proposal.agentId) {
-    return updateExisting(env, ownerId, appId, messageId, proposal);
+    return updateExisting(env, ownerId, appId, proposal, messageId);
   }
-  return createNew(env, ownerId, appId, messageId, proposal);
+  return createNew(env, ownerId, appId, proposal, messageId);
+}
+
+/**
+ * Apply a database proposal for an owned app without a builder chat message.
+ * When checked agents already have calls and agentId is omitted, refuse unless confirmNew.
+ */
+export async function applyAppDatabaseProposal(
+  env: Env,
+  ownerId: string,
+  appId: string,
+  proposal: DatabaseProposal,
+  options: { confirmNew?: boolean } = {},
+): Promise<ApplyDatabaseResult> {
+  const app = await readApp(env, ownerId, appId);
+  if (!app) return { error: "App not found." };
+
+  if (proposal.agentId) {
+    const focus = await readAppFocus(env, appId);
+    const checked = focus?.agentsConfigured ? focus.agentIds : [];
+    if (!checked.includes(proposal.agentId)) {
+      return { error: "That agent is not checked on this app." };
+    }
+    return updateExisting(env, ownerId, appId, proposal, null);
+  }
+
+  const existing = await checkedAgentsWithCalls(env, ownerId, appId);
+  if (existing.length > 0 && !options.confirmNew) {
+    return {
+      error: "This app already has a data agent. Pass agentId to update one, or confirmNew to create another.",
+      agents: existing,
+    };
+  }
+  return createNew(env, ownerId, appId, proposal, null);
+}
+
+async function checkedAgentsWithCalls(
+  env: Env,
+  ownerId: string,
+  appId: string,
+): Promise<{ id: string; name: string }[]> {
+  const focus = await readAppFocus(env, appId);
+  if (!focus?.agentsConfigured || focus.agentIds.length === 0) return [];
+  const out: { id: string; name: string }[] = [];
+  for (const agentId of focus.agentIds) {
+    const agent = await getAgentForOwner(env, ownerId, agentId);
+    if (!agent) continue;
+    const calls = await readAgentDbCalls(env, agentId);
+    if (calls.some((call) => call.enabled)) out.push({ id: agent.id, name: agent.name });
+  }
+  return out;
 }
 
 async function createNew(
   env: Env,
   ownerId: string,
   appId: string,
-  messageId: string,
   proposal: DatabaseProposal,
-): Promise<{ agentId: string; name: string; calls: { name: string }[]; created: boolean } | { error: string }> {
+  messageId: string | null,
+): Promise<ApplyDatabaseResult> {
   const model = await resolveStoredAgentModel(env);
   const agent = await createAgent(env, ownerId, proposal.name, proposal.instructions, model.provider, model.model);
   const created = await runAgentStore(env, ownerId, agent.id, STORE_SCHEMA, { statement: proposal.statement });
@@ -57,25 +114,27 @@ async function createNew(
     return { error: failed };
   }
   await writeAgentDbCalls(env, agent.id, proposal.calls);
-  await env.DB.prepare(
-    `INSERT INTO app_database_agents (message_id, app_id, agent_id) VALUES (?, ?, ?)
-     ON CONFLICT(message_id) DO NOTHING`,
-  )
-    .bind(messageId, appId, agent.id)
-    .run();
-  const saved = await readProvision(env, appId, messageId);
-  if (saved && saved !== agent.id) {
-    await deleteOwnedAgent(env, ownerId, agent.id);
-    const winner = await getAgentById(env, saved);
-    if (!winner || winner.owner_id !== ownerId) return { error: "That proposal was not found." };
-    const calls = await enabledCallNames(env, winner.id);
-    await ensureChecked(
-      env,
-      appId,
-      winner.id,
-      calls.map((call) => call.name),
-    );
-    return ready(winner.id, winner.name, calls, true);
+  if (messageId) {
+    await env.DB.prepare(
+      `INSERT INTO app_database_agents (message_id, app_id, agent_id) VALUES (?, ?, ?)
+       ON CONFLICT(message_id) DO NOTHING`,
+    )
+      .bind(messageId, appId, agent.id)
+      .run();
+    const saved = await readProvision(env, appId, messageId);
+    if (saved && saved !== agent.id) {
+      await deleteOwnedAgent(env, ownerId, agent.id);
+      const winner = await getAgentById(env, saved);
+      if (!winner || winner.owner_id !== ownerId) return { error: "That proposal was not found." };
+      const calls = await enabledCallNames(env, winner.id);
+      await ensureChecked(
+        env,
+        appId,
+        winner.id,
+        calls.map((call) => call.name),
+      );
+      return ready(winner.id, winner.name, calls, true);
+    }
   }
   const callNames = proposal.calls.filter((call) => call.enabled).map((call) => call.name);
   await ensureChecked(env, appId, agent.id, callNames);
@@ -91,9 +150,9 @@ async function updateExisting(
   env: Env,
   ownerId: string,
   appId: string,
-  messageId: string,
   proposal: DatabaseProposal,
-): Promise<{ agentId: string; name: string; calls: { name: string }[]; created: boolean } | { error: string }> {
+  messageId: string | null,
+): Promise<ApplyDatabaseResult> {
   const agentId = proposal.agentId!;
   const agent = await getAgentForOwner(env, ownerId, agentId);
   if (!agent) return { error: "That agent is not available to update." };
@@ -115,12 +174,14 @@ async function updateExisting(
   const merged = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   await writeAgentDbCalls(env, agentId, merged);
 
-  await env.DB.prepare(
-    `INSERT INTO app_database_agents (message_id, app_id, agent_id) VALUES (?, ?, ?)
-     ON CONFLICT(message_id) DO NOTHING`,
-  )
-    .bind(messageId, appId, agentId)
-    .run();
+  if (messageId) {
+    await env.DB.prepare(
+      `INSERT INTO app_database_agents (message_id, app_id, agent_id) VALUES (?, ?, ?)
+       ON CONFLICT(message_id) DO NOTHING`,
+    )
+      .bind(messageId, appId, agentId)
+      .run();
+  }
 
   const callNames = merged.filter((call) => call.enabled).map((call) => call.name);
   await ensureChecked(env, appId, agentId, callNames);

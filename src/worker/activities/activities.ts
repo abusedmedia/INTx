@@ -1,5 +1,5 @@
 import { parseChatSteps } from "../chat/chat-steps.ts";
-import { parseRunProgress, type RunTurnLog } from "./run-progress.ts";
+import { parseRunProgress, type RunTurnLog, type RunTurnUsage } from "./run-progress.ts";
 
 const TRIGGERS = ["chat", "schedule", "api", "function", "app", "mcp"] as const;
 
@@ -93,6 +93,15 @@ export type ActivityToolCall = {
   output: string;
 };
 
+export type ActivityTurnUsage = {
+  provider: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costUsd: number | null;
+};
+
 export type ActivityTurn = {
   /** 1-based model turn. 0 groups tool calls from a run that did not record turns. */
   turn: number;
@@ -103,6 +112,7 @@ export type ActivityTurn = {
   /** Final reply when this turn ended the run. */
   reply: string;
   tools: ActivityToolCall[];
+  usage: ActivityTurnUsage | null;
 };
 
 /** Tools and model turns saved for one run. Tools stay null when neither source recorded them. */
@@ -157,7 +167,7 @@ export function groupTurnTools(
   if (calls.length === 0) return [];
   const batches = splitToolBatches(calls);
   if (batches.length <= 1) {
-    return [{ turn: 0, thought: "", text: "", reply: "", tools: calls.map(toolCall) }];
+    return [{ turn: 0, thought: "", text: "", reply: "", tools: calls.map(toolCall), usage: null }];
   }
   return batches.map((batch, index) => ({
     turn: index + 1,
@@ -165,7 +175,20 @@ export function groupTurnTools(
     text: "",
     reply: "",
     tools: batch.map(toolCall),
+    usage: null,
   }));
+}
+
+function turnUsage(usage: RunTurnUsage | undefined): ActivityTurnUsage | null {
+  if (!usage) return null;
+  return {
+    provider: usage.provider,
+    model: usage.model,
+    promptTokens: usage.promptTokens,
+    completionTokens: usage.completionTokens,
+    totalTokens: usage.totalTokens,
+    costUsd: usage.costUsd,
+  };
 }
 
 function fillTurns(
@@ -183,6 +206,7 @@ function fillTurns(
       text: log?.text ?? "",
       reply: log?.reply ?? "",
       tools: toolsFor(turn),
+      usage: turnUsage(log?.usage),
     };
   });
 }

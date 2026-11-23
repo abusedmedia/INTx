@@ -1031,7 +1031,11 @@ app.put("/api/admin/settings", async (c) => {
     accent?: string;
     guestAccess?: boolean;
     liveDictation?: boolean;
-    llm?: { provider?: string; model?: string; models?: string[] };
+    llm?: {
+      provider?: string;
+      model?: string;
+      models?: Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown }>;
+    };
     appModel?: { provider?: string; model?: string };
     agentPrompt?: string;
     agentModel?: { provider?: string; model?: string };
@@ -1056,7 +1060,18 @@ app.put("/api/admin/settings", async (c) => {
   }
   if (body.llm !== undefined) {
     const models = Array.isArray(body.llm.models)
-      ? body.llm.models.filter((item): item is string => typeof item === "string")
+      ? body.llm.models.flatMap((item): Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown }> => {
+          if (typeof item === "string") return [item];
+          if (!item || typeof item !== "object") return [];
+          return [
+            {
+              id: item.id,
+              model: item.model,
+              inputPerMillion: item.inputPerMillion,
+              outputPerMillion: item.outputPerMillion,
+            },
+          ];
+        })
       : undefined;
     const error = await writeLlmSettings(c.env, {
       provider: body.llm.provider ?? "",

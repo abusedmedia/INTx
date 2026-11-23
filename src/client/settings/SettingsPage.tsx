@@ -32,6 +32,7 @@ import {
   parseModelRefKey,
   resolveAgentDefaultModel,
   resolveAppModel,
+  type LlmAllowedModel,
   type LlmModelRef,
   type LlmProviderId,
 } from "../../llm-providers";
@@ -46,7 +47,12 @@ import { GroupEditor, InvitationsPanel, type GroupRecord } from "./GroupsAdmin";
 import { UsersPanel } from "./UsersAdmin";
 
 type User = { id: string; email: string; name: string };
-type ModelRow = { key: string; value: string };
+type ModelRow = {
+  key: string;
+  id: string;
+  inputPerMillion: string;
+  outputPerMillion: string;
+};
 type ModelDraft = { rows: ModelRow[] };
 
 function emptyModelDrafts(): Record<LlmProviderId, ModelDraft> {
@@ -57,12 +63,33 @@ function emptyModelDrafts(): Record<LlmProviderId, ModelDraft> {
   };
 }
 
-function draftFromModels(models: string[]): ModelDraft {
-  return { rows: models.map((value) => ({ key: crypto.randomUUID(), value })) };
+function rateField(value: number | null | undefined): string {
+  return value === null || value === undefined ? "" : String(value);
 }
 
-function payloadFromDraft(draft: ModelDraft): string[] {
-  return draft.rows.map((row) => row.value.trim()).filter((value) => value.length > 0);
+function draftFromModels(models: LlmAllowedModel[]): ModelDraft {
+  return {
+    rows: models.map((model) => ({
+      key: crypto.randomUUID(),
+      id: model.id,
+      inputPerMillion: rateField(model.inputPerMillion),
+      outputPerMillion: rateField(model.outputPerMillion),
+    })),
+  };
+}
+
+function payloadFromDraft(draft: ModelDraft): LlmAllowedModel[] {
+  return draft.rows
+    .map((row) => ({
+      id: row.id.trim(),
+      inputPerMillion: row.inputPerMillion.trim() === "" ? null : Number(row.inputPerMillion.trim()),
+      outputPerMillion: row.outputPerMillion.trim() === "" ? null : Number(row.outputPerMillion.trim()),
+    }))
+    .filter((row) => row.id.length > 0);
+}
+
+function emptyModelRow(): ModelRow {
+  return { key: crypto.randomUUID(), id: "", inputPerMillion: "", outputPerMillion: "" };
 }
 
 function ModelAllowList({
@@ -79,11 +106,17 @@ function ModelAllowList({
   onChange: (next: ModelDraft) => void;
 }) {
   function addModel() {
-    onChange({ rows: [...draft.rows, { key: crypto.randomUUID(), value: "" }] });
+    onChange({ rows: [...draft.rows, emptyModelRow()] });
   }
 
   function removeModel(key: string) {
     onChange({ rows: draft.rows.filter((row) => row.key !== key) });
+  }
+
+  function patchRow(key: string, patch: Partial<Omit<ModelRow, "key">>) {
+    onChange({
+      rows: draft.rows.map((item) => (item.key === key ? { ...item, ...patch } : item)),
+    });
   }
 
   return (
@@ -97,35 +130,49 @@ function ModelAllowList({
         </Text>
       </div>
       {draft.rows.length > 0 ? (
-        <Stack gap="xs">
+        <Stack gap="sm">
           {draft.rows.map((row, index) => (
-            <Group key={row.key} align="flex-end" wrap="nowrap" gap="xs">
-              <TextInput
-                aria-label={`Model ${index + 1}`}
-                style={{ flex: 1 }}
-                value={row.value}
-                placeholder={placeholder}
-                disabled={disabled}
-                onChange={(event) =>
-                  onChange({
-                    rows: draft.rows.map((item) =>
-                      item.key === row.key ? { ...item, value: event.currentTarget.value } : item,
-                    ),
-                  })
-                }
-              />
-              <ActionIcon
-                type="button"
-                variant="subtle"
-                color="gray"
-                aria-label={`Remove model ${index + 1}`}
-                disabled={disabled}
-                onClick={() => removeModel(row.key)}
-                mb={4}
-              >
-                <IconTrash size={16} stroke={1.5} />
-              </ActionIcon>
-            </Group>
+            <Stack key={row.key} gap="xs">
+              <Group align="flex-end" wrap="nowrap" gap="xs">
+                <TextInput
+                  aria-label={`Model ${index + 1}`}
+                  style={{ flex: 1 }}
+                  value={row.id}
+                  placeholder={placeholder}
+                  disabled={disabled}
+                  onChange={(event) => patchRow(row.key, { id: event.currentTarget.value })}
+                />
+                <ActionIcon
+                  type="button"
+                  variant="subtle"
+                  color="gray"
+                  aria-label={`Remove model ${index + 1}`}
+                  disabled={disabled}
+                  onClick={() => removeModel(row.key)}
+                  mb={4}
+                >
+                  <IconTrash size={16} stroke={1.5} />
+                </ActionIcon>
+              </Group>
+              <Group grow gap="xs" align="flex-start">
+                <TextInput
+                  label="Input $/1M"
+                  aria-label={`Model ${index + 1} input USD per million tokens`}
+                  value={row.inputPerMillion}
+                  placeholder="optional"
+                  disabled={disabled}
+                  onChange={(event) => patchRow(row.key, { inputPerMillion: event.currentTarget.value })}
+                />
+                <TextInput
+                  label="Output $/1M"
+                  aria-label={`Model ${index + 1} output USD per million tokens`}
+                  value={row.outputPerMillion}
+                  placeholder="optional"
+                  disabled={disabled}
+                  onChange={(event) => patchRow(row.key, { outputPerMillion: event.currentTarget.value })}
+                />
+              </Group>
+            </Stack>
           ))}
         </Stack>
       ) : null}
@@ -159,7 +206,7 @@ export function SettingsPage({
   const [llmReady, setLlmReady] = useState(false);
   const [apiKeys, setApiKeys] = useState({ openai: false, anthropic: false });
   const [cloudflareDefault, setCloudflareDefault] = useState("");
-  const [savedAllowed, setSavedAllowed] = useState<Record<LlmProviderId, string[]>>({
+  const [savedAllowed, setSavedAllowed] = useState<Record<LlmProviderId, LlmAllowedModel[]>>({
     cloudflare: [],
     openai: [],
     anthropic: [],
@@ -194,7 +241,7 @@ export function SettingsPage({
       accent: AccentColor;
       liveDictation?: boolean;
       llm: {
-        allowed: Record<LlmProviderId, string[]>;
+        allowed: Record<LlmProviderId, LlmAllowedModel[]>;
         apiKeys: { openai: boolean; anthropic: boolean };
         cloudflareDefault: string;
       };
@@ -333,7 +380,7 @@ export function SettingsPage({
     try {
       const body = await api<{
         llm: {
-          allowed: Record<LlmProviderId, string[]>;
+          allowed: Record<LlmProviderId, LlmAllowedModel[]>;
           apiKeys: { openai: boolean; anthropic: boolean };
           cloudflareDefault: string;
         };
@@ -623,8 +670,8 @@ export function SettingsPage({
                         }
                         description={
                           llmProviderId === "cloudflare"
-                            ? `Leave this list empty to offer ${cloudflareDefault || "the deployment model"} to every agent.`
-                            : `These models are offered while ${llmProviderSecret(llmProviderId)} is set.`
+                            ? `Leave this list empty to offer ${cloudflareDefault || "the deployment model"} to every agent. Optional input and output USD rates per 1M tokens price agent runs.`
+                            : `These models are offered while ${llmProviderSecret(llmProviderId)} is set. Optional input and output USD rates per 1M tokens price agent runs.`
                         }
                         disabled={!llmReady}
                         onChange={(next) => {

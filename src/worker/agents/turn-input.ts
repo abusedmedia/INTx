@@ -51,8 +51,9 @@ export function turnVisitError(agentId: string, visited: readonly string[]): str
 /**
  * Person for bridges and other person-scoped tools.
  * Schedule and API keep Activities launcher empty and act as the agent owner.
+ * `trigger` is a string because runs store it that way in D1.
  */
-export function turnCallUserId(trigger: TurnTrigger, launcherUserId: string, ownerId: string): string {
+export function turnCallUserId(trigger: string, launcherUserId: string, ownerId: string): string {
   if (trigger === "schedule" || trigger === "api") return ownerId;
   return launcherUserId;
 }

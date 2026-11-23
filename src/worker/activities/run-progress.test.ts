@@ -16,7 +16,22 @@ test("round-trips run progress and drops a broken payload", () => {
     status: "Calling Clock…",
     steps: [{ name: "Clock", arguments: "{}", result: "noon", note: "The time.", turn: 1 }],
     turns: 2,
-    turnLog: [{ turn: 1, thought: "Plan.", text: "Checking.", reply: "" }],
+    turnLog: [
+      {
+        turn: 1,
+        thought: "Plan.",
+        text: "Checking.",
+        reply: "",
+        usage: {
+          promptTokens: 100,
+          completionTokens: 40,
+          totalTokens: 140,
+          provider: "openai",
+          model: "gpt-4o-mini",
+          costUsd: 0.0012,
+        },
+      },
+    ],
   };
   assert.deepEqual(parseRunProgress(serializeRunProgress(progress)), progress);
   assert.equal(parseRunProgress(""), null);

@@ -100,19 +100,51 @@ export async function readRunningRunId(env: Env, agentId: string): Promise<strin
   return row?.id ?? null;
 }
 
+export type RunEconomics = {
+  provider: string;
+  model: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  costUsd: number | null;
+};
+
 export async function finishRun(
   env: Env,
   runId: string,
   status: "done" | "error",
   error: string | null,
   output: string,
+  economics?: RunEconomics | null,
 ): Promise<boolean> {
+  const usage = economics ?? {
+    provider: "",
+    model: "",
+    promptTokens: null,
+    completionTokens: null,
+    totalTokens: null,
+    costUsd: null,
+  };
   const result = await env.DB.prepare(
     `UPDATE runs
-     SET status = ?, error = ?, output = ?, finished_at = ?
+     SET status = ?, error = ?, output = ?, finished_at = ?,
+         provider = ?, model = ?,
+         prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, cost_usd = ?
      WHERE id = ? AND status = 'running'`,
   )
-    .bind(status, error, output, new Date().toISOString(), runId)
+    .bind(
+      status,
+      error,
+      output,
+      new Date().toISOString(),
+      usage.provider,
+      usage.model,
+      usage.promptTokens,
+      usage.completionTokens,
+      usage.totalTokens,
+      usage.costUsd,
+      runId,
+    )
     .run();
   return (result.meta.changes ?? 0) > 0;
 }

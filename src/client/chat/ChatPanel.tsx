@@ -131,6 +131,11 @@ type OpenedDocument = {
   characters: number;
 };
 
+export type ChatPick = {
+  labels: string[];
+  index: number;
+};
+
 type ChatPanelProps = {
   messages: ChatMessage[];
   loading?: boolean;
@@ -153,7 +158,10 @@ type ChatPanelProps = {
   emptyLabel?: string;
   emptyPicture?: "agent" | "interface";
   useApps?: boolean;
-};
+  pick?: ChatPick | null;
+  onPickIndex?: (index: number) => void;
+  onClearPick?: () => void;
+}
 
 export function ChatPanel({
   messages,
@@ -177,6 +185,9 @@ export function ChatPanel({
   emptyLabel = "Send a message to start the conversation.",
   emptyPicture,
   useApps = false,
+  pick = null,
+  onPickIndex,
+  onClearPick,
 }: ChatPanelProps) {
   const [appMentions, setAppMentions] = useState<MentionItem[]>([]);
   const [draft, setDraft] = useState("");
@@ -1056,6 +1067,9 @@ export function ChatPanel({
               }}
             />
           ) : null}
+          {pick && onPickIndex && onClearPick ? (
+            <PickTrail pick={pick} busy={busy} onPickIndex={onPickIndex} onClearPick={onClearPick} />
+          ) : null}
           <MentionTextarea
             value={draft}
             onChange={setDraft}
@@ -1194,6 +1208,55 @@ export function ChatPanel({
         ) : null}
       </Modal>
     </Box>
+  );
+}
+
+function PickTrail({
+  pick,
+  busy,
+  onPickIndex,
+  onClearPick,
+}: {
+  pick: ChatPick;
+  busy: boolean;
+  onPickIndex: (index: number) => void;
+  onClearPick: () => void;
+}) {
+  const trail = pick.labels.map((label, index) => ({ label, index })).reverse();
+  return (
+    <Group gap={4} wrap="wrap" align="center" aria-label="Selected part">
+      {trail.map((item, position) => (
+        <Group key={item.index} gap={4} wrap="nowrap" align="center">
+          {position > 0 ? (
+            <Text size="xs" c="dimmed">
+              /
+            </Text>
+          ) : null}
+          <Button
+            type="button"
+            size="xs"
+            variant={item.index === pick.index ? "filled" : "default"}
+            disabled={busy}
+            aria-pressed={item.index === pick.index}
+            onClick={() => onPickIndex(item.index)}
+            title={item.label}
+          >
+            <span className="intx-chat-pick-label">{item.label}</span>
+          </Button>
+        </Group>
+      ))}
+      <ActionIcon
+        type="button"
+        variant="subtle"
+        color="gray"
+        size="sm"
+        aria-label="Clear selected part"
+        disabled={busy}
+        onClick={onClearPick}
+      >
+        <IconX size={14} stroke={1.5} />
+      </ActionIcon>
+    </Group>
   );
 }
 

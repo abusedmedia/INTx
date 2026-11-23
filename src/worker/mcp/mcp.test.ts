@@ -154,10 +154,31 @@ test("the return page keeps the client address and escapes it", () => {
   assert.equal(page.includes("a<b"), false);
 });
 
-test("the catalog lists tools exposed to MCP and the agents it is given", () => {
+test("the catalog lists tools and agents by name", () => {
   const catalog = buildMcpCatalog(
     [
       weather,
+      {
+        key: "t3f2a1b0c9d8e7f6a5b4",
+        name: "Dropbox",
+        description: "Reads files.",
+        parameters: { type: "object", properties: {}, required: [] },
+        mcpEnabled: true,
+      },
+      {
+        key: "t9c8b7a6d5e4f3019283",
+        name: "Dropbox",
+        description: "Reads the other account.",
+        parameters: { type: "object", properties: {}, required: [] },
+        mcpEnabled: true,
+      },
+      {
+        key: "t111aaaabbbbccccdddd",
+        name: "GitHub: Search code",
+        description: "Searches code.",
+        parameters: { type: "object", properties: {}, required: [] },
+        mcpEnabled: true,
+      },
       {
         key: "lookup_notes",
         name: "Lookup",
@@ -191,10 +212,14 @@ test("the catalog lists tools exposed to MCP and the agents it is given", () => 
   );
   assert.deepEqual(
     catalog.map((tool) => tool.name),
-    ["current_datetime", "notes", "notes_agent2"],
+    ["current_datetime", "dropbox", "dropbox_t9c8b7a6", "github_search_code", "notes", "notes_agent2"],
   );
-  assert.equal(catalog[0]?.call.kind, "tool");
-  assert.equal(catalog[1]?.parameters.properties.input?.type, "string");
-  assert.equal(catalog[2]?.description.startsWith("Review the notes."), true);
-  assert.deepEqual(catalog[2]?.call, { kind: "agent", agentId: "agent-2" });
+  assert.equal(catalog[0]?.title, "Current DateTime");
+  assert.deepEqual(catalog.find((tool) => tool.name === "dropbox")?.call, {
+    kind: "tool",
+    key: "t3f2a1b0c9d8e7f6a5b4",
+  });
+  assert.equal(catalog[4]?.parameters.properties.input?.type, "string");
+  assert.equal(catalog[5]?.description.startsWith("Review the notes."), true);
+  assert.deepEqual(catalog[5]?.call, { kind: "agent", agentId: "agent-2" });
 });

@@ -1,4 +1,5 @@
 import { llmProviderSecret } from "../../llm-providers";
+import { parseLlmUsage, type LlmUsage } from "../../llm-usage.ts";
 import type { ResponseSchema } from "../../response-model.ts";
 import { withCurrentDateTime } from "../chat/system-datetime.ts";
 import { readLlmRuntime, type LlmRuntimeConfig } from "./llm-config";
@@ -12,6 +13,8 @@ export type LlmToolCall = ToolCall & { id: string };
 
 export type LlmReplay = { api: "anthropic" | "openai"; items: unknown[] };
 
+export type { LlmUsage };
+
 export type LlmTurnMessage =
   | { role: "system" | "user" | "assistant"; content: string }
   | { role: "assistant"; content: string; toolCalls: LlmToolCall[]; replay?: LlmReplay }
@@ -22,6 +25,7 @@ export type LlmCompletion = {
   thought: string;
   toolCalls: LlmToolCall[];
   replay?: LlmReplay;
+  usage?: LlmUsage;
 };
 
 export type LlmUpdate = { thought: string };
@@ -107,18 +111,34 @@ async function completeCloudflare(
   const source = onUpdate ? streamSource(result) : null;
   if (source) {
     const streamed = await readCloudflareStream(source, (thought) => onUpdate?.({ thought }));
-    return cloudflareCompletion(streamed.response, streamed.reasoning, streamed.tool_calls);
+    return cloudflareCompletion(streamed.response, streamed.reasoning, streamed.tool_calls, streamed.usage);
   }
-  const raw = result as AiTextGenerationOutput & { reasoning?: string; response?: unknown; tool_calls?: unknown };
-  return cloudflareCompletion(textOf(raw.response), typeof raw.reasoning === "string" ? raw.reasoning : "", raw.tool_calls);
+  const raw = result as AiTextGenerationOutput & {
+    reasoning?: string;
+    response?: unknown;
+    tool_calls?: unknown;
+    usage?: unknown;
+  };
+  return cloudflareCompletion(
+    textOf(raw.response),
+    typeof raw.reasoning === "string" ? raw.reasoning : "",
+    raw.tool_calls,
+    parseLlmUsage(raw.usage),
+  );
 }
 
-function cloudflareCompletion(response: string, reasoning: string, toolCalls: unknown): LlmCompletion {
+function cloudflareCompletion(
+  response: string,
+  reasoning: string,
+  toolCalls: unknown,
+  usage?: LlmUsage,
+): LlmCompletion {
   const split = splitPartialThink(response);
   return {
     text: split.answer,
     thought: [reasoning.trim(), split.thought].filter(Boolean).join("\n\n"),
     toolCalls: withIds(extractToolCalls({ tool_calls: toolCalls } as AiTextGenerationOutput)),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -254,19 +274,34 @@ async function requestOpenAiResponses(
   });
   if (response.status === 400) throw new ResponsesUnsupported(await providerError(response, "OpenAI"));
   if (!response.ok) throw new Error(await providerError(response, "OpenAI"));
-  const body = stream
-    ? await readOpenAiStream(response, onUpdate)
-    : ((await response.json()) as { output?: unknown; output_text?: unknown });
-  const parsed = readResponsesOutput(body.output, body.output_text);
+  let usage: LlmUsage | undefined;
+  let output: unknown;
+  let outputText: unknown;
+  if (stream) {
+    const streamed = await readOpenAiStream(response, onUpdate);
+    output = streamed.output;
+    outputText = streamed.output_text;
+    usage = streamed.usage;
+  } else {
+    const body = (await response.json()) as { output?: unknown; output_text?: unknown; usage?: unknown };
+    output = body.output;
+    outputText = body.output_text;
+    usage = parseLlmUsage(body.usage);
+  }
+  const parsed = readResponsesOutput(output, outputText);
   return {
     text: parsed.text,
     thought: parsed.thought,
     toolCalls: parsed.toolCalls,
     ...(parsed.blocks.length > 0 ? { replay: { api: "openai" as const, items: parsed.blocks } } : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 
-async function readAnthropicStream(response: Response, onUpdate: (update: LlmUpdate) => void): Promise<unknown> {
+async function readAnthropicStream(
+  response: Response,
+  onUpdate: (update: LlmUpdate) => void,
+): Promise<{ content: unknown; usage?: LlmUsage }> {
   if (!response.body) throw new Error("Anthropic returned an empty stream.");
   return readAnthropicBlocks(response.body, (thought) => onUpdate({ thought }));
 }
@@ -274,10 +309,10 @@ async function readAnthropicStream(response: Response, onUpdate: (update: LlmUpd
 async function readOpenAiStream(
   response: Response,
   onUpdate?: (update: LlmUpdate) => void,
-): Promise<{ output?: unknown; output_text?: unknown }> {
+): Promise<{ output?: unknown; output_text?: unknown; usage?: LlmUsage }> {
   if (!response.body) throw new Error("OpenAI returned an empty stream.");
   const streamed = await readResponsesStream(response.body, (thought) => onUpdate?.({ thought }));
-  return { output: streamed.output, output_text: streamed.outputText };
+  return { output: streamed.output, output_text: streamed.outputText, usage: streamed.usage };
 }
 
 async function completeOpenAiChat(
@@ -332,6 +367,7 @@ async function completeOpenAiChat(
         }>;
       };
     }>;
+    usage?: unknown;
   };
   const message = body.choices?.[0]?.message;
   const toolCalls: LlmToolCall[] = [];
@@ -344,7 +380,13 @@ async function completeOpenAiChat(
       arguments: parseArgs(call.function?.arguments),
     });
   }
-  return { text: (message?.content ?? "").trim(), thought: "", toolCalls };
+  const usage = parseLlmUsage(body.usage);
+  return {
+    text: (message?.content ?? "").trim(),
+    thought: "",
+    toolCalls,
+    ...(usage ? { usage } : {}),
+  };
 }
 
 function toOpenAiResponsesInput(messages: LlmTurnMessage[]): unknown[] {
@@ -460,15 +502,24 @@ async function completeAnthropic(
     return completeAnthropic(config, messages, tools, false, maxTokens, schema);
   }
   if (!response.ok) throw new Error(await providerError(response, "Anthropic"));
-  const content = onUpdate
-    ? await readAnthropicStream(response, onUpdate)
-    : ((await response.json()) as { content?: unknown }).content;
+  let content: unknown;
+  let usage: LlmUsage | undefined;
+  if (onUpdate) {
+    const streamed = await readAnthropicStream(response, onUpdate);
+    content = streamed.content;
+    usage = streamed.usage;
+  } else {
+    const body = (await response.json()) as { content?: unknown; usage?: unknown };
+    content = body.content;
+    usage = parseLlmUsage(body.usage);
+  }
   const parsed = readAnthropicContent(content);
   return {
     text: parsed.text,
     thought: parsed.thought,
     toolCalls: parsed.toolCalls,
     ...(parsed.blocks.length > 0 ? { replay: { api: "anthropic" as const, items: parsed.blocks } } : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 

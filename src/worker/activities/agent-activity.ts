@@ -10,6 +10,12 @@ export type AgentActivityRun = {
   error: string | null;
   createdAt: string;
   finishedAt: string | null;
+  provider: string;
+  model: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  costUsd: number | null;
 };
 
 type RunRow = {
@@ -25,6 +31,12 @@ type RunRow = {
   launcher_email: string;
   launcher_agent_id: string;
   launcher_agent_name: string;
+  provider: string;
+  model: string;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  cost_usd: number | null;
 };
 
 /** Recent runs for agents this person owns. Omits input and output. */
@@ -58,7 +70,13 @@ export async function listOwnedAgentActivity(
        r.launcher_user_id AS launcher_user_id,
        COALESCE(lu.email, '') AS launcher_email,
        r.launcher_agent_id AS launcher_agent_id,
-       COALESCE(la.name, '') AS launcher_agent_name
+       COALESCE(la.name, '') AS launcher_agent_name,
+       COALESCE(r.provider, '') AS provider,
+       COALESCE(r.model, '') AS model,
+       r.prompt_tokens AS prompt_tokens,
+       r.completion_tokens AS completion_tokens,
+       r.total_tokens AS total_tokens,
+       r.cost_usd AS cost_usd
      FROM runs r
      JOIN agents a ON a.id = r.agent_id
      LEFT JOIN users lu ON lu.id = r.launcher_user_id
@@ -87,6 +105,12 @@ export async function listOwnedAgentActivity(
       error: row.error ? row.error.slice(0, 500) : null,
       createdAt: row.created_at,
       finishedAt: row.finished_at,
+      provider: row.provider ?? "",
+      model: row.model ?? "",
+      promptTokens: row.prompt_tokens ?? null,
+      completionTokens: row.completion_tokens ?? null,
+      totalTokens: row.total_tokens ?? null,
+      costUsd: row.cost_usd ?? null,
     })),
   };
 }

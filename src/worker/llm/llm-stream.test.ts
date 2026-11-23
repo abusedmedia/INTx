@@ -87,6 +87,7 @@ test("keeps an OpenAI reasoning summary until the response completes", () => {
         { type: "message", content: [{ type: "output_text", text: "4" }] },
       ],
       output_text: "4",
+      usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 },
     },
   });
   const parsed = readResponsesOutput(state.output, state.outputText);
@@ -94,15 +95,21 @@ test("keeps an OpenAI reasoning summary until the response completes", () => {
   assert.equal(parsed.thought, "Add the numbers.");
   assert.equal(parsed.text, "4");
   assert.equal(state.done, true);
+  assert.deepEqual(state.usage, { promptTokens: 12, completionTokens: 3, totalTokens: 15 });
 });
 
 test("grows a Workers AI think tag and keeps the tool call", () => {
   const state: CloudflareAccum = { response: "", reasoning: "" };
   assert.equal(noteCloudflareChunk(state, { response: "<think>Check" }), "Check");
   assert.equal(noteCloudflareChunk(state, { response: " the clock.</think>Noon" }), "Check the clock.");
-  noteCloudflareChunk(state, { response: "", tool_calls: [{ name: "clock", arguments: {} }] });
+  noteCloudflareChunk(state, {
+    response: "",
+    tool_calls: [{ name: "clock", arguments: {} }],
+    usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 },
+  });
   assert.equal(readPartialThought(state.response, state.reasoning), "Check the clock.");
   assert.deepEqual(state.tool_calls, [{ name: "clock", arguments: {} }]);
+  assert.deepEqual(state.usage, { promptTokens: 8, completionTokens: 2, totalTokens: 10 });
 });
 
 test("reads a model error without the raw payload", async () => {

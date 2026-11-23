@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  findAllowedModel,
   findOffer,
   initialAgentModel,
   isLlmModel,
@@ -15,6 +16,7 @@ import {
   resolveAgentModel,
   resolveAppModel,
 } from "../../llm-providers.ts";
+import { costUsdFromUsage } from "../../llm-usage.ts";
 
 test("accepts the built-in providers", () => {
   assert.equal(isLlmProviderId("cloudflare"), true);
@@ -37,21 +39,64 @@ test("normalizes an allowed model list", () => {
   const saved = normalizeAllowedModels("openai", [" gpt-4o ", "gpt-4o-mini"]);
   assert.equal(saved.ok, true);
   if (!saved.ok) return;
-  assert.deepEqual(saved.models, ["gpt-4o", "gpt-4o-mini"]);
+  assert.deepEqual(saved.models, [
+    { id: "gpt-4o", inputPerMillion: null, outputPerMillion: null },
+    { id: "gpt-4o-mini", inputPerMillion: null, outputPerMillion: null },
+  ]);
+
+  const priced = normalizeAllowedModels("openai", [
+    { id: "gpt-4o-mini", inputPerMillion: 0.15, outputPerMillion: 0.6 },
+  ]);
+  assert.equal(priced.ok, true);
+  if (!priced.ok) return;
+  assert.deepEqual(priced.models, [
+    { id: "gpt-4o-mini", inputPerMillion: 0.15, outputPerMillion: 0.6 },
+  ]);
 
   assert.equal(normalizeAllowedModels("openai", []).ok, true);
   assert.equal(normalizeAllowedModels("openai", ["gpt-4o", "gpt-4o"]).ok, false);
   assert.equal(normalizeAllowedModels("cloudflare", ["gpt-4o"]).ok, false);
   assert.equal(normalizeAllowedModels("cloudflare", []).ok, true);
+  assert.equal(
+    normalizeAllowedModels("openai", [{ id: "gpt-4o", inputPerMillion: -1, outputPerMillion: 1 }]).ok,
+    false,
+  );
 });
 
 test("reads a stored list, and falls back to the old single model", () => {
   assert.deepEqual(parseStoredAllowed(null, "@cf/meta/llama-3.3-70b-instruct-fp8-fast"), [
-    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", inputPerMillion: null, outputPerMillion: null },
   ]);
   assert.deepEqual(parseStoredAllowed("[]", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"), []);
-  assert.deepEqual(parseStoredAllowed('["gpt-4o","gpt-4o-mini"]', ""), ["gpt-4o", "gpt-4o-mini"]);
+  assert.deepEqual(parseStoredAllowed('["gpt-4o","gpt-4o-mini"]', ""), [
+    { id: "gpt-4o", inputPerMillion: null, outputPerMillion: null },
+    { id: "gpt-4o-mini", inputPerMillion: null, outputPerMillion: null },
+  ]);
+  assert.deepEqual(
+    parseStoredAllowed(
+      '[{"id":"gpt-4o-mini","inputPerMillion":0.15,"outputPerMillion":0.6}]',
+      "",
+    ),
+    [{ id: "gpt-4o-mini", inputPerMillion: 0.15, outputPerMillion: 0.6 }],
+  );
   assert.deepEqual(parseStoredAllowed("not-json", "gpt-4o"), []);
+});
+
+test("prices usage from model rates", () => {
+  assert.equal(
+    costUsdFromUsage(
+      { promptTokens: 1_000_000, completionTokens: 500_000, totalTokens: 1_500_000 },
+      { inputPerMillion: 1, outputPerMillion: 2 },
+    ),
+    2,
+  );
+  assert.equal(
+    costUsdFromUsage(
+      { promptTokens: 100, completionTokens: 50, totalTokens: 150 },
+      { inputPerMillion: 1, outputPerMillion: null },
+    ),
+    null,
+  );
 });
 
 test("a provider key enables that provider only when the secret is set", () => {
@@ -63,12 +108,16 @@ test("a provider key enables that provider only when the secret is set", () => {
 });
 
 test("offers every ready provider and keeps the agent model", () => {
+  const allowed = {
+    cloudflare: [{ id: "@cf/meta/llama", inputPerMillion: null, outputPerMillion: null }],
+    openai: [
+      { id: "gpt-4o-mini", inputPerMillion: 0.15, outputPerMillion: 0.6 },
+      { id: "gpt-4o", inputPerMillion: null, outputPerMillion: null },
+    ],
+    anthropic: [{ id: "claude-sonnet-4-5", inputPerMillion: null, outputPerMillion: null }],
+  };
   const offers = offeredModels({
-    allowed: {
-      cloudflare: ["@cf/meta/llama"],
-      openai: ["gpt-4o-mini", "gpt-4o"],
-      anthropic: ["claude-sonnet-4-5"],
-    },
+    allowed,
     keys: { openai: true, anthropic: false },
     cloudflareModel: "@cf/default",
   });
@@ -77,6 +126,11 @@ test("offers every ready provider and keeps the agent model", () => {
     { provider: "openai", model: "gpt-4o-mini" },
     { provider: "openai", model: "gpt-4o" },
   ]);
+  assert.deepEqual(findAllowedModel(allowed, "openai", "gpt-4o-mini"), {
+    id: "gpt-4o-mini",
+    inputPerMillion: 0.15,
+    outputPerMillion: 0.6,
+  });
   const openai = offers[1];
   assert.ok(openai);
   assert.equal(modelRefKey(openai), "openai\tgpt-4o-mini");
@@ -131,7 +185,11 @@ test("offers every ready provider and keeps the agent model", () => {
 
 test("an empty Cloudflare list still offers the deployment model", () => {
   const offers = offeredModels({
-    allowed: { cloudflare: [], openai: ["gpt-4o"], anthropic: [] },
+    allowed: {
+      cloudflare: [],
+      openai: [{ id: "gpt-4o", inputPerMillion: null, outputPerMillion: null }],
+      anthropic: [],
+    },
     keys: { openai: false, anthropic: true },
     cloudflareModel: "@cf/default",
   });

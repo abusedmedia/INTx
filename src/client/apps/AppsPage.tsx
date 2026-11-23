@@ -1,6 +1,8 @@
-import { ActionIcon, Alert, Box, Center, Loader, SegmentedControl, Tabs, Text } from "@mantine/core";
-import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
+import { ActionIcon, Alert, Box, Button, Center, Loader, SegmentedControl, Tabs, Text } from "@mantine/core";
+import { IconChevronLeft, IconChevronRight, IconPointer } from "@tabler/icons-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { focusParts, pickedLabel, pickedPrompt, type PickedPart } from "../../app-runtime/pick";
+import { MAX_INTERFACE_PROMPT } from "../../worker/apps/app-source";
 import { api, messageOf, wasAborted } from "../api";
 import { readAppLocation, updateAppSearch } from "../extension-context";
 import { useExtension } from "../extension";
@@ -35,6 +37,21 @@ type AppSummary = {
   kind: "code" | "record";
   role: "owner" | "member";
 };
+
+type PagePick = {
+  parts: PickedPart[];
+  index: number;
+  frameIndexes: number[];
+};
+
+function messageWithPick(content: string, picked: PagePick | null, source: string): string {
+  if (!picked || picked.parts.length === 0) return content;
+  const room = MAX_INTERFACE_PROMPT - content.length - 2;
+  const prompt = pickedPrompt(picked.parts, picked.index, source, room);
+  if (!prompt) return content;
+  const full = `${prompt}\n\n${content}`;
+  return full.length <= MAX_INTERFACE_PROMPT ? full : content;
+}
 
 function sortApps(items: AppSummary[]): AppSummary[] {
   return [...items].sort((a, b) => {
@@ -143,14 +160,22 @@ export function AppsPage({
   const [error, setError] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState(true);
   const [stageView, setStageView] = useState<StageView>("preview");
+  const [picking, setPicking] = useState(false);
+  const [pagePick, setPagePick] = useState<PagePick | null>(null);
   const creating = useRef(false);
   const selectedIdRef = useRef(selectedId);
   const runningRef = useRef(runningById);
   const messagesRef = useRef(messagesById);
   const submitAbort = useRef<AbortController | null>(null);
   const skipLoad = useRef<string | null>(null);
+  const recordsRef = useRef(recordsById);
+  const pagePickRef = useRef(pagePick);
+  const pickingRef = useRef(picking);
   selectedIdRef.current = selectedId;
   messagesRef.current = messagesById;
+  recordsRef.current = recordsById;
+  pagePickRef.current = pagePick;
+  pickingRef.current = picking;
 
   function applyTurn(appId: string, body: AppTurnBody) {
     const saved = body.app;
@@ -215,10 +240,34 @@ export function AppsPage({
     };
   }, [selectedId]);
 
+  useEffect(() => {
+    if (!selectedId || !runningById[selectedId]) return;
+    setPicking(false);
+  }, [selectedId, runningById]);
+
+  useEffect(() => {
+    if (!picking) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest("textarea, input, [contenteditable='true']")) return;
+      setPicking(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picking]);
+
   function selectInterface(id: string | null) {
     setSelectedId(id);
     setStageView("preview");
+    setPicking(false);
+    setPagePick(null);
     setError(null);
+  }
+
+  function clearPagePick() {
+    setPicking(false);
+    setPagePick(null);
   }
 
   async function onNewInterface() {
@@ -300,6 +349,7 @@ export function AppsPage({
       body: JSON.stringify({ source }),
     });
     applyTurn(id, body);
+    clearPagePick();
     setStageView("preview");
   }
 
@@ -324,6 +374,7 @@ export function AppsPage({
         { method: "POST", body: JSON.stringify({}) },
       );
       applyTurn(appId, body);
+      clearPagePick();
     } catch (err) {
       setError(messageOf(err));
     }
@@ -397,6 +448,10 @@ export function AppsPage({
     );
     const names = saved.calls.map((call) => call.name).filter(Boolean).join(", ");
     const verb = saved.created === false ? "Updated" : "Created";
+    pagePickRef.current = null;
+    pickingRef.current = false;
+    setPagePick(null);
+    setPicking(false);
     await onSend(
       `${verb} agent ${saved.agentId} (${saved.name}). Database calls: ${names}. Write the page with intx.callAgentDb.`,
     );
@@ -405,12 +460,23 @@ export function AppsPage({
   async function onSend(content: string) {
     const appId = selectedIdRef.current;
     if (!appId || runningRef.current[appId]) return;
+    const picked = pagePickRef.current;
+    const source = recordsRef.current[appId]?.source ?? "";
+    const message = messageWithPick(content, picked, source);
+    if (message.length > MAX_INTERFACE_PROMPT) {
+      const error = `Write a message of ${MAX_INTERFACE_PROMPT} characters or fewer.`;
+      setError(error);
+      throw new Error(error);
+    }
+    const wasPicking = pickingRef.current;
+    setPagePick(null);
+    setPicking(false);
     setRunning(appId, true);
     setError(null);
     const optimistic: ChatMessage = {
       id: `pending-${Date.now()}`,
       role: "user",
-      content,
+      content: message,
       createdAt: new Date().toISOString(),
     };
     setMessagesById((current) => ({
@@ -422,7 +488,7 @@ export function AppsPage({
       submitAbort.current = controller;
       const body = await api<AppTurnBody>(`/api/apps/${appId}/messages`, {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content: message }),
         signal: controller.signal,
       });
       applyTurn(appId, body);
@@ -444,6 +510,8 @@ export function AppsPage({
         [appId]: (current[appId] ?? []).filter((message) => message.id !== optimistic.id),
       }));
       if (selectedIdRef.current !== appId) return;
+      if (picked) setPagePick(picked);
+      setPicking(wasPicking);
       setError(messageOf(err));
       throw err;
     } finally {
@@ -537,6 +605,17 @@ export function AppsPage({
                   onError={setError}
                   placeholder="Describe the page, or ask for a change…"
                   emptyLabel="Describe the page. Later messages revise it."
+                  pick={
+                    pagePick
+                      ? { labels: pagePick.parts.map((part) => pickedLabel(part)), index: pagePick.index }
+                      : null
+                  }
+                  onPickIndex={(index) =>
+                    setPagePick((current) =>
+                      current && index >= 0 && index < current.parts.length ? { ...current, index } : current,
+                    )
+                  }
+                  onClearPick={() => setPagePick(null)}
                 />
               </Tabs.Panel>
               )}
@@ -599,17 +678,36 @@ export function AppsPage({
         >
           <Box className={`intx-interface-stage${canEditSource ? " intx-interface-stage--editable" : ""}`}>
             {canEditSource ? (
-              <SegmentedControl
-                size="xs"
-                value={stageView}
-                onChange={(next) => setStageView(next === "source" ? "source" : "preview")}
-                aria-label="App view"
-                data={[
-                  { label: "Preview", value: "preview" },
-                  { label: "Source", value: "source" },
-                ]}
-                className="intx-interface-stage-toggle"
-              />
+              <div className="intx-interface-stage-bar">
+                <SegmentedControl
+                  size="xs"
+                  value={stageView}
+                  onChange={(next) => {
+                    const view = next === "source" ? "source" : "preview";
+                    setStageView(view);
+                    if (view !== "preview") setPicking(false);
+                  }}
+                  aria-label="App view"
+                  data={[
+                    { label: "Preview", value: "preview" },
+                    { label: "Source", value: "source" },
+                  ]}
+                  className="intx-interface-stage-toggle"
+                />
+                {frame?.theme && !showSource ? (
+                  <Button
+                    size="xs"
+                    variant={picking ? "filled" : "default"}
+                    leftSection={<IconPointer size={14} stroke={1.5} />}
+                    aria-pressed={picking}
+                    aria-label="Select a part of the page"
+                    disabled={selectedId ? runningById[selectedId] === true : false}
+                    onClick={() => setPicking((on) => !on)}
+                  >
+                    Select
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
             {showSource && record ? (
               <Suspense
@@ -634,11 +732,18 @@ export function AppsPage({
             ) : frame && record ? (
               <AppFrame
                 appId={record.id}
-                title={record.name}
+                title={picking ? `Select a part of ${record.name}` : record.name}
                 doc={frame.doc}
-                className="intx-interface-frame"
+                className={`intx-interface-frame${picking ? " intx-interface-frame--pick" : ""}`}
                 frameKey={record.updatedAt}
                 notifyTheme={frame.theme}
+                enablePick={frame.theme}
+                picking={picking}
+                pickFocus={picking && pagePick ? (pagePick.frameIndexes[pagePick.index] ?? null) : null}
+                onPicked={(parts) => {
+                  const source = recordsRef.current[record.id]?.source ?? "";
+                  setPagePick({ ...focusParts(parts, source), index: 0 });
+                }}
               />
             ) : (
               <EmptyBody

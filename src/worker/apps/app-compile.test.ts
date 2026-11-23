@@ -98,6 +98,17 @@ test("rejects a component the frame cannot render", () => {
   assert.deepEqual(result, { error: "MissingWidget is not available from @mantine/core." });
 });
 
+test("stamps the compiled preview with the element's place in the source", () => {
+  const result = compileInterfaceSource(component);
+  assert.ok("compiled" in result);
+  if (!("compiled" in result)) return;
+  const start = component.indexOf("<Button");
+  const end = component.indexOf("</Button>") + "</Button>".length;
+  assert.equal(component.slice(start, end).startsWith("<Button"), true);
+  assert.match(result.compiled, new RegExp(`data-intx-src["']?:\\s*["']${start}:${end}["']`));
+  assert.doesNotMatch(component, /data-intx-src/);
+});
+
 test("rejects compiled frame code so a later revision still has the source", () => {
   const result = compileInterfaceSource(
     "globalThis.__INTX_MOUNT__(); export default function Interface() { return null; }",

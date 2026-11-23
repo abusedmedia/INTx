@@ -4,6 +4,7 @@ import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getSessionUser, type AppEnv } from "../auth/auth";
 import { callMcpTool, listMcpAgents } from "./mcp-call";
+import { registerAppBuilderTools } from "./mcp-app-builder";
 import { buildMcpCatalog, zodParameters, type McpAgentRow, type McpToolView } from "./mcp-catalog";
 import { consentPage, continuePage, messagePage } from "./mcp-page";
 import {
@@ -172,6 +173,7 @@ async function mcp(c: AppContext) {
 
 async function serverFor(env: Env, userId: string) {
   const server = new McpServer({ name: "INTx", version: "1.0.0" });
+  await registerAppBuilderTools(server, env, userId);
   const catalog = await loadCatalog(env, userId);
   for (const tool of catalog) addTool(server, env, userId, tool);
   return server;

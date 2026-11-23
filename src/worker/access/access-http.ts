@@ -25,6 +25,7 @@ import {
   replaceGroupSections,
   replaceGroupToolKeys,
   replaceGroupWidgetTypes,
+  setGroupAppBuilderMcp,
 } from "./groups-db";
 import {
   defaultGroupName,
@@ -182,6 +183,7 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       widgetTypes?: unknown;
       sections?: unknown;
       editing?: unknown;
+      appBuilderMcp?: unknown;
     }>();
     const hasName = body.name !== undefined;
     const hasTools = body.toolKeys !== undefined;
@@ -190,8 +192,21 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
     const hasWidgets = body.widgetTypes !== undefined;
     const hasSections = body.sections !== undefined;
     const hasEditing = body.editing !== undefined;
-    if (!hasName && !hasTools && !hasAgents && !hasApps && !hasWidgets && !hasSections && !hasEditing) {
-      return c.json({ error: "Send a name, tools, agents, apps, widgets, sections, or editing to update." }, 400);
+    const hasAppBuilderMcp = body.appBuilderMcp !== undefined;
+    if (
+      !hasName &&
+      !hasTools &&
+      !hasAgents &&
+      !hasApps &&
+      !hasWidgets &&
+      !hasSections &&
+      !hasEditing &&
+      !hasAppBuilderMcp
+    ) {
+      return c.json(
+        { error: "Send a name, tools, agents, apps, widgets, sections, editing, or App Builder on MCP to update." },
+        400,
+      );
     }
 
     const current = await readGroup(c.env, groupId);
@@ -262,6 +277,14 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       );
       if (grantError) return c.json({ error: grantError }, 400);
       await replaceGroupWidgetTypes(c.env, groupId, storedWidgetGrants(selected));
+    }
+
+    if (hasAppBuilderMcp) {
+      if (typeof body.appBuilderMcp !== "boolean") {
+        return c.json({ error: "App Builder on MCP is on or off." }, 400);
+      }
+      const saved = await setGroupAppBuilderMcp(c.env, groupId, body.appBuilderMcp);
+      if (!saved) return c.json({ error: "Group not found." }, 404);
     }
 
     const detail = await groupDetail(c.env, groupId);

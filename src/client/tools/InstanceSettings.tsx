@@ -1,5 +1,10 @@
 import { Button, Group, Modal, NativeSelect, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
+import {
+  bridgeIdentity,
+  isBridgeDefaultDescription,
+  isBridgeDefaultName,
+} from "../../tools/bridge/tool";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 
@@ -138,7 +143,14 @@ export function InstanceSettings({
                   field={field}
                   value={values[field.key]}
                   disabled={locked}
-                  onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))}
+                  onChange={(value) => {
+                    if (field.key === "surface" && typeof value === "string") {
+                      const identity = bridgeIdentity(value);
+                      if (isBridgeDefaultName(name)) setName(identity.name);
+                      if (isBridgeDefaultDescription(description)) setDescription(identity.description);
+                    }
+                    setValues((current) => ({ ...current, [field.key]: value }));
+                  }}
                 />
               ))}
               <Group justify="flex-end">

@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import {
   INTX_CALL_ACTIVITY,
   INTX_FIT,
+  INTX_PICK,
+  INTX_PICK_FOCUS,
   INTX_REPLY,
   INTX_THEME,
   isInterfaceCallMessage,
   readAppFrameHeight,
+  readPickedParts,
+  type PickedPart,
 } from "../../app-runtime/messages";
 import {
   INTERFACE_FRAME_SANDBOX,
@@ -62,6 +66,10 @@ export function AppFrame({
   fitContent = false,
   callsPath,
   activitySource = "apps",
+  enablePick = false,
+  picking = false,
+  pickFocus = null,
+  onPicked,
 }: {
   appId: string;
   title: string;
@@ -72,22 +80,50 @@ export function AppFrame({
   fitContent?: boolean;
   callsPath?: string;
   activitySource?: "apps" | "chat" | "public";
+  enablePick?: boolean;
+  picking?: boolean;
+  pickFocus?: number | null;
+  onPicked?: (parts: PickedPart[]) => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const appIdRef = useRef(appId);
   const callsPathRef = useRef(callsPath);
   const activitySourceRef = useRef(activitySource);
   const fitRef = useRef(fitContent);
+  const enablePickRef = useRef(enablePick);
+  const pickingRef = useRef(picking);
+  const pickFocusRef = useRef(pickFocus);
+  const onPickedRef = useRef(onPicked);
   const { accent } = useAccent();
   const [height, setHeight] = useState<number | null>(null);
   appIdRef.current = appId;
   callsPathRef.current = callsPath;
   activitySourceRef.current = activitySource;
   fitRef.current = fitContent;
+  enablePickRef.current = enablePick;
+  pickingRef.current = picking;
+  pickFocusRef.current = pickFocus;
+  onPickedRef.current = onPicked;
+
+  function postPick(frame: Window) {
+    if (!enablePickRef.current) return;
+    frame.postMessage({ type: INTX_PICK, on: pickingRef.current }, "*");
+    const focus = pickFocusRef.current;
+    if (pickingRef.current && focus !== null) {
+      frame.postMessage({ type: INTX_PICK_FOCUS, index: focus }, "*");
+    }
+  }
 
   useEffect(() => {
     setHeight(null);
   }, [doc, frameKey]);
+
+  useEffect(() => {
+    const frame = frameRef.current?.contentWindow;
+    if (!frame || !enablePick) return;
+    frame.postMessage({ type: INTX_PICK, on: picking }, "*");
+    if (picking && pickFocus !== null) frame.postMessage({ type: INTX_PICK_FOCUS, index: pickFocus }, "*");
+  }, [enablePick, picking, pickFocus, doc, frameKey]);
 
   useEffect(() => {
     function onMessage(event: MessageEvent) {
@@ -95,6 +131,11 @@ export function AppFrame({
       if (event.origin !== "null") return;
       const frame = frameRef.current?.contentWindow;
       if (!frame || event.source !== frame) return;
+      const picked = readPickedParts(event.data);
+      if (picked) {
+        if (enablePickRef.current && pickingRef.current) onPickedRef.current?.(picked);
+        return;
+      }
       if (fitRef.current) {
         const next = readAppFrameHeight(event.data);
         if (next !== null) {
@@ -153,6 +194,7 @@ export function AppFrame({
         if (!frame) return;
         if (notifyTheme) frame.postMessage({ type: INTX_THEME, accent }, "*");
         if (fitContent) frame.postMessage({ type: INTX_FIT }, "*");
+        postPick(frame);
       }}
     />
   );

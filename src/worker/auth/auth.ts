@@ -46,20 +46,30 @@ function isSecure(c: Context<AppEnv>): boolean {
   return new URL(c.req.url).protocol === "https:";
 }
 
+const ACCESS_TOUCH_MS = 5 * 60 * 1000;
+
 export async function getSessionUser(c: Context<AppEnv>): Promise<AuthedUser | null> {
   const sessionId = readSessionId(getCookie(c, SESSION_COOKIE), c.req.header(SESSION_HEADER));
   if (!sessionId) return null;
 
+  const now = new Date().toISOString();
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.name
+    `SELECT u.id, u.email, u.name, u.last_access_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.expires_at > ?`,
   )
-    .bind(sessionId, new Date().toISOString())
-    .first<{ id: string; email: string; name: string }>();
+    .bind(sessionId, now)
+    .first<{ id: string; email: string; name: string; last_access_at: string }>();
+  if (!row) return null;
 
-  return row ?? null;
+  const lastAccess = row.last_access_at ? Date.parse(row.last_access_at) : NaN;
+  if (!Number.isFinite(lastAccess) || Date.now() - lastAccess >= ACCESS_TOUCH_MS) {
+    const touch = c.env.DB.prepare("UPDATE users SET last_access_at = ? WHERE id = ?").bind(now, row.id).run();
+    c.executionCtx.waitUntil(touch);
+  }
+
+  return { id: row.id, email: row.email, name: row.name };
 }
 
 export async function requireAuth(c: Context<AppEnv>, next: Next) {
@@ -258,10 +268,15 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
   const name = profile.name ?? "";
   const now = new Date().toISOString();
   await c.env.DB.prepare(
-    `INSERT INTO users (id, email, name, created_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name`,
+    `INSERT INTO users (id, email, name, created_at, last_login_at, last_access_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       email = excluded.email,
+       name = excluded.name,
+       last_login_at = excluded.last_login_at,
+       last_access_at = excluded.last_access_at`,
   )
-    .bind(profile.sub, email, name, now)
+    .bind(profile.sub, email, name, now, now, now)
     .run();
 
   const sessionId = randomToken(32);

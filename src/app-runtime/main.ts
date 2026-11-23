@@ -12,6 +12,7 @@ import { DEFAULT_ACCENT, isAccentColor, type AccentColor } from "../accent.ts";
 import { createIntxTheme } from "../client/theme/theme.ts";
 import { SelectWidget } from "../widgets/select/SelectWidget.tsx";
 import { SelectionWidget } from "../widgets/selection/SelectionWidget.tsx";
+import { installAppPicker } from "./pick.ts";
 import {
   INTX_CALL,
   INTX_CALL_ACTIVITY,
@@ -197,3 +198,5 @@ window.addEventListener("message", (event) => {
   else if (typeof event.data.result === "string") wait.resolve(event.data.result);
   else wait.reject(new Error("The call did not answer."));
 });
+
+installAppPicker(window, document);

@@ -7,6 +7,7 @@ import {
   REACT_ECHARTS_EXPORTS,
   REACT_EXPORTS,
 } from "./app-runtime-exports.ts";
+import { stampJsxSource } from "../../app-runtime/jsx-span.ts";
 import { MAX_INTERFACE_PART } from "./app-source.ts";
 
 const IDENT = "[A-Za-z_$][\\w$]*";
@@ -21,7 +22,7 @@ export function compileInterfaceSource(source: string): { compiled: string } | {
   if (/__INTX_INTERFACE__|__INTX_MOUNT__|__INTX_THEME__|__INTX_INPUT__/.test(source)) {
     return { error: "Return the component source. Compiled code cannot be revised." };
   }
-  const stripped = stripImports(source);
+  const stripped = stripImports(stampJsxSource(source));
   if ("error" in stripped) return stripped;
   const unavailable = unavailableExport(stripped);
   if (unavailable) return { error: unavailable };

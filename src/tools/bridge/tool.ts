@@ -1,13 +1,13 @@
 import type { ToolParameters, ToolPlugin, ToolSettingValue } from "../types.ts";
-import { BRIDGE_PLUGIN_KEY, BRIDGE_SURFACES } from "./key.ts";
+import { BRIDGE_ACTIVITIES_SURFACES, BRIDGE_PLUGIN_KEY, BRIDGE_SURFACES } from "./key.ts";
 
-export { BRIDGE_PLUGIN_KEY, BRIDGE_SURFACES };
+export { BRIDGE_PLUGIN_KEY, BRIDGE_SURFACES, BRIDGE_ACTIVITIES_SURFACES };
 
 const tool: ToolPlugin = {
   key: BRIDGE_PLUGIN_KEY,
   name: "INTx Bridge",
   description:
-    "Reads INTx platform data for this instance's surface: the signed-in person, the agents, apps, or tools that person can open, or activity for agents, apps, or tools. Use when the page or agent needs that list, identity, or usage history. On an agent schedule or API turn, person-scoped surfaces use the agent owner. A tool's own Schedule or API trigger has no person; Current User, Agents, Apps, Agent Activity, and App Activity then return an error. Tools and Tool Activity still read the deployment.",
+    "Reads INTx platform data for this instance's surface: the signed-in person, the agents, apps, or tools that person can open, activity for agents, apps, or tools, or an app's source and settings. Agent Activity includes model, tokens, and cost when recorded. App Source returns one app's component source and settings. Activity and App Source need the Activities section for that person. Use when the page or agent needs that list, identity, usage history, or app source. On an agent schedule or API turn, person-scoped surfaces use the agent owner. A tool's own Schedule or API trigger has no person; person-scoped surfaces then return an error. Tools still reads the deployment.",
   parameters: { type: "object", properties: {}, required: [] },
   settings: [
     {
@@ -28,7 +28,23 @@ const tool: ToolPlugin = {
   },
   parametersFor(values) {
     const surface = bridgeSurface(values);
-    if (surface !== "Agent Activity" && surface !== "App Activity" && surface !== "Tool Activity") {
+    if (surface === "App Source") {
+      return {
+        type: "object",
+        properties: {
+          appId: {
+            type: "string",
+            description: "The app to inspect. Required.",
+          },
+        },
+        required: ["appId"],
+      };
+    }
+    if (
+      surface !== "Agent Activity" &&
+      surface !== "App Activity" &&
+      surface !== "Tool Activity"
+    ) {
       return { type: "object", properties: {}, required: [] };
     }
     const idKey = surface === "Agent Activity" ? "agentId" : surface === "App Activity" ? "appId" : "toolKey";
@@ -57,6 +73,78 @@ const tool: ToolPlugin = {
 
 export function bridgeSurface(values: Record<string, ToolSettingValue> | undefined): string {
   return typeof values?.surface === "string" ? values.surface : "";
+}
+
+export function bridgeNeedsActivities(surface: string): boolean {
+  return (BRIDGE_ACTIVITIES_SURFACES as readonly string[]).includes(surface);
+}
+
+/** Default tool name and model description for one bridge surface. */
+export function bridgeIdentity(surface: string): { name: string; description: string } {
+  switch (surface) {
+    case "Current User":
+      return {
+        name: "Current User",
+        description:
+          "Returns the signed-in person's id, email, name, admin flag, createdAt, lastLoginAt, lastAccessAt, groups, open sections, and sections they may edit. Use when the page or agent needs who is calling and what they can open.",
+      };
+    case "Agents":
+      return {
+        name: "Agents",
+        description: "Lists the agents this person can open. Use when the page or agent needs that catalog.",
+      };
+    case "Apps":
+      return {
+        name: "Apps",
+        description:
+          "Lists the apps this person can open, with built-in flag, folder, starred, public, and input model. Use when the page or agent needs that catalog.",
+      };
+    case "Tools":
+      return {
+        name: "Tools",
+        description: "Lists enabled instantiable tools on the deployment. Use when the page or agent needs that catalog.",
+      };
+    case "Agent Activity":
+      return {
+        name: "Agent Activity",
+        description:
+          "Returns recent runs for agents this person owns, including model, tokens, and cost when recorded. Needs the Activities section. Use when the page or agent needs that usage history.",
+      };
+    case "App Activity":
+      return {
+        name: "App Activity",
+        description:
+          "Returns opens of apps this person owns. Needs the Activities section. Use when the page or agent needs that usage history.",
+      };
+    case "Tool Activity":
+      return {
+        name: "Tool Activity",
+        description:
+          "Returns recent calls of enabled tools. Needs the Activities section. Use when the page or agent needs that usage history.",
+      };
+    case "App Source":
+      return {
+        name: "App Source",
+        description:
+          "Returns one app's component source plus provider, model, input model, and checked tools and agents. Needs the Activities section and an appId. Use when an agent should inspect an app.",
+      };
+    default:
+      return { name: tool.name, description: tool.description };
+  }
+}
+
+/** True when the name is still a generated bridge default (template or any surface). */
+export function isBridgeDefaultName(name: string): boolean {
+  const trimmed = name.trim();
+  if (trimmed === tool.name) return true;
+  return BRIDGE_SURFACES.some((surface) => bridgeIdentity(surface).name === trimmed);
+}
+
+/** True when the description is still a generated bridge default. */
+export function isBridgeDefaultDescription(description: string): boolean {
+  const trimmed = description.trim();
+  if (trimmed === tool.description) return true;
+  return BRIDGE_SURFACES.some((surface) => bridgeIdentity(surface).description === trimmed);
 }
 
 export default tool;

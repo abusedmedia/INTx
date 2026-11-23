@@ -11,6 +11,8 @@ const outputs = [
 const inputs = [
   "src/app-runtime/main.ts",
   "src/app-runtime/messages.ts",
+  "src/app-runtime/pick.ts",
+  "src/app-runtime/jsx-span.ts",
   "src/widgets/selection/SelectionWidget.tsx",
   "src/widgets/selection/model.ts",
   "src/client/theme/theme.ts",

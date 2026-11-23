@@ -25,13 +25,16 @@ import { runAgentDbContract } from "./agent-db-run";
 import { listSelectedAgentTools } from "./agent-callables";
 import { getAgentById } from "./agents-db";
 import type { ChatStep } from "../chat/chat-steps";
+import { findAllowedModel, ratesForModel } from "../../llm-providers";
+import { costUsdFromUsage, sumCostUsd, sumUsage, type LlmUsage } from "../../llm-usage.ts";
 import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "../llm/llm-complete";
-import type { RunProgress } from "../activities/run-progress";
+import { readLlmPublic, readLlmRuntime } from "../llm/llm-config";
+import type { RunProgress, RunTurnUsage } from "../activities/run-progress";
 import { resolveFollowKey } from "../tools/followup-run";
 import { noteToolResult } from "../tools/tool-trigger-run";
 import { listToolsForAgent, pluginToLlmTool, runPlugin } from "../tools/tools";
 import { readTriggers, type FunctionTool } from "../triggers/triggers-db";
-import { readRun } from "../activities/runs-db";
+import { readRun, type RunEconomics } from "../activities/runs-db";
 import { widgetTypesForUser } from "../access/widget-access";
 import { inputFromToolArguments, webhookUrlError } from "../triggers/triggers";
 
@@ -55,6 +58,7 @@ export type TurnResult = {
   text: string;
   steps: ChatStep[];
   thought: string;
+  economics: RunEconomics;
 };
 
 export type InvokeResult = {
@@ -156,7 +160,15 @@ export async function runTurn(
   const steps: ChatStep[] = [];
   const thoughts: string[] = [];
   const turnLog: RunProgress["turnLog"] = [];
+  const callUsages: (RunTurnUsage | undefined)[] = [];
   let turns = 0;
+  const [llmPublic, runtime] = await Promise.all([
+    readLlmPublic(env),
+    readLlmRuntime(env, agent),
+  ]);
+  const runtimeRates = ratesForModel(
+    findAllowedModel(llmPublic.allowed, runtime.provider, runtime.model),
+  );
   const show = (status: string, partial = "") => {
     if (!options.onProgress) return;
     options.onProgress({
@@ -168,19 +180,38 @@ export async function runTurn(
     });
   };
   const note = (partial = "") => show("Thinking…", partial);
-  const callModel = (history: LlmTurnMessage[], modelTools: LlmTool[], schema?: ResponseSchema) =>
-    completeLlm(env, history, modelTools, agent, {
+  const priceTurn = (usage: LlmUsage | undefined): RunTurnUsage | undefined => {
+    if (!usage) return undefined;
+    return {
+      ...usage,
+      provider: runtime.provider,
+      model: runtime.model,
+      costUsd: costUsdFromUsage(usage, runtimeRates),
+    };
+  };
+  const callModel = async (history: LlmTurnMessage[], modelTools: LlmTool[], schema?: ResponseSchema) => {
+    const result = await completeLlm(env, history, modelTools, agent, {
       ...(schema ? { responseSchema: schema } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       onUpdate: (update) => note(update.thought),
     });
+    callUsages.push(priceTurn(result.usage));
+    return result;
+  };
   const ask = async (history: LlmTurnMessage[], modelTools: LlmTool[]) => {
     turns += 1;
     note();
     const result = await callModel(history, modelTools);
     const thought = result.thought.trim();
     if (thought) thoughts.push(thought);
-    turnLog.push({ turn: turns, thought, text: result.text.trim(), reply: "" });
+    const usage = callUsages[callUsages.length - 1];
+    turnLog.push({
+      turn: turns,
+      thought,
+      text: result.text.trim(),
+      reply: "",
+      ...(usage ? { usage } : {}),
+    });
     note();
     return result;
   };
@@ -287,10 +318,27 @@ export async function runTurn(
     );
   }
 
+  const totals = sumUsage(callUsages.map((entry) => (entry ? usageOf(entry) : undefined)));
   return {
     text: replyMode === "widget" ? answer.slice(0, MAX_OUTPUT) : answer,
     steps,
     thought: thoughts.join("\n\n"),
+    economics: {
+      provider: runtime.provider,
+      model: runtime.model,
+      promptTokens: totals?.promptTokens ?? null,
+      completionTokens: totals?.completionTokens ?? null,
+      totalTokens: totals?.totalTokens ?? null,
+      costUsd: sumCostUsd(callUsages.map((entry) => entry?.costUsd)),
+    },
+  };
+}
+
+function usageOf(entry: RunTurnUsage): LlmUsage {
+  return {
+    promptTokens: entry.promptTokens,
+    completionTokens: entry.completionTokens,
+    totalTokens: entry.totalTokens,
   };
 }
 

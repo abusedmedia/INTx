@@ -1,4 +1,11 @@
+import type { LlmUsage } from "../../llm-usage.ts";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "../chat/chat-steps.ts";
+
+export type RunTurnUsage = LlmUsage & {
+  provider: string;
+  model: string;
+  costUsd: number | null;
+};
 
 export type RunTurnLog = {
   turn: number;
@@ -7,6 +14,7 @@ export type RunTurnLog = {
   text: string;
   /** Final reply when this turn ended the run. Empty for tool turns. */
   reply: string;
+  usage?: RunTurnUsage;
 };
 
 export type RunProgress = {
@@ -64,6 +72,25 @@ export function parseRunProgress(raw: string | null | undefined): RunProgress | 
   }
 }
 
+function tokenCount(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) return null;
+  return value;
+}
+
+function parseTurnUsage(raw: unknown): RunTurnUsage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as Record<string, unknown>;
+  const promptTokens = tokenCount(record.promptTokens);
+  const completionTokens = tokenCount(record.completionTokens);
+  const totalTokens = tokenCount(record.totalTokens);
+  if (promptTokens === null || completionTokens === null || totalTokens === null) return undefined;
+  const provider = typeof record.provider === "string" ? record.provider.trim().slice(0, 64) : "";
+  const model = typeof record.model === "string" ? record.model.trim().slice(0, 200) : "";
+  const costUsd =
+    typeof record.costUsd === "number" && Number.isFinite(record.costUsd) ? record.costUsd : null;
+  return { promptTokens, completionTokens, totalTokens, provider, model, costUsd };
+}
+
 export function parseTurnLog(raw: unknown): RunTurnLog[] {
   if (!Array.isArray(raw)) return [];
   return raw.slice(0, MAX_TURNS).flatMap((item) => {
@@ -71,12 +98,14 @@ export function parseTurnLog(raw: unknown): RunTurnLog[] {
     const record = item as Record<string, unknown>;
     const turn = turnCount(record.turn);
     if (turn === null || turn < 1) return [];
+    const usage = parseTurnUsage(record.usage);
     return [
       {
         turn,
         thought: typeof record.thought === "string" ? record.thought.slice(0, MAX_TURN_FIELD) : "",
         text: typeof record.text === "string" ? record.text.slice(0, MAX_TURN_FIELD) : "",
         reply: typeof record.reply === "string" ? record.reply.slice(0, MAX_TURN_FIELD) : "",
+        ...(usage ? { usage } : {}),
       },
     ];
   });

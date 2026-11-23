@@ -1,3 +1,4 @@
+import { parseLlmUsage, type LlmUsage } from "../../llm-usage.ts";
 import { readPartialThought } from "./llm-reasoning.ts";
 
 export type SseMessage = { event: string; raw: string };
@@ -81,6 +82,18 @@ function errorText(value: unknown): string {
   return "";
 }
 
+export function noteAnthropicUsage(data: unknown): LlmUsage | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const record = data as Record<string, unknown>;
+  const type = typeof record.type === "string" ? record.type : "";
+  if (type === "message_delta" && record.usage) return parseLlmUsage(record.usage);
+  if (type === "message_start" && record.message && typeof record.message === "object") {
+    const message = record.message as Record<string, unknown>;
+    return parseLlmUsage(message.usage);
+  }
+  return parseLlmUsage(record.usage);
+}
+
 export function noteAnthropicEvent(
   blocks: Array<Record<string, unknown> | undefined>,
   event: string,
@@ -145,18 +158,21 @@ export function anthropicContentBlocks(blocks: Array<Record<string, unknown> | u
 export async function readAnthropicBlocks(
   stream: ReadableStream<Uint8Array>,
   onThought?: (thought: string) => void,
-): Promise<unknown[]> {
+): Promise<{ content: unknown[]; usage?: LlmUsage }> {
   const blocks: Array<Record<string, unknown> | undefined> = [];
   let last = "";
+  let usage: LlmUsage | undefined;
   await readSseStream(stream, (event, data) => {
     const error = streamErrorMessage(event, data);
     if (error) throw new Error(error);
+    const nextUsage = noteAnthropicUsage(data);
+    if (nextUsage) usage = nextUsage;
     const thought = noteAnthropicEvent(blocks, event, data);
     if (!thought || thought === last) return;
     last = thought;
     onThought?.(thought);
   });
-  return anthropicContentBlocks(blocks);
+  return { content: anthropicContentBlocks(blocks), ...(usage ? { usage } : {}) };
 }
 
 export type ResponsesAccum = {
@@ -164,6 +180,7 @@ export type ResponsesAccum = {
   reasoning: string;
   output?: unknown;
   outputText?: unknown;
+  usage?: LlmUsage;
   done: boolean;
 };
 
@@ -184,6 +201,8 @@ export function noteResponsesEvent(state: ResponsesAccum, event: string, data: u
         : record;
     state.output = response.output;
     state.outputText = response.output_text;
+    const usage = parseLlmUsage(response.usage);
+    if (usage) state.usage = usage;
     state.done = true;
   } else {
     return null;
@@ -194,7 +213,7 @@ export function noteResponsesEvent(state: ResponsesAccum, event: string, data: u
 export async function readResponsesStream(
   stream: ReadableStream<Uint8Array>,
   onThought?: (thought: string) => void,
-): Promise<{ output?: unknown; outputText?: unknown }> {
+): Promise<{ output?: unknown; outputText?: unknown; usage?: LlmUsage }> {
   const state: ResponsesAccum = { summary: "", reasoning: "", done: false };
   let last = "";
   await readSseStream(stream, (event, data) => {
@@ -206,13 +225,14 @@ export async function readResponsesStream(
     onThought?.(thought);
   });
   if (!state.done) throw new Error("OpenAI returned an incomplete stream.");
-  return { output: state.output, outputText: state.outputText };
+  return { output: state.output, outputText: state.outputText, usage: state.usage };
 }
 
 export type CloudflareAccum = {
   response: string;
   reasoning: string;
   tool_calls?: unknown;
+  usage?: LlmUsage;
 };
 
 export function noteCloudflareChunk(state: CloudflareAccum, data: unknown): string | null {
@@ -221,6 +241,8 @@ export function noteCloudflareChunk(state: CloudflareAccum, data: unknown): stri
   if (typeof record.response === "string") state.response = mergeText(state.response, record.response);
   if (typeof record.reasoning === "string") state.reasoning = mergeText(state.reasoning, record.reasoning);
   if ("tool_calls" in record && record.tool_calls) state.tool_calls = record.tool_calls;
+  const usage = parseLlmUsage(record.usage);
+  if (usage) state.usage = usage;
   return readPartialThought(state.response, state.reasoning);
 }
 

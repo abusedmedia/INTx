@@ -1,0 +1,2 @@
+ALTER TABLE users ADD COLUMN last_login_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN last_access_at TEXT NOT NULL DEFAULT '';

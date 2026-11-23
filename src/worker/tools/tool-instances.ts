@@ -1,4 +1,10 @@
 import { BRIDGE_PLUGIN_KEY } from "../../tools/bridge/key.ts";
+import {
+  bridgeIdentity,
+  bridgeSurface,
+  isBridgeDefaultDescription,
+  isBridgeDefaultName,
+} from "../../tools/bridge/tool.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { canonicalUrl } from "../../tools/mcp/oauth.ts";
 import { getToolPlugin, listToolPlugins } from "../../tools/index.ts";
@@ -62,13 +68,16 @@ export async function createToolInstance(env: Env, pluginKey: string): Promise<{
   const taken = await takenKeys(env);
   const key = generateToolId(taken);
   if (!key) return { error: "The tool could not be saved." };
-  const settings = JSON.stringify(defaultSettingValues(template.settings ?? []));
+  const values = defaultSettingValues(template.settings ?? []);
+  const identity =
+    template.key === BRIDGE_PLUGIN_KEY ? bridgeIdentity(bridgeSurface(values)) : { name: template.name, description: template.description };
+  const settings = JSON.stringify(values);
   try {
     await insertToolInstance(env, {
       key,
       pluginKey: template.key,
-      name: template.name,
-      description: template.description,
+      name: identity.name,
+      description: identity.description,
       settings,
     });
   } catch (error) {
@@ -94,10 +103,19 @@ export async function saveToolInstance(
   if ("error" in described) return described;
   const settings = normalizeInstanceSettings(template, input.settings, "save");
   if ("error" in settings) return settings;
+  let nextName = named.name;
+  let nextDescription = described.description;
+  if (current.pluginKey === BRIDGE_PLUGIN_KEY) {
+    const identity = bridgeIdentity(bridgeSurface(settings.values));
+    if (isBridgeDefaultName(named.name)) nextName = identity.name;
+    if (isBridgeDefaultDescription(described.description) || described.description === "") {
+      nextDescription = identity.description;
+    }
+  }
   const updated = await writeToolInstance(env, key, {
     key,
-    name: named.name,
-    description: described.description,
+    name: nextName,
+    description: nextDescription,
     settings: JSON.stringify(settings.values),
   });
   if (!updated) return { error: "That tool is not on this deployment." };

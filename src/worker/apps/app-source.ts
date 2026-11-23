@@ -56,6 +56,7 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     "Then return the whole component source in one tsx fence.",
     "When you need the person to choose before that page can be written, the reply is a selection widget or a select widget and nothing else. Do not add sentences around it, and do not return a component.",
     "When the person asks for a change, return the whole source again and keep what they did not mention.",
+    "When a message includes the source of a selected part of the page, change that source and keep the rest of the source.",
     "Revise the source. Do not return compiled JavaScript.",
     "Export default function Interface().",
     "Import only from react, @mantine/core, @mantine/dates, echarts, and echarts-for-react, and only values those packages export. Hooks come from react. Components such as Stack, Group, Title, Text, Button, TextInput, Textarea, Paper, and Badge come from @mantine/core. DatePicker, DatePickerInput, DateInput, and Calendar come from @mantine/dates. Charts use echarts-for-react: import ReactECharts from \"echarts-for-react\" and pass an ECharts option object. Import helpers from echarts when needed, for example import * as echarts from \"echarts\". Give every chart a height, for example style={{ height: 360 }}.",
@@ -132,6 +133,27 @@ export function interfaceHasPage(page: { source: string; html: string; css: stri
   return page.source.length > 0 || page.html.length > 0 || page.css.length > 0;
 }
 
+/**
+ * Turns pick mode on inside the frame. The runtime also listens, and a sandboxed
+ * frame may not treat the parent as event.source, so this bridge accepts the message by type.
+ */
+function interfacePickBridge(): string {
+  return `<script>
+(function () {
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || typeof data.type !== "string") return;
+    if (data.type === "intx.pick" && typeof data.on === "boolean" && typeof globalThis.__INTX_SET_PICK__ === "function") {
+      globalThis.__INTX_SET_PICK__(data.on);
+    }
+    if (data.type === "intx.pick-focus" && typeof data.index === "number" && typeof globalThis.__INTX_FOCUS_PICK__ === "function") {
+      globalThis.__INTX_FOCUS_PICK__(data.index);
+    }
+  });
+})();
+</script>`;
+}
+
 /** The frame measures itself after the parent asks it to fit the chat. */
 function interfaceSizeScript(): string {
   return `<script>
@@ -202,9 +224,10 @@ body { background: var(--mantine-color-body); }
 </head>
 <body>
 <div id="root"></div>
-<script src="${origin}/app-runtime/app-runtime.js"></script>
+<script src="${origin}/app-runtime/app-runtime.js?pick=3"></script>
 <script>globalThis.__INTX_THEME__=${theme};globalThis.__INTX_INPUT__=${payload};</script>
 <script>${script}<\/script>
+${interfacePickBridge()}
 ${interfaceSizeScript()}
 </body>
 </html>`;

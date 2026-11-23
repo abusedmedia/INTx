@@ -1,3 +1,5 @@
+import { isAdminEmail } from "../auth/admins";
+import { readUser } from "./users-db";
 import {
   DEFAULT_GROUP_SECTIONS,
   editableSections,
@@ -12,6 +14,7 @@ export type GroupRecord = {
   name: string;
   createdAt: string;
   memberCount: number;
+  appBuilderMcp: boolean;
 };
 
 export type GroupMember = {
@@ -25,6 +28,7 @@ type GroupRow = {
   name: string;
   created_at: string;
   member_count: number;
+  app_builder_mcp: number;
 };
 
 function isUniqueError(error: unknown): boolean {
@@ -32,7 +36,7 @@ function isUniqueError(error: unknown): boolean {
   return message.includes("UNIQUE");
 }
 
-const GROUP_COLUMNS = `g.id, g.name, g.created_at,
+const GROUP_COLUMNS = `g.id, g.name, g.created_at, g.app_builder_mcp,
             (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS member_count`;
 
 function toRecord(row: GroupRow): GroupRecord {
@@ -41,6 +45,7 @@ function toRecord(row: GroupRow): GroupRecord {
     name: row.name,
     createdAt: row.created_at,
     memberCount: Number(row.member_count),
+    appBuilderMcp: Number(row.app_builder_mcp) === 1,
   };
 }
 
@@ -51,6 +56,23 @@ export async function listGroups(env: Env): Promise<GroupRecord[]> {
      ORDER BY g.name COLLATE NOCASE`,
   ).all<GroupRow>();
   return result.results.map(toRecord);
+}
+
+/** Groups this person belongs to (id and name). */
+export async function listGroupsForUser(
+  env: Env,
+  userId: string,
+): Promise<{ id: string; name: string }[]> {
+  const result = await env.DB.prepare(
+    `SELECT g.id AS id, g.name AS name
+     FROM group_members m
+     JOIN groups g ON g.id = m.group_id
+     WHERE m.user_id = ?
+     ORDER BY g.name COLLATE NOCASE`,
+  )
+    .bind(userId)
+    .all<{ id: string; name: string }>();
+  return result.results;
 }
 
 export async function readGroup(env: Env, groupId: string): Promise<GroupRecord | null> {
@@ -74,7 +96,7 @@ export async function createGroup(env: Env, name: string): Promise<GroupRecord |
     throw error;
   }
   await replaceGroupSections(env, id, DEFAULT_GROUP_SECTIONS, DEFAULT_GROUP_SECTIONS);
-  return { id, name, createdAt, memberCount: 0 };
+  return { id, name, createdAt, memberCount: 0, appBuilderMcp: false };
 }
 
 export async function renameGroup(
@@ -92,6 +114,33 @@ export async function renameGroup(
     throw error;
   }
   return { ...current, name };
+}
+
+export async function setGroupAppBuilderMcp(env: Env, groupId: string, enabled: boolean): Promise<GroupRecord | null> {
+  const current = await readGroup(env, groupId);
+  if (!current) return null;
+  if (current.appBuilderMcp === enabled) return current;
+  await env.DB.prepare("UPDATE groups SET app_builder_mcp = ? WHERE id = ?")
+    .bind(enabled ? 1 : 0, groupId)
+    .run();
+  return { ...current, appBuilderMcp: enabled };
+}
+
+/** Admins always have App Builder on MCP. Anyone else needs a group with the switch on. */
+export async function userMayUseAppBuilderMcp(env: Env, userId: string): Promise<boolean> {
+  const user = await readUser(env, userId);
+  if (!user) return false;
+  if (isAdminEmail(env.ADMIN_EMAILS, user.email)) return true;
+  const row = await env.DB.prepare(
+    `SELECT 1 AS ok
+     FROM group_members m
+     JOIN groups g ON g.id = m.group_id
+     WHERE m.user_id = ? AND g.app_builder_mcp = 1
+     LIMIT 1`,
+  )
+    .bind(userId)
+    .first();
+  return Boolean(row);
 }
 
 export async function deleteGroup(env: Env, groupId: string): Promise<boolean> {

@@ -1,3 +1,11 @@
+import {
+  normalizePerMillion,
+  type LlmAllowedModel,
+  type LlmModelRates,
+} from "./llm-usage.ts";
+
+export type { LlmAllowedModel, LlmModelRates } from "./llm-usage.ts";
+
 export const LLM_PROVIDER_IDS = ["cloudflare", "openai", "anthropic"] as const;
 
 export type LlmProviderId = (typeof LLM_PROVIDER_IDS)[number];
@@ -13,6 +21,13 @@ export type LlmProviderInfo = {
 export type LlmModelRef = {
   provider: LlmProviderId;
   model: string;
+};
+
+export type LlmAllowedModelInput = {
+  id?: string;
+  model?: string;
+  inputPerMillion?: unknown;
+  outputPerMillion?: unknown;
 };
 
 export const MAX_ALLOWED_MODELS = 24;
@@ -82,48 +97,94 @@ function modelIdError(provider: LlmProviderId): string {
     : "Use a model id for this provider.";
 }
 
+function parseAllowedEntry(item: unknown): LlmAllowedModel | null {
+  if (typeof item === "string") {
+    const id = item.trim();
+    return id ? { id, inputPerMillion: null, outputPerMillion: null } : null;
+  }
+  if (!item || typeof item !== "object") return null;
+  const record = item as Record<string, unknown>;
+  const id =
+    (typeof record.id === "string" ? record.id : typeof record.model === "string" ? record.model : "").trim();
+  if (!id) return null;
+  const input = normalizePerMillion(record.inputPerMillion);
+  const output = normalizePerMillion(record.outputPerMillion);
+  return {
+    id,
+    inputPerMillion: input.ok ? input.value : null,
+    outputPerMillion: output.ok ? output.value : null,
+  };
+}
+
 export function normalizeAllowedModels(
   provider: LlmProviderId,
-  models: readonly string[],
-): { ok: true; models: string[] } | { ok: false; error: string } {
+  models: readonly (string | LlmAllowedModelInput)[],
+): { ok: true; models: LlmAllowedModel[] } | { ok: false; error: string } {
   if (models.length > MAX_ALLOWED_MODELS) {
     return { ok: false, error: `Add at most ${MAX_ALLOWED_MODELS} models.` };
   }
-  const cleaned: string[] = [];
+  const cleaned: LlmAllowedModel[] = [];
   for (const raw of models) {
-    const model = raw.trim();
-    if (!model) return { ok: false, error: "Name each model." };
-    const valid = provider === "cloudflare" ? WORKERS_MODEL.test(model) : VENDOR_MODEL.test(model);
+    const id =
+      typeof raw === "string"
+        ? raw.trim()
+        : (typeof raw.id === "string" ? raw.id : typeof raw.model === "string" ? raw.model : "").trim();
+    if (!id) return { ok: false, error: "Name each model." };
+    const valid = provider === "cloudflare" ? WORKERS_MODEL.test(id) : VENDOR_MODEL.test(id);
     if (!valid) return { ok: false, error: modelIdError(provider) };
-    if (cleaned.includes(model)) return { ok: false, error: "Each model can appear once." };
-    cleaned.push(model);
+    if (cleaned.some((item) => item.id === id)) return { ok: false, error: "Each model can appear once." };
+    const input = normalizePerMillion(typeof raw === "string" ? null : raw.inputPerMillion);
+    if (!input.ok) return input;
+    const output = normalizePerMillion(typeof raw === "string" ? null : raw.outputPerMillion);
+    if (!output.ok) return output;
+    cleaned.push({ id, inputPerMillion: input.value, outputPerMillion: output.value });
   }
   return { ok: true, models: cleaned };
 }
 
-/** `listJson` null means the allowed-list setting was never saved. */
-export function parseStoredAllowed(listJson: string | null, legacyModel: string): string[] {
+/** `listJson` null means the allowed-list setting was never saved. Accepts legacy string[] rows. */
+export function parseStoredAllowed(listJson: string | null, legacyModel: string): LlmAllowedModel[] {
   if (listJson !== null) {
-    let models: string[] = [];
+    let models: LlmAllowedModel[] = [];
     try {
       const parsed = JSON.parse(listJson) as unknown;
       if (Array.isArray(parsed)) {
-        models = parsed
-          .filter((item): item is string => typeof item === "string")
-          .map((item) => item.trim())
-          .filter(Boolean);
+        models = parsed.flatMap((item) => {
+          const entry = parseAllowedEntry(item);
+          return entry ? [entry] : [];
+        });
       }
     } catch {
       models = [];
     }
-    const unique: string[] = [];
+    const unique: LlmAllowedModel[] = [];
     for (const model of models) {
-      if (!unique.includes(model)) unique.push(model);
+      if (!unique.some((item) => item.id === model.id)) unique.push(model);
     }
     return unique;
   }
   const legacy = legacyModel.trim();
-  return legacy ? [legacy] : [];
+  return legacy ? [{ id: legacy, inputPerMillion: null, outputPerMillion: null }] : [];
+}
+
+export function allowedModelIds(models: readonly LlmAllowedModel[]): string[] {
+  return models.map((model) => model.id);
+}
+
+export function findAllowedModel(
+  allowed: Record<LlmProviderId, readonly LlmAllowedModel[]>,
+  provider: string,
+  model: string,
+): LlmAllowedModel | null {
+  if (!isLlmProviderId(provider)) return null;
+  return allowed[provider].find((item) => item.id === model) ?? null;
+}
+
+export function ratesForModel(model: LlmAllowedModel | null): LlmModelRates {
+  return {
+    inputPerMillion: model?.inputPerMillion ?? null,
+    outputPerMillion: model?.outputPerMillion ?? null,
+  };
 }
 
 const MODEL_REF_SEP = "\t";
@@ -142,23 +203,25 @@ export function parseModelRefKey(value: string): LlmModelRef | null {
 }
 
 export function offeredModels(input: {
-  allowed: Record<LlmProviderId, readonly string[]>;
+  allowed: Record<LlmProviderId, readonly LlmAllowedModel[]>;
   keys: { openai: boolean; anthropic: boolean };
   cloudflareModel: string;
 }): LlmModelRef[] {
   const offers: LlmModelRef[] = [];
   const cloudflare =
     input.allowed.cloudflare.length > 0
-      ? input.allowed.cloudflare
+      ? allowedModelIds(input.allowed.cloudflare)
       : input.cloudflareModel.trim()
         ? [input.cloudflareModel.trim()]
         : [];
   for (const model of cloudflare) offers.push({ provider: "cloudflare", model });
   if (input.keys.openai) {
-    for (const model of input.allowed.openai) offers.push({ provider: "openai", model });
+    for (const model of allowedModelIds(input.allowed.openai)) offers.push({ provider: "openai", model });
   }
   if (input.keys.anthropic) {
-    for (const model of input.allowed.anthropic) offers.push({ provider: "anthropic", model });
+    for (const model of allowedModelIds(input.allowed.anthropic)) {
+      offers.push({ provider: "anthropic", model });
+    }
   }
   return offers;
 }

@@ -2,6 +2,7 @@ import { z, type ZodType } from "zod";
 import { withReplyShape } from "../../response-model.ts";
 import { toolMcpClosed } from "../../tools/select.ts";
 import type { ToolParameters } from "../../tools/types.ts";
+import { APP_BUILDER_MCP_NAMES } from "../apps/app-builder-names.ts";
 import { DEFAULT_FUNCTION_PARAMETERS, type FunctionParameters } from "../triggers/triggers.ts";
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
@@ -37,15 +38,16 @@ export type McpToolView = {
 };
 
 export function buildMcpCatalog(tools: McpToolSource[], agents: McpAgentSource[]): McpToolView[] {
-  const taken = new Set(tools.map((tool) => tool.key));
+  const taken = new Set<string>(APP_BUILDER_MCP_NAMES);
   const views: McpToolView[] = [];
   const listed = tools
-    .filter((tool) => tool.mcpEnabled && !toolMcpClosed(tool.key) && TOOL_NAME.test(tool.key))
+    .filter((tool) => tool.mcpEnabled && !toolMcpClosed(tool.key))
     .sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
   for (const tool of listed) {
+    const title = tool.name.replace(/\s+/g, " ").trim().slice(0, 80) || "Tool";
     views.push({
-      name: tool.key,
-      title: tool.name.slice(0, 80),
+      name: uniqueName(slug(title, "tool"), tool.key, taken),
+      title,
       description: tool.description.replace(/\s+/g, " ").trim().slice(0, 500),
       parameters: {
         type: "object",
@@ -57,7 +59,7 @@ export function buildMcpCatalog(tools: McpToolSource[], agents: McpAgentSource[]
   }
   const sorted = [...agents].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   for (const agent of sorted) {
-    const name = uniqueName(slug(agent.name), agent.id, taken);
+    const name = uniqueName(slug(agent.name, "agent"), agent.id, taken);
     views.push({
       name,
       title: agent.name.replace(/\s+/g, " ").trim().slice(0, 80) || "Agent",
@@ -86,14 +88,14 @@ function agentDescription(agent: McpAgentSource): string {
   return withReplyShape(base, "text");
 }
 
-function slug(name: string): string {
+function slug(name: string, fallback: string): string {
   const lowered = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   const start = lowered.replace(/^[^a-z]+/, "").replace(/_+$/g, "");
-  return (start || "agent").slice(0, 40).replace(/_+$/g, "") || "agent";
+  return (start || fallback).slice(0, 40).replace(/_+$/g, "") || fallback;
 }
 
 function uniqueName(preferred: string, id: string, taken: Set<string>): string {
-  const stem = TOOL_NAME.test(preferred) ? preferred : slug(preferred);
+  const stem = TOOL_NAME.test(preferred) ? preferred : slug(preferred, "agent");
   if (!taken.has(stem)) {
     taken.add(stem);
     return stem;

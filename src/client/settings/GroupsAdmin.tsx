@@ -30,6 +30,7 @@ export type GroupRecord = {
   name: string;
   createdAt: string;
   memberCount: number;
+  appBuilderMcp?: boolean;
 };
 
 type GroupMember = { id: string; email: string; name: string };
@@ -71,6 +72,7 @@ export function GroupEditor({
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
   const [widgetTypes, setWidgetTypes] = useState<string[]>([]);
+  const [appBuilderMcp, setAppBuilderMcp] = useState(false);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -88,6 +90,7 @@ export function GroupEditor({
         setWidgetTypes(
           (body.widgets ?? []).filter((widget) => widget.granted && !widget.required).map((widget) => widget.type),
         );
+        setAppBuilderMcp(body.group.appBuilderMcp === true);
       })
       .catch((err: unknown) => setError(messageOf(err)));
   }, [groupId]);
@@ -99,12 +102,13 @@ export function GroupEditor({
     try {
       const body = await api<GroupDetail>(`/api/admin/groups/${groupId}`, {
         method: "PATCH",
-        body: JSON.stringify({ name, sections, editing, toolKeys, agentIds, appIds, widgetTypes }),
+        body: JSON.stringify({ name, sections, editing, toolKeys, agentIds, appIds, widgetTypes, appBuilderMcp }),
       });
       setDetail(body);
       setName(body.group.name);
       setSections(body.sections ?? sections);
       setEditing(body.editing ?? editing);
+      setAppBuilderMcp(body.group.appBuilderMcp === true);
       setSaved(true);
       onChanged();
     } catch (err) {
@@ -296,6 +300,21 @@ export function GroupEditor({
               }}
             />
           ))}
+        </Stack>
+        <Stack gap="xs">
+          <Text fw={600}>MCP</Text>
+          <Text size="sm" c="dimmed">
+            When on, people in this group see App Builder tools on the external MCP server. Those tools create and
+            edit apps this person owns. An admin always has them.
+          </Text>
+          <Checkbox
+            label="App Builder exposed in MCP"
+            checked={appBuilderMcp}
+            onChange={(event) => {
+              setAppBuilderMcp(event.currentTarget.checked);
+              setSaved(false);
+            }}
+          />
         </Stack>
         {error ? (
           <Alert color="red" title="Could not save">

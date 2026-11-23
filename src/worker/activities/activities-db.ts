@@ -44,6 +44,12 @@ export type ActivityRun = {
   tools: string[] | null;
   turns: number | null;
   turnTools: ActivityTurn[] | null;
+  provider: string;
+  model: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  costUsd: number | null;
 };
 
 export type ActivityDetail = {
@@ -80,6 +86,12 @@ type RunRow = LauncherRow & {
   finished_at: string | null;
   progress_json: string;
   steps_json: string | null;
+  provider: string;
+  model: string;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  cost_usd: number | null;
 };
 
 function launcherNames(row: LauncherRow): LauncherNames {
@@ -202,7 +214,13 @@ export async function readActivity(
        r.launcher_user_id AS launcher_user_id,
        COALESCE(lu.email, '') AS launcher_email,
        r.launcher_agent_id AS launcher_agent_id,
-       COALESCE(la.name, '') AS launcher_agent_name
+       COALESCE(la.name, '') AS launcher_agent_name,
+       COALESCE(r.provider, '') AS provider,
+       COALESCE(r.model, '') AS model,
+       r.prompt_tokens AS prompt_tokens,
+       r.completion_tokens AS completion_tokens,
+       r.total_tokens AS total_tokens,
+       r.cost_usd AS cost_usd
      FROM runs r
      JOIN agents a ON a.id = r.agent_id
      LEFT JOIN chat_messages m ON m.id = r.id AND m.role = 'assistant'
@@ -240,6 +258,12 @@ export async function readActivity(
         tools: facts.tools,
         turns: facts.turns,
         turnTools: facts.turnTools,
+        provider: row.provider ?? "",
+        model: row.model ?? "",
+        promptTokens: row.prompt_tokens ?? null,
+        completionTokens: row.completion_tokens ?? null,
+        totalTokens: row.total_tokens ?? null,
+        costUsd: row.cost_usd ?? null,
       };
     }),
   };

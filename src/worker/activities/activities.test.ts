@@ -91,7 +91,7 @@ test("filters accept an owner and a launcher", () => {
   assert.deepEqual(parseActivityQuery("owner-1", "all").launcher, { kind: "all" });
 });
 
-const emptyTurn = { thought: "", text: "", reply: "" };
+const emptyTurn = { thought: "", text: "", reply: "", usage: null };
 
 test("a run keeps the tools it called and how many model turns it took", () => {
   const progress = JSON.stringify({
@@ -117,6 +117,7 @@ test("a run keeps the tools it called and how many model turns it took", () => {
         text: "Calling clock.",
         reply: "",
         tools: [{ name: "Clock", input: "{}", output: "noon" }],
+        usage: null,
       },
       {
         turn: 2,
@@ -124,6 +125,7 @@ test("a run keeps the tools it called and how many model turns it took", () => {
         text: "",
         reply: '{"type":"text","content":"Noon."}',
         tools: [{ name: "Clock", input: '{"zone":"utc"}', output: "later" }],
+        usage: null,
       },
     ],
   });

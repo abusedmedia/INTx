@@ -67,3 +67,94 @@ export function readAppFrameHeight(value: unknown): number | null {
   }
   return Math.min(MAX_INTERFACE_FRAME_HEIGHT, Math.ceil(data.height));
 }
+
+export const INTX_PICK = "intx.pick";
+export const INTX_PICKED = "intx.picked";
+export const INTX_PICK_FOCUS = "intx.pick-focus";
+export const MAX_PICKED_PARTS = 8;
+export const MAX_PICKED_TEXT = 120;
+
+export type PickedPart = {
+  component: string;
+  tag: string;
+  text: string;
+  label: string;
+  /** `start:end` offsets into the saved source, stamped onto the preview at compile time. */
+  src?: string;
+};
+
+/** Parent turns the preview picker on or off. Null when the message is something else. */
+export function readPickToggle(value: unknown): boolean | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as { type?: unknown; on?: unknown };
+  if (data.type !== INTX_PICK || typeof data.on !== "boolean") return null;
+  return data.on;
+}
+
+/** Parent asks the frame to highlight an ancestor of the last click. */
+export function readPickFocus(value: unknown): number | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as { type?: unknown; index?: unknown };
+  if (data.type !== INTX_PICK_FOCUS || typeof data.index !== "number" || !Number.isInteger(data.index)) return null;
+  if (data.index < 0 || data.index >= MAX_PICKED_PARTS) return null;
+  return data.index;
+}
+
+/** The component chain posted by a frame click, or null when the message is not that. */
+export function readPickedParts(value: unknown): PickedPart[] | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as { type?: unknown; parts?: unknown };
+  if (data.type !== INTX_PICKED || !Array.isArray(data.parts)) return null;
+  if (data.parts.length < 1 || data.parts.length > MAX_PICKED_PARTS) return null;
+  const parts: PickedPart[] = [];
+  for (const item of data.parts) {
+    const part = readPickedPart(item);
+    if (!part) return null;
+    parts.push(part);
+  }
+  return parts;
+}
+
+function readPickedPart(value: unknown): PickedPart | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as { component?: unknown; tag?: unknown; text?: unknown; label?: unknown; src?: unknown };
+  const component = readPickedName(data.component);
+  if (!component) return null;
+  return {
+    component,
+    tag: readPickedTag(data.tag),
+    text: readPickedText(data.text),
+    label: readPickedText(data.label),
+    src: readSourceMark(data.src),
+  };
+}
+
+function readSourceMark(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{1,8}:\d{1,8}$/.test(value)) return "";
+  const [startText, endText] = value.split(":");
+  const start = Number(startText);
+  const end = Number(endText);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start || end - start > 100_000) return "";
+  return value;
+}
+
+function readPickedName(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const name = value.trim();
+  if (!/^[A-Za-z][A-Za-z0-9_$.]*$/.test(name) || name.length > 60) return "";
+  if (name === "InterfaceBoundary" || name === "render") return "";
+  return name;
+}
+
+function readPickedTag(value: unknown): string {
+  if (typeof value !== "string" || !value) return "";
+  const tag = value.trim();
+  if (!/^[a-z][a-z0-9]{0,23}$/.test(tag)) return "";
+  return tag;
+}
+
+function readPickedText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > MAX_PICKED_TEXT ? text.slice(0, MAX_PICKED_TEXT) : text;
+}

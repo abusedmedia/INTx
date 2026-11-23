@@ -175,6 +175,7 @@ type VisibleRow = {
   updated_at: string;
   owner_id: string;
   input_schema: string;
+  public_id: string | null;
   folder: string;
   starred: number;
 };
@@ -214,7 +215,7 @@ async function codeAppsFor(env: Env, userId: string) {
 
 async function visibleRows(env: Env, userId: string): Promise<VisibleRow[]> {
   const result = await env.DB.prepare(
-    `SELECT id, name, created_at, updated_at, owner_id, input_schema, folder, starred
+    `SELECT id, name, created_at, updated_at, owner_id, input_schema, public_id, folder, starred
      FROM apps
      WHERE owner_id = ?
         OR id IN (
@@ -255,6 +256,47 @@ export async function listVisibleApps(env: Env, userId: string): Promise<Visible
       starred: EMPTY_SIDEBAR_PLACEMENT.starred,
       kind: "code" as const,
       role: "member" as const,
+    })),
+  ];
+}
+
+/** Apps the person can open, shaped for the Bridge Apps surface. */
+export async function listBridgeApps(
+  env: Env,
+  userId: string,
+): Promise<
+  {
+    id: string;
+    name: string;
+    builtIn: boolean;
+    folder: string;
+    starred: boolean;
+    public: boolean;
+    input: ResponseField[];
+  }[]
+> {
+  const [rows, code] = await Promise.all([visibleRows(env, userId), codeAppsFor(env, userId)]);
+  return [
+    ...rows.map((row) => {
+      const placement = placementFromRow(row);
+      return {
+        id: row.id,
+        name: row.name,
+        builtIn: false,
+        folder: placement.folder,
+        starred: placement.starred,
+        public: Boolean(row.public_id),
+        input: fieldsFromSchema(row.input_schema),
+      };
+    }),
+    ...code.map((app) => ({
+      id: app.id,
+      name: app.name,
+      builtIn: true,
+      folder: EMPTY_SIDEBAR_PLACEMENT.folder,
+      starred: EMPTY_SIDEBAR_PLACEMENT.starred,
+      public: false,
+      input: app.input,
     })),
   ];
 }
@@ -364,6 +406,18 @@ export async function readApp(env: Env, ownerId: string, appId: string): Promise
      WHERE id = ? AND owner_id = ?`,
   )
     .bind(appId, ownerId)
+    .first<InterfaceRow>();
+  return row ? toRecord(row) : null;
+}
+
+/** Any app record by id. Callers that are not admins should use readApp instead. */
+export async function readAppById(env: Env, appId: string): Promise<AppRecord | null> {
+  const row = await env.DB.prepare(
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, folder, starred, created_at, updated_at
+     FROM apps
+     WHERE id = ?`,
+  )
+    .bind(appId)
     .first<InterfaceRow>();
   return row ? toRecord(row) : null;
 }

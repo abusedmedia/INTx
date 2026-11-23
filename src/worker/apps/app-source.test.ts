@@ -162,7 +162,9 @@ test("builds a react frame that cannot open its own connection", () => {
   if (!doc) return;
   assert.match(doc, /connect-src 'none'/);
   assert.match(doc, /script-src 'unsafe-inline' http:\/\/localhost:5173/);
-  assert.match(doc, /src="http:\/\/localhost:5173\/app-runtime\/app-runtime.js"/);
+  assert.match(doc, /src="http:\/\/localhost:5173\/app-runtime\/app-runtime.js\?pick=3"/);
+  assert.match(doc, /__INTX_SET_PICK__/);
+  assert.match(doc, /intx\.pick/);
   assert.match(doc, /"accent":"red"/);
   assert.match(doc, /__INTX_INPUT__=null/);
   assert.doesNotMatch(doc, /<\/script>'/);
@@ -190,6 +192,8 @@ test("tells the model to write a component and names the tools it may call", () 
   });
   assert.match(prompt, /Export default function Interface\(\)/);
   assert.match(prompt, /return the whole component source/);
+  assert.match(prompt, /selected part of the page/);
+  assert.match(prompt, /keep the rest of the source/);
   assert.match(prompt, /Do not return compiled JavaScript/);
   assert.match(prompt, /Do not add the app name, a title, or a description on the page unless the person asks for one/);
   assert.match(prompt, /@mantine\/dates/);

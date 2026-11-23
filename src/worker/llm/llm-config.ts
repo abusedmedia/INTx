@@ -9,12 +9,14 @@ import {
   parseStoredAllowed,
   resolveAgentModel,
   resolveAppModel,
+  type LlmAllowedModel,
+  type LlmAllowedModelInput,
   type LlmModelRef,
   type LlmProviderId,
 } from "../../llm-providers";
 
 export type LlmPublicConfig = {
-  allowed: Record<LlmProviderId, string[]>;
+  allowed: Record<LlmProviderId, LlmAllowedModel[]>;
   apiKeys: { openai: boolean; anthropic: boolean };
   cloudflareDefault: string;
 };
@@ -61,7 +63,7 @@ async function deleteSetting(env: Env, key: string): Promise<void> {
   await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
 }
 
-function storedModels(stored: Map<string, string>, provider: LlmProviderId): string[] {
+function storedModels(stored: Map<string, string>, provider: LlmProviderId): LlmAllowedModel[] {
   const legacy =
     provider === "cloudflare"
       ? stored.get(modelKey("cloudflare"))?.trim() || stored.get("ai_model")?.trim() || ""
@@ -125,7 +127,7 @@ export async function readLlmRuntime(
 
 export async function writeLlmSettings(
   env: Env,
-  input: { provider: string; models?: string[]; model?: string },
+  input: { provider: string; models?: Array<string | LlmAllowedModelInput>; model?: string },
 ): Promise<string | null> {
   if (!isLlmProviderId(input.provider)) {
     return "Choose Cloudflare, OpenAI, or Anthropic.";
@@ -138,13 +140,13 @@ export async function writeLlmSettings(
   await writeSetting(env, allowedKey(provider), JSON.stringify(normalized.models));
   await deleteSetting(env, defaultKey(provider));
   if (normalized.models.length > 0) {
-    await writeSetting(env, modelKey(provider), normalized.models[0] ?? "");
+    await writeSetting(env, modelKey(provider), normalized.models[0]?.id ?? "");
   } else {
     await deleteSetting(env, modelKey(provider));
   }
   if (provider === "cloudflare") {
     if (normalized.models.length === 0) await deleteSetting(env, "ai_model");
-    else await writeSetting(env, "ai_model", normalized.models[0] ?? "");
+    else await writeSetting(env, "ai_model", normalized.models[0]?.id ?? "");
   }
   return null;
 }

@@ -120,7 +120,13 @@ function readProposalSlice(slice: string): { proposal: DatabaseProposal } | { er
   if (!content || typeof content !== "object" || Array.isArray(content)) {
     return { error: "Send the database proposal." };
   }
-  const body = content as Record<string, unknown>;
+  return readDatabaseProposalContent(content as Record<string, unknown>);
+}
+
+/** Validate a database proposal from a plain object (MCP or Confirm). */
+export function readDatabaseProposalContent(
+  body: Record<string, unknown>,
+): { proposal: DatabaseProposal } | { error: string } {
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name || name.length > 80) return { error: "Name the agent in 80 characters or fewer." };
   const instructions = typeof body.instructions === "string" ? body.instructions.trim() : "";
