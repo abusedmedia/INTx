@@ -15,24 +15,28 @@ export function AppSettings({
   inputSchema,
   publicHref,
   publicReady,
+  editingLocked,
   folder,
   starred,
   folders,
   onSave,
   onPlacement,
   onPublic,
+  onEditingLocked,
   onDelete,
 }: {
   name: string;
   inputSchema: string;
   publicHref: string;
   publicReady: boolean;
+  editingLocked: boolean;
   folder: string;
   starred: boolean;
   folders: readonly string[];
   onSave: (name: string) => Promise<void>;
   onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
   onPublic: (enabled: boolean) => Promise<void>;
+  onEditingLocked: (locked: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
   const [name, setName] = useState(savedName);
@@ -42,10 +46,11 @@ export function AppSettings({
   }, [savedName]);
   const [deleting, setDeleting] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [locking, setLocking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const busy = saving || deleting || publishing;
+  const busy = saving || deleting || publishing || locking;
   const trimmed = name.trim();
   const fields = fieldsFromSchema(inputSchema);
 
@@ -79,6 +84,19 @@ export function AppSettings({
       setError(err instanceof Error ? err.message : "Could not update public access.");
     } finally {
       setPublishing(false);
+    }
+  }
+
+  async function lockEditing(locked: boolean) {
+    if (busy) return;
+    setLocking(true);
+    setError(null);
+    try {
+      await onEditingLocked(locked);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update editing lock.");
+    } finally {
+      setLocking(false);
     }
   }
 
@@ -154,6 +172,13 @@ export function AppSettings({
               Save
             </Button>
           </Group>
+          <Switch
+            label="Editing locked"
+            description="Hides Build and History, freezes Tools and Agents, and refuses Source saves and MCP edits. Turn this off to edit again."
+            checked={editingLocked}
+            disabled={busy || !publicReady}
+            onChange={(event) => void lockEditing(event.currentTarget.checked)}
+          />
           <Switch
             label="Public"
             description="Anyone with the link can open this page. The tools and agents it can call run for them. A save that needs the signed-in person does not. Turning this off stops the link."

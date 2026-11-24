@@ -22,6 +22,7 @@ import {
   normalizeInterfaceName,
 } from "./app-source.ts";
 import { planVersionTurn } from "./app-versions.ts";
+import { appEditingLockedError } from "./app-editing-locked.ts";
 import {
   commitInterfaceTurn,
   insertInterface,
@@ -56,6 +57,7 @@ export async function readOwnedApp(
       id: string;
       name: string;
       source: string;
+      editingLocked: boolean;
       input: { name: string; type: string; description: string }[];
       tools: {
         key: string;
@@ -146,6 +148,7 @@ export async function readOwnedApp(
     id: app.id,
     name: app.name,
     source: app.source,
+    editingLocked: app.editingLocked,
     input: fieldsFromSchema(app.inputSchema).map((field) => ({
       name: field.name,
       type: field.type,
@@ -218,6 +221,8 @@ async function saveExisting(
 ): Promise<{ appId: string; name: string } | { error: string }> {
   const current = await readApp(env, ownerId, appId);
   if (!current) return { error: "App not found." };
+  const editing = appEditingLockedError(current);
+  if (editing) return editing;
 
   let record = current;
   if (typeof input.name === "string") {
@@ -275,6 +280,8 @@ export async function bindOwnedApp(
 ): Promise<{ tools: unknown; agents: unknown } | { error: string }> {
   const app = await readApp(env, ownerId, appId);
   if (!app) return { error: "App not found." };
+  const editing = appEditingLockedError(app);
+  if (editing) return editing;
   if (input.tools === undefined && input.agents === undefined) {
     return { error: "Send tools, agents, or both." };
   }
@@ -323,6 +330,8 @@ export async function applyOwnedAppData(
   if (!appId) return { error: "Name the app." };
   const app = await readApp(env, ownerId, appId);
   if (!app) return { error: "App not found." };
+  const editing = appEditingLockedError(app);
+  if (editing) return editing;
   const read = readDatabaseProposalContent(args);
   if ("error" in read) return read;
   const proposal: DatabaseProposal = read.proposal;

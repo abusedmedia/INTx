@@ -11,8 +11,6 @@ import { resolveFollowKey } from "../tools/followup-run";
 import { noteToolResult } from "../tools/tool-trigger-run";
 import { finishService, runPlugin } from "../tools/tools";
 
-const MAX_RESULT = 20_000;
-
 export async function callFromApp(
   env: Env,
   userId: string,
@@ -33,7 +31,7 @@ export async function callFromApp(
       if (call.name === INTERFACE_STORE_KEY) {
         const stored = await runStore(env, "app", appId, call.args, storeUserId);
         const result = await finishService(env, INTERFACE_STORE_KEY, stored);
-        return { result: result.slice(0, MAX_RESULT) };
+        return { result };
       }
       const result = await noteToolResult(
         env,
@@ -43,7 +41,7 @@ export async function callFromApp(
         () => runPlugin(plugin, call.args, env, { userId: storeUserId }),
         storeUserId,
       );
-      return { result: result.slice(0, MAX_RESULT) };
+      return { result };
     } catch (error) {
       const message = error instanceof Error ? error.message : "The tool call failed.";
       return { error: message.slice(0, 2000) };
@@ -84,7 +82,7 @@ export async function callFromApp(
     }
     const result = await waitForRun(env, started.runId);
     if (!result.ok) return { error: (result.error ?? "The agent call failed.").slice(0, 2000) };
-    return { result: result.output.slice(0, MAX_RESULT) };
+    return { result: result.output };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The agent call failed.";
     return { error: message.slice(0, 2000) };

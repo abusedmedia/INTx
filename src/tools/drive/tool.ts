@@ -8,7 +8,7 @@ const tool: ToolPlugin = {
   key: "drive",
   name: "Google Drive",
   description:
-    "Uses this Google Drive account when the person asks to list, find, read, upload, or change a file or folder. Pass operation and the fields that operation needs. An empty folderId lists My Drive. Pass fileId from an earlier result. delete moves the file to the trash. download exports a Google Doc, Sheet, or Slide as text. Returns a short JSON result.",
+    "Uses this Google Drive account when the person asks to list, find, read, upload, or change a file or folder. Pass operation and the fields that operation needs. An empty folderId lists My Drive. Pass fileId from an earlier result. When that result includes resourceKey, pass the same resourceKey on get, download, update, or delete. delete moves the file to the trash. download exports a Google Doc, Sheet, or Slide as text. Returns a short JSON result.",
   parameters: {
     type: "object",
     properties: {
@@ -26,6 +26,11 @@ const tool: ToolPlugin = {
         type: "string",
         description:
           "Folder id. Empty lists My Drive. upload and create_folder place the new file here. search limits the search. update moves the file here.",
+      },
+      resourceKey: {
+        type: "string",
+        description:
+          "resourceKey from an earlier list, search, or get result. Required for some link-shared files. On get, download, update, and delete it belongs to fileId. On list, search, upload, and create_folder it belongs to folderId.",
       },
       name: {
         type: "string",

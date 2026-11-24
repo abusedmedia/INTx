@@ -22,5 +22,6 @@ export function appsGuideText(): string {
     "An input model is at most 16 fields. Each field has name, type (string, number, or boolean), and description.",
     "Data model: app_data creates or updates an agent with one CREATE TABLE (create) or one ALTER/CREATE/DROP TABLE or INDEX (update), plus up to 16 calls. Each call is one SELECT, or one INSERT, UPDATE, or DELETE with RETURNING. Do not name tables that start with cf_, _cf_, sqlite_, __, or pragma.",
     "Order: apps_guide, apps_list or app_read, app_data when needed, app_bind for tools and agents, then app_save with the full component source. A compile error does not save.",
+    "When app_read shows editingLocked true, app_save, app_bind, and app_data refuse changes until the owner turns Editing locked off in Settings.",
   ].join("\n");
 }

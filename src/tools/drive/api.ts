@@ -8,11 +8,13 @@ const MAX_ID = 256;
 const MAX_NAME = 255;
 const MAX_QUERY = 200;
 const MAX_PAGE = 2_048;
+const MAX_RESOURCE_KEY = 256;
 const MAX_UPLOAD = 100_000;
 const MAX_DOWNLOAD = 100_000;
 const MAX_TEXT = 10_000;
 const LIST_LIMIT = 50;
 const SEARCH_LIMIT = 20;
+const RESOURCE_KEYS_HEADER = "X-Goog-Drive-Resource-Keys";
 
 const EXPORT_MIME: Record<string, string> = {
   "application/vnd.google-apps.document": "text/plain",
@@ -43,13 +45,20 @@ export type DriveSecrets = {
   refreshToken: string;
 };
 
-type ListCall = { kind: "list"; folderId: string; pageToken: string; query: string };
-type GetCall = { kind: "get"; fileId: string };
-type DownloadCall = { kind: "download"; fileId: string };
-type CreateCall = { kind: "create"; metadata: Record<string, unknown> };
-type UploadCall = { kind: "upload"; fileId: string; folderId: string; metadata: Record<string, unknown>; contents: string };
-type PatchCall = { kind: "patch"; fileId: string; folderId: string; name: string };
-type TrashCall = { kind: "trash"; fileId: string };
+type ListCall = { kind: "list"; folderId: string; pageToken: string; query: string; resourceKey: string };
+type GetCall = { kind: "get"; fileId: string; resourceKey: string };
+type DownloadCall = { kind: "download"; fileId: string; resourceKey: string };
+type CreateCall = { kind: "create"; metadata: Record<string, unknown>; resourceKey: string };
+type UploadCall = {
+  kind: "upload";
+  fileId: string;
+  folderId: string;
+  metadata: Record<string, unknown>;
+  contents: string;
+  resourceKey: string;
+};
+type PatchCall = { kind: "patch"; fileId: string; folderId: string; name: string; resourceKey: string };
+type TrashCall = { kind: "trash"; fileId: string; resourceKey: string };
 type DriveCall = ListCall | GetCall | DownloadCall | CreateCall | UploadCall | PatchCall | TrashCall;
 
 type Item = {
@@ -58,7 +67,10 @@ type Item = {
   mimeType: string;
   size?: number;
   modifiedTime?: string;
+  resourceKey?: string;
 };
+
+type ResourcePair = { id: string; key: string };
 
 type Outcome = { done: Record<string, unknown> } | { unauthorized: true } | { error: string };
 type ParentChange =
@@ -105,17 +117,35 @@ export async function runDrive(
 function buildCall(args: Record<string, unknown>): { call: DriveCall } | { error: string } {
   const operation = typeof args.operation === "string" ? args.operation.trim() : "";
   if (!OPERATIONS.has(operation)) return { error: "Pass an operation." };
+  const resourceKey = optionalResourceKey(args.resourceKey);
+  if (typeof resourceKey !== "string" && resourceKey !== undefined) return resourceKey;
   if (operation === "list" || operation === "search") {
     const folderId = optionalId(args.folderId, "a folder id");
     if (typeof folderId !== "string" && folderId !== undefined) return folderId;
     const pageToken = optionalToken(args.pageToken);
     if (typeof pageToken !== "string" && pageToken !== undefined) return pageToken;
     if (operation === "list") {
-      return { call: { kind: "list", folderId: folderId ?? "", pageToken: pageToken ?? "", query: "" } };
+      return {
+        call: {
+          kind: "list",
+          folderId: folderId ?? "",
+          pageToken: pageToken ?? "",
+          query: "",
+          resourceKey: resourceKey ?? "",
+        },
+      };
     }
     const query = readQuery(args.query);
     if (typeof query !== "string") return query;
-    return { call: { kind: "list", folderId: folderId ?? "", pageToken: pageToken ?? "", query } };
+    return {
+      call: {
+        kind: "list",
+        folderId: folderId ?? "",
+        pageToken: pageToken ?? "",
+        query,
+        resourceKey: resourceKey ?? "",
+      },
+    };
   }
   if (operation === "create_folder" || operation === "upload") {
     const name = readName(args.name);
@@ -126,6 +156,7 @@ function buildCall(args: Record<string, unknown>): { call: DriveCall } | { error
       return {
         call: {
           kind: "create",
+          resourceKey: resourceKey ?? "",
           metadata: {
             name,
             mimeType: FOLDER,
@@ -137,14 +168,21 @@ function buildCall(args: Record<string, unknown>): { call: DriveCall } | { error
     if (typeof args.contents !== "string") return { error: "Pass the text to upload." };
     if (args.contents.length > MAX_UPLOAD) return { error: "The text is too long." };
     return {
-      call: { kind: "upload", fileId: "", folderId: folderId ?? "", metadata: { name }, contents: args.contents },
+      call: {
+        kind: "upload",
+        fileId: "",
+        folderId: folderId ?? "",
+        metadata: { name },
+        contents: args.contents,
+        resourceKey: resourceKey ?? "",
+      },
     };
   }
   const fileId = readId(args.fileId, "a file id");
   if (typeof fileId !== "string") return fileId;
-  if (operation === "get") return { call: { kind: "get", fileId } };
-  if (operation === "download") return { call: { kind: "download", fileId } };
-  if (operation === "delete") return { call: { kind: "trash", fileId } };
+  if (operation === "get") return { call: { kind: "get", fileId, resourceKey: resourceKey ?? "" } };
+  if (operation === "download") return { call: { kind: "download", fileId, resourceKey: resourceKey ?? "" } };
+  if (operation === "delete") return { call: { kind: "trash", fileId, resourceKey: resourceKey ?? "" } };
   const name = optionalName(args.name);
   if (typeof name !== "string" && name !== undefined) return name;
   const folderId = optionalId(args.folderId, "a folder id");
@@ -160,10 +198,13 @@ function buildCall(args: Record<string, unknown>): { call: DriveCall } | { error
         folderId: folderId ?? "",
         metadata: name ? { name } : {},
         contents,
+        resourceKey: resourceKey ?? "",
       },
     };
   }
-  return { call: { kind: "patch", fileId, folderId: folderId ?? "", name: name ?? "" } };
+  return {
+    call: { kind: "patch", fileId, folderId: folderId ?? "", name: name ?? "", resourceKey: resourceKey ?? "" },
+  };
 }
 
 async function perform(call: DriveCall, accessToken: string, fetchImpl: typeof fetch): Promise<Outcome> {
@@ -184,13 +225,14 @@ async function performList(call: ListCall, accessToken: string, fetchImpl: typeo
       q,
       pageSize: String(call.query ? SEARCH_LIMIT : LIST_LIMIT),
       pageToken: call.pageToken || undefined,
-      fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+      fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey)",
       includeItemsFromAllDrives: "true",
     }),
     accessToken,
     fetchImpl,
     undefined,
     10_000,
+    folderPairs(call.folderId, call.resourceKey),
   );
   if ("unauthorized" in sent) return sent;
   if (!sent.response.ok) return { error: await readError(sent.response) };
@@ -201,12 +243,13 @@ async function performGet(call: GetCall, accessToken: string, fetchImpl: typeof 
   const sent = await sendJson(
     "GET",
     filesUrl(`/files/${encodeURIComponent(call.fileId)}`, {
-      fields: "id,name,mimeType,size,modifiedTime,parents,shortcutDetails(targetId)",
+      fields: "id,name,mimeType,size,modifiedTime,parents,resourceKey,shortcutDetails(targetId,targetResourceKey)",
     }),
     accessToken,
     fetchImpl,
     undefined,
     10_000,
+    filePairs(call.fileId, call.resourceKey),
   );
   if ("unauthorized" in sent) return sent;
   if (!sent.response.ok) return { error: await readError(sent.response) };
@@ -215,25 +258,29 @@ async function performGet(call: GetCall, accessToken: string, fetchImpl: typeof 
   if (!item) return { error: "Google returned an unexpected result." };
   const parents = parentsOf(body);
   const targetId = targetIdOf(body);
+  const targetResourceKey = targetResourceKeyOf(body);
   return {
     done: {
-      ...item,
+      ...shown(item),
       ...(parents.length ? { parents } : {}),
       ...(targetId ? { targetId } : {}),
+      ...(targetResourceKey ? { targetResourceKey } : {}),
     },
   };
 }
 
 async function performDownload(call: DownloadCall, accessToken: string, fetchImpl: typeof fetch): Promise<Outcome> {
+  const pairs = filePairs(call.fileId, call.resourceKey);
   const sent = await sendJson(
     "GET",
     filesUrl(`/files/${encodeURIComponent(call.fileId)}`, {
-      fields: "id,name,mimeType,shortcutDetails(targetId)",
+      fields: "id,name,mimeType,resourceKey,shortcutDetails(targetId,targetResourceKey)",
     }),
     accessToken,
     fetchImpl,
     undefined,
     10_000,
+    pairs,
   );
   if ("unauthorized" in sent) return sent;
   if (!sent.response.ok) return { error: await readError(sent.response) };
@@ -243,12 +290,19 @@ async function performDownload(call: DownloadCall, accessToken: string, fetchImp
   if (item.mimeType === FOLDER) return { error: "This is a folder." };
   if (item.mimeType === SHORTCUT) {
     const targetId = targetIdOf(body);
-    return { done: { error: "This is a shortcut.", ...(targetId ? { targetId } : {}) } };
+    const targetResourceKey = targetResourceKeyOf(body);
+    return {
+      done: {
+        error: "This is a shortcut.",
+        ...(targetId ? { targetId } : {}),
+        ...(targetResourceKey ? { targetResourceKey } : {}),
+      },
+    };
   }
   const exportMime = EXPORT_MIME[item.mimeType];
   if (item.mimeType.startsWith("application/vnd.google-apps.")) {
     if (!exportMime) return { error: "Google cannot export this file." };
-    const media = await fetchMedia(fetchImpl, exportUrl(call.fileId, exportMime), accessToken);
+    const media = await fetchMedia(fetchImpl, exportUrl(call.fileId, exportMime), accessToken, pairs);
     if (media.status === 401) {
       await media.body?.cancel();
       return { unauthorized: true };
@@ -260,6 +314,7 @@ async function performDownload(call: DownloadCall, accessToken: string, fetchImp
     fetchImpl,
     filesUrl(`/files/${encodeURIComponent(call.fileId)}`, { alt: "media" }),
     accessToken,
+    pairs,
   );
   if (media.status === 401) {
     await media.body?.cancel();
@@ -270,27 +325,33 @@ async function performDownload(call: DownloadCall, accessToken: string, fetchImp
 }
 
 async function performCreate(call: CreateCall, accessToken: string, fetchImpl: typeof fetch): Promise<Outcome> {
+  const parents = Array.isArray(call.metadata.parents) ? call.metadata.parents : [];
+  const folderId = typeof parents[0] === "string" ? parents[0] : "";
   const sent = await sendJson(
     "POST",
-    filesUrl("/files", { fields: "id,name,mimeType" }),
+    filesUrl("/files", { fields: "id,name,mimeType,resourceKey" }),
     accessToken,
     fetchImpl,
     call.metadata,
     10_000,
+    folderPairs(folderId, call.resourceKey),
   );
   if ("unauthorized" in sent) return sent;
   if (!sent.response.ok) return { error: await readError(sent.response) };
   const item = fileFrom(await readJson(sent.response));
   if (!item) return { error: "Google returned an unexpected result." };
-  return { done: { id: item.id, name: item.name, mimeType: item.mimeType } };
+  return { done: shown(item) };
 }
 
 async function performUpload(call: UploadCall, accessToken: string, fetchImpl: typeof fetch): Promise<Outcome> {
   const metadata = { ...call.metadata };
-  const params: Record<string, string | undefined> = { fields: "id,name,mimeType" };
+  const params: Record<string, string | undefined> = { fields: "id,name,mimeType,resourceKey" };
+  const pairs = call.fileId
+    ? filePairs(call.fileId, call.resourceKey)
+    : folderPairs(call.folderId, call.resourceKey);
   if (call.fileId) {
     if (call.folderId) {
-      const moved = await parentChange(call.fileId, call.folderId, accessToken, fetchImpl);
+      const moved = await parentChange(call.fileId, call.folderId, accessToken, fetchImpl, call.resourceKey);
       if ("unauthorized" in moved || "error" in moved) return moved;
       if (!moved.unchanged) Object.assign(params, moved.params);
     }
@@ -299,12 +360,14 @@ async function performUpload(call: UploadCall, accessToken: string, fetchImpl: t
     if (call.folderId) metadata.parents = [call.folderId];
   }
   const packed = multipart(metadata, call.contents);
+  const headers = new Headers({
+    Authorization: `Bearer ${accessToken}`,
+    "Content-Type": packed.contentType,
+  });
+  applyResourceKeys(headers, pairs);
   const response = await driveFetch(fetchImpl, uploadUrl(call.fileId, params), {
     method: call.fileId ? "PATCH" : "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": packed.contentType,
-    },
+    headers,
     body: packed.body,
     signal: AbortSignal.timeout(20_000),
   });
@@ -315,13 +378,14 @@ async function performUpload(call: UploadCall, accessToken: string, fetchImpl: t
   if (!response.ok) return { error: await readError(response) };
   const item = fileFrom(await readJson(response));
   if (!item) return { error: "Google returned an unexpected result." };
-  return { done: { id: item.id, name: item.name, mimeType: item.mimeType } };
+  return { done: shown(item) };
 }
 
 async function performPatch(call: PatchCall, accessToken: string, fetchImpl: typeof fetch): Promise<Outcome> {
-  const params: Record<string, string | undefined> = { fields: "id,name,mimeType" };
+  const params: Record<string, string | undefined> = { fields: "id,name,mimeType,resourceKey" };
+  const pairs = filePairs(call.fileId, call.resourceKey);
   if (call.folderId) {
-    const moved = await parentChange(call.fileId, call.folderId, accessToken, fetchImpl);
+    const moved = await parentChange(call.fileId, call.folderId, accessToken, fetchImpl, call.resourceKey);
     if ("unauthorized" in moved || "error" in moved) return moved;
     if (moved.unchanged && !call.name) return { done: shown(moved.item) };
     if (!moved.unchanged) Object.assign(params, moved.params);
@@ -333,6 +397,7 @@ async function performPatch(call: PatchCall, accessToken: string, fetchImpl: typ
     fetchImpl,
     call.name ? { name: call.name } : {},
     10_000,
+    pairs,
   );
   if ("unauthorized" in sent) return sent;
   if (!sent.response.ok) return { error: await readError(sent.response) };
@@ -349,6 +414,7 @@ async function performTrash(call: TrashCall, accessToken: string, fetchImpl: typ
     fetchImpl,
     { trashed: true },
     10_000,
+    filePairs(call.fileId, call.resourceKey),
   );
   if ("unauthorized" in sent) return sent;
   if (!sent.response.ok) return { error: await readError(sent.response) };
@@ -363,14 +429,18 @@ async function parentChange(
   folderId: string,
   accessToken: string,
   fetchImpl: typeof fetch,
+  resourceKey: string,
 ): Promise<ParentChange> {
   const sent = await sendJson(
     "GET",
-    filesUrl(`/files/${encodeURIComponent(fileId)}`, { fields: "id,name,mimeType,size,modifiedTime,parents" }),
+    filesUrl(`/files/${encodeURIComponent(fileId)}`, {
+      fields: "id,name,mimeType,size,modifiedTime,parents,resourceKey",
+    }),
     accessToken,
     fetchImpl,
     undefined,
     10_000,
+    filePairs(fileId, resourceKey),
   );
   if ("unauthorized" in sent) return sent;
   if (!sent.response.ok) return { error: await readError(sent.response) };
@@ -432,9 +502,11 @@ async function sendJson(
   fetchImpl: typeof fetch,
   body: unknown,
   timeout: number,
+  pairs: ResourcePair[] = [],
 ): Promise<{ response: Response } | { unauthorized: true }> {
   const headers = new Headers({ Authorization: `Bearer ${accessToken}` });
   if (body !== undefined) headers.set("Content-Type", "application/json");
+  applyResourceKeys(headers, pairs);
   const response = await driveFetch(fetchImpl, url, {
     method,
     headers,
@@ -448,10 +520,17 @@ async function sendJson(
   return { response };
 }
 
-async function fetchMedia(fetchImpl: typeof fetch, url: string, accessToken: string): Promise<Response> {
+async function fetchMedia(
+  fetchImpl: typeof fetch,
+  url: string,
+  accessToken: string,
+  pairs: ResourcePair[] = [],
+): Promise<Response> {
+  const headers = new Headers({ Authorization: `Bearer ${accessToken}` });
+  applyResourceKeys(headers, pairs);
   const first = await fetchImpl(url, {
     method: "GET",
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers,
     redirect: "manual",
     signal: AbortSignal.timeout(20_000),
   });
@@ -554,6 +633,7 @@ function fileFrom(value: unknown): Item | null {
   const size = typeof record.size === "string" ? Number(record.size) : typeof record.size === "number" ? record.size : NaN;
   if (Number.isSafeInteger(size) && size >= 0) item.size = size;
   if (typeof record.modifiedTime === "string" && record.modifiedTime) item.modifiedTime = record.modifiedTime;
+  if (typeof record.resourceKey === "string" && record.resourceKey) item.resourceKey = record.resourceKey;
   return item;
 }
 
@@ -564,6 +644,7 @@ function shown(item: Item): Record<string, unknown> {
     mimeType: item.mimeType,
     ...(item.size !== undefined ? { size: item.size } : {}),
     ...(item.modifiedTime ? { modifiedTime: item.modifiedTime } : {}),
+    ...(item.resourceKey ? { resourceKey: item.resourceKey } : {}),
   };
 }
 
@@ -580,6 +661,32 @@ function targetIdOf(value: unknown): string {
   if (!details || typeof details !== "object") return "";
   const id = (details as { targetId?: unknown }).targetId;
   return typeof id === "string" ? id : "";
+}
+
+function targetResourceKeyOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const details = (value as { shortcutDetails?: unknown }).shortcutDetails;
+  if (!details || typeof details !== "object") return "";
+  const key = (details as { targetResourceKey?: unknown }).targetResourceKey;
+  return typeof key === "string" ? key : "";
+}
+
+function filePairs(fileId: string, resourceKey: string): ResourcePair[] {
+  if (!fileId || !resourceKey) return [];
+  return [{ id: fileId, key: resourceKey }];
+}
+
+function folderPairs(folderId: string, resourceKey: string): ResourcePair[] {
+  if (!folderId || folderId === "root" || !resourceKey) return [];
+  return [{ id: folderId, key: resourceKey }];
+}
+
+function applyResourceKeys(headers: Headers, pairs: ResourcePair[]): void {
+  const value = pairs
+    .filter((pair) => pair.id && pair.key)
+    .map((pair) => `${pair.id}/${pair.key}`)
+    .join(",");
+  if (value) headers.set(RESOURCE_KEYS_HEADER, value);
 }
 
 function exported(result: Record<string, unknown>, exportMime: string): Record<string, unknown> {
@@ -627,6 +734,15 @@ function optionalId(value: unknown, label: string): string | undefined | { error
   if (value === undefined || value === null) return undefined;
   if (typeof value === "string" && !value.trim()) return undefined;
   return readId(value, label);
+}
+
+function optionalResourceKey(value: unknown): string | undefined | { error: string } {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") return { error: "Pass the resource key." };
+  const key = value.trim();
+  if (!key) return undefined;
+  if (key.length > MAX_RESOURCE_KEY || /[\u0000-\u001f/]/.test(key)) return { error: "Pass the resource key." };
+  return key;
 }
 
 function readName(value: unknown): string | { error: string } {
@@ -711,7 +827,7 @@ async function readError(response: Response): Promise<string> {
   }
   if (response.status === 404) {
     await response.body?.cancel();
-    return "Google did not find that file.";
+    return "Google did not find that file. When list returned a resourceKey, pass it on get or download.";
   }
   const limited = await readLimited(response, 2_000);
   const text = new TextDecoder().decode(limited.bytes);

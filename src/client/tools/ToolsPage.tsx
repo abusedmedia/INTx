@@ -53,6 +53,8 @@ function toolKind(tool: AdminTool): ToolListKind | null {
   if (tool.pluginKey === MCP_PLUGIN_KEY) return "mcp";
   if (tool.pluginKey === "dropbox") return "dropbox";
   if (tool.pluginKey === "drive") return "drive";
+  if (tool.pluginKey === "sheets") return "sheets";
+  if (tool.pluginKey === "docs") return "docs";
   if (tool.pluginKey === "trello") return "trello";
   if (tool.pluginKey === "hubspot") return "hubspot";
   if (tool.pluginKey === BRIDGE_PLUGIN_KEY) return "bridge";

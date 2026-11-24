@@ -25,12 +25,14 @@ export function AgentGrantList({
   save,
   hint,
   empty,
+  disabled = false,
   onError,
 }: {
   load: () => Promise<AgentGrant[]>;
   save: (agents: AgentGrantSave[]) => Promise<AgentGrant[]>;
   hint: string;
   empty: string;
+  disabled?: boolean;
   onError: (message: string) => void;
 }) {
   const [rows, setRows] = useState<AgentGrant[] | null>(null);
@@ -98,6 +100,7 @@ export function AgentGrantList({
   }
 
   function toggleAgent(id: string, checked: boolean) {
+    if (disabled) return;
     persist(
       rowsRef.current.map((item) =>
         item.id === id
@@ -112,6 +115,7 @@ export function AgentGrantList({
   }
 
   function toggleCall(agentId: string, callName: string, checked: boolean) {
+    if (disabled) return;
     persist(
       rowsRef.current.map((item) => {
         if (item.id !== agentId) return item;
@@ -152,6 +156,7 @@ export function AgentGrantList({
               label={item.name}
               description={item.description || undefined}
               checked={item.selected}
+              disabled={disabled}
               onChange={(event) => toggleAgent(item.id, event.currentTarget.checked)}
             />
             {item.calls.length > 0 ? (
@@ -162,6 +167,7 @@ export function AgentGrantList({
                     label={call.name || "Database call"}
                     description={call.name ? "Database call" : "Unnamed database call"}
                     checked={item.selected && call.selected}
+                    disabled={disabled}
                     onChange={(event) => toggleCall(item.id, call.name, event.currentTarget.checked)}
                   />
                 ))}

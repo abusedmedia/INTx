@@ -15,12 +15,14 @@ export function AppPickList({
   save,
   hint,
   empty,
+  disabled = false,
   onError,
 }: {
   load: () => Promise<AppPick[]>;
   save: (ids: string[]) => Promise<AppPick[]>;
   hint: string;
   empty: string;
+  disabled?: boolean;
   onError: (message: string) => void;
 }) {
   const [rows, setRows] = useState<AppPick[] | null>(null);
@@ -57,6 +59,7 @@ export function AppPickList({
   }, []);
 
   function toggle(id: string, checked: boolean) {
+    if (disabled) return;
     if (rowsRef.current.some((item) => item.id === id && item.locked)) return;
     const rev = ++revision.current;
     const next = rowsRef.current.map((item) => (item.id === id ? { ...item, selected: checked } : item));
@@ -109,7 +112,7 @@ export function AppPickList({
             label={item.name}
             description={item.description || undefined}
             checked={item.selected}
-            disabled={item.locked === true}
+            disabled={disabled || item.locked === true}
             onChange={(event) => toggle(item.id, event.currentTarget.checked)}
           />
         ))}

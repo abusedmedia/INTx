@@ -29,6 +29,7 @@ import {
   readAppVersion,
   renameApp,
   restoreAppVersion,
+  setAppEditingLocked,
   setAppPublic,
   updateAppPlacement,
   type InterfaceAccess,
@@ -36,6 +37,7 @@ import {
   type AppRecord,
   type AppVersionSummary,
 } from "./apps-db";
+import { appEditingLockedError } from "./app-editing-locked";
 import {
   interfacePageForModel,
   messagesThroughVersion,
@@ -230,6 +232,12 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   app.put("/api/apps/:appId/tools", async (c) => {
     const locked = codeAppConfigure(c.env, c.get("user").email, c.req.param("appId"));
     if (locked) return c.json({ error: locked.error }, locked.status);
+    if (!shipsWithDeployment(c.req.param("appId"))) {
+      const current = await readApp(c.env, c.get("user").id, c.req.param("appId"));
+      if (!current) return c.json({ error: "App not found." }, 404);
+      const editing = appEditingLockedError(current);
+      if (editing) return c.json({ error: editing.error }, 403);
+    }
     const body = await c.req.json<{ keys?: unknown }>();
     const keys = readChoiceKeys(body.keys);
     if (!keys) return c.json({ error: "Choose tools from the enabled list." }, 400);
@@ -249,6 +257,12 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   app.put("/api/apps/:appId/agents", async (c) => {
     const locked = codeAppConfigure(c.env, c.get("user").email, c.req.param("appId"));
     if (locked) return c.json({ error: locked.error }, locked.status);
+    if (!shipsWithDeployment(c.req.param("appId"))) {
+      const current = await readApp(c.env, c.get("user").id, c.req.param("appId"));
+      if (!current) return c.json({ error: "App not found." }, 404);
+      const editing = appEditingLockedError(current);
+      if (editing) return c.json({ error: editing.error }, 403);
+    }
     const body = await c.req.json<{ agents?: unknown }>();
     const grants = readAgentGrants(body.agents);
     if (!grants) return c.json({ error: "Choose agents you can open." }, 400);
@@ -295,6 +309,8 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     const appId = c.req.param("appId");
     const current = await readApp(c.env, user.id, appId);
     if (!current) return c.json({ error: "App not found." }, 404);
+    const editing = appEditingLockedError(current);
+    if (editing) return c.json({ error: editing.error }, 403);
     const body = await c.req.json<{ messageId?: unknown }>().catch(() => null);
     const messageId = body && typeof body.messageId === "string" ? body.messageId : "";
     const created = await confirmDatabaseProposal(c.env, user.id, appId, messageId);
@@ -309,6 +325,8 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     const user = c.get("user");
     const current = await readApp(c.env, user.id, c.req.param("appId"));
     if (!current) return c.json({ error: "App not found." }, 404);
+    const editing = appEditingLockedError(current);
+    if (editing) return c.json({ error: editing.error }, 403);
     const body = await c.req.json<{ content?: string; messageId?: unknown }>();
     const message = readMessage(body.content);
     if (failure(message)) return c.json({ error: message.error }, 400);
@@ -328,6 +346,8 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     const versionId = c.req.param("versionId");
     const current = await readApp(c.env, user.id, appId);
     if (!current) return c.json({ error: "App not found." }, 404);
+    const editing = appEditingLockedError(current);
+    if (editing) return c.json({ error: editing.error }, 403);
     const version = await readAppVersion(c.env, appId, versionId);
     if (!version) return c.json({ error: "Version not found." }, 404);
     const compiled = compileInterfaceSource(version.source);
@@ -356,6 +376,7 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
       name?: string;
       source?: unknown;
       public?: unknown;
+      editingLocked?: unknown;
       folder?: unknown;
       starred?: unknown;
     }>();
@@ -364,12 +385,24 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     if ("public" in body && typeof body.public !== "boolean") {
       return c.json({ error: "Public is on or off." }, 400);
     }
-    const hasPublic = typeof body.public === "boolean";
-    const hasPlacement = body.folder !== undefined || body.starred !== undefined;
-    if (!hasSource && !hasName && !hasPublic && !hasPlacement) {
-      return c.json({ error: "Name the app, send the source, set public, a folder, or preferred." }, 400);
+    if ("editingLocked" in body && typeof body.editingLocked !== "boolean") {
+      return c.json({ error: "Editing locked is on or off." }, 400);
     }
-    if (hasPlacement && !hasSource && !hasName && !hasPublic) {
+    const hasPublic = typeof body.public === "boolean";
+    const hasEditingLocked = typeof body.editingLocked === "boolean";
+    const hasPlacement = body.folder !== undefined || body.starred !== undefined;
+    if (!hasSource && !hasName && !hasPublic && !hasEditingLocked && !hasPlacement) {
+      return c.json(
+        { error: "Name the app, send the source, set public, editing locked, a folder, or preferred." },
+        400,
+      );
+    }
+    if (hasEditingLocked && !hasSource && !hasName && !hasPublic && !hasPlacement) {
+      const saved = await setAppEditingLocked(c.env, user.id, appId, body.editingLocked === true);
+      if (!saved) return c.json({ error: "App not found." }, 404);
+      return c.json({ app: { ...saved, ...ownerAccess } });
+    }
+    if (hasPlacement && !hasSource && !hasName && !hasPublic && !hasEditingLocked) {
       const saved = await updateAppPlacement(c.env, user.id, appId, {
         ...(body.folder !== undefined ? { folder: body.folder } : {}),
         ...(body.starred !== undefined ? { starred: body.starred } : {}),
@@ -378,7 +411,7 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
       if ("error" in saved) return c.json({ error: saved.error }, 400);
       return c.json({ app: { ...saved, ...ownerAccess } });
     }
-    if (hasPublic && !hasSource && !hasName) {
+    if (hasPublic && !hasSource && !hasName && !hasEditingLocked) {
       const saved = await setAppPublic(c.env, user.id, appId, body.public === true);
       if (!saved) return c.json({ error: "App not found." }, 404);
       return c.json({ app: { ...saved, ...ownerAccess } });
@@ -388,6 +421,8 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
       if (typeof body.source !== "string") return c.json({ error: "Send the component source." }, 400);
       const current = await readApp(c.env, user.id, appId);
       if (!current) return c.json({ error: "App not found." }, 404);
+      const editing = appEditingLockedError(current);
+      if (editing) return c.json({ error: editing.error }, 403);
       if (body.source === current.source) {
         return c.json(await interfaceTurnBody(c.env, current, ownerAccess));
       }

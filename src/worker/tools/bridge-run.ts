@@ -250,6 +250,8 @@ function bridgeToolKind(pluginKey: string | null, crafted: boolean): string {
   if (pluginKey === MCP_PLUGIN_KEY) return "mcp";
   if (pluginKey === "dropbox") return "dropbox";
   if (pluginKey === "drive") return "drive";
+  if (pluginKey === "sheets") return "sheets";
+  if (pluginKey === "docs") return "docs";
   if (pluginKey === "trello") return "trello";
   if (pluginKey === "hubspot") return "hubspot";
   if (pluginKey === BRIDGE_PLUGIN_KEY) return "bridge";

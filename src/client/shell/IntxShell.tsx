@@ -30,6 +30,8 @@ import {
   IconCode,
   IconCpu,
   IconDatabase,
+  IconFileSpreadsheet,
+  IconFileText,
   IconFolder,
   IconLayout,
   IconLogout,
@@ -166,7 +168,18 @@ type SettingsShellProps = {
   children: ReactNode;
 };
 
-export type ToolListKind = "code" | "api" | "pg" | "mcp" | "dropbox" | "drive" | "trello" | "hubspot" | "bridge";
+export type ToolListKind =
+  | "code"
+  | "api"
+  | "pg"
+  | "mcp"
+  | "dropbox"
+  | "drive"
+  | "sheets"
+  | "docs"
+  | "trello"
+  | "hubspot"
+  | "bridge";
 
 const TOOL_KIND_ICON = {
   code: IconCode,
@@ -175,6 +188,8 @@ const TOOL_KIND_ICON = {
   mcp: IconPlugConnected,
   dropbox: IconCloud,
   drive: IconBrandGoogleDrive,
+  sheets: IconFileSpreadsheet,
+  docs: IconFileText,
   trello: IconBrandTrello,
   hubspot: IconAddressBook,
   bridge: IconArrowsRightLeft,
@@ -210,6 +225,8 @@ const TOOL_KIND_GROUPS: {
   { id: "trello", label: "Trello", match: (tool) => tool.kind === "trello" },
   { id: "hubspot", label: "HubSpot", match: (tool) => tool.kind === "hubspot" },
   { id: "drive", label: "Google Drive", match: (tool) => tool.kind === "drive" },
+  { id: "sheets", label: "Google Sheets", match: (tool) => tool.kind === "sheets" },
+  { id: "docs", label: "Google Docs", match: (tool) => tool.kind === "docs" },
   { id: "bridge", label: "Bridges", match: (tool) => tool.kind === "bridge" },
   { id: "other", label: "Other", match: (tool) => tool.kind === null },
 ];
@@ -798,6 +815,24 @@ export function IntxShell(
                     }}
                   >
                     Google Drive Connection
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconFileSpreadsheet size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance("sheets");
+                    }}
+                  >
+                    Google Sheets Connection
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconFileText size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance("docs");
+                    }}
+                  >
+                    Google Docs Connection
                   </Menu.Item>
                   <Menu.Item
                     leftSection={<IconArrowsRightLeft size={16} stroke={1.5} />}

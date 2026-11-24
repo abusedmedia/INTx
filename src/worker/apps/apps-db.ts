@@ -59,6 +59,7 @@ export type AppRecord = AppSummary &
     model: string;
     headVersionId: string | null;
     publicId: string | null;
+    editingLocked: boolean;
   };
 
 export type AppVersionRow = {
@@ -95,6 +96,7 @@ type InterfaceRow = {
   model: string;
   head_version_id: string | null;
   public_id: string | null;
+  editing_locked: number;
   folder: string;
   starred: number;
   created_at: string;
@@ -140,8 +142,11 @@ function toRecord(row: InterfaceRow): AppRecord {
     model: row.model,
     headVersionId: row.head_version_id,
     publicId: row.public_id ? row.public_id : null,
+    editingLocked: row.editing_locked === 1,
   };
 }
+
+export { appEditingLockedError } from "./app-editing-locked.ts";
 
 function toVersion(row: VersionRow): AppVersionRow {
   return {
@@ -315,7 +320,7 @@ export async function openInterface(
     return { record, kind: "code", role: "member", ownerId: userId };
   }
   const row = await env.DB.prepare(
-    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, folder, starred, created_at, updated_at, owner_id
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, created_at, updated_at, owner_id
      FROM apps
      WHERE id = ?
        AND (
@@ -401,7 +406,7 @@ async function listNameableInterfaces(env: Env, userId: string): Promise<NamedAp
 
 export async function readApp(env: Env, ownerId: string, appId: string): Promise<AppRecord | null> {
   const row = await env.DB.prepare(
-    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, folder, starred, created_at, updated_at
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, created_at, updated_at
      FROM apps
      WHERE id = ? AND owner_id = ?`,
   )
@@ -413,7 +418,7 @@ export async function readApp(env: Env, ownerId: string, appId: string): Promise
 /** Any app record by id. Callers that are not admins should use readApp instead. */
 export async function readAppById(env: Env, appId: string): Promise<AppRecord | null> {
   const row = await env.DB.prepare(
-    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, folder, starred, created_at, updated_at
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, created_at, updated_at
      FROM apps
      WHERE id = ?`,
   )
@@ -472,6 +477,7 @@ export async function insertInterface(
     model: input.model,
     headVersionId: null,
     publicId: null,
+    editingLocked: false,
     createdAt: now,
     updatedAt: now,
     folder: "",
@@ -524,6 +530,22 @@ export async function setAppPublic(
     .bind(publicId, updatedAt, appId, ownerId)
     .run();
   return { ...current, publicId, updatedAt };
+}
+
+export async function setAppEditingLocked(
+  env: Env,
+  ownerId: string,
+  appId: string,
+  locked: boolean,
+): Promise<AppRecord | null> {
+  const current = await readApp(env, ownerId, appId);
+  if (!current) return null;
+  if (current.editingLocked === locked) return current;
+  const updatedAt = new Date().toISOString();
+  await env.DB.prepare("UPDATE apps SET editing_locked = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+    .bind(locked ? 1 : 0, updatedAt, appId, ownerId)
+    .run();
+  return { ...current, editingLocked: locked, updatedAt };
 }
 
 export async function listAppVersions(env: Env, appId: string): Promise<AppVersionRow[]> {

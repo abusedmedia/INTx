@@ -20,6 +20,7 @@ export function codeAppRecord(app: CodeApp): AppRecord | { error: string } {
     model: "",
     headVersionId: null,
     publicId: null,
+    editingLocked: false,
     createdAt: "",
     updatedAt: app.id,
     folder: "",

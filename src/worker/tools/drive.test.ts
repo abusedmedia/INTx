@@ -70,6 +70,7 @@ test("list refreshes once and hides the credentials", async () => {
   assert.equal(lists[0]?.searchParams.get("supportsAllDrives"), "true");
   assert.equal(lists[0]?.searchParams.get("includeItemsFromAllDrives"), "true");
   assert.equal(lists[0]?.searchParams.get("pageSize"), "50");
+  assert.match(lists[0]?.searchParams.get("fields") ?? "", /resourceKey/);
   assert.equal(lists[1]?.searchParams.get("q"), `'${folderId}' in parents and trashed = false`);
   assert.equal(lists[1]?.searchParams.get("pageToken"), "page-1");
   assert.equal(calls[1]?.authorization, `Bearer ${access}`);
@@ -86,6 +87,44 @@ test("list refreshes once and hides the credentials", async () => {
   assert.equal(JSON.stringify(second).includes(access), false);
   assert.equal(JSON.stringify(second).includes(secrets.refreshToken), false);
   assert.equal(JSON.stringify(second).includes(secrets.clientSecret), false);
+});
+
+test("get and list send a resource key when the earlier result had one", async () => {
+  clearDriveTokens();
+  const resourceKey = "resource-key-from-list";
+  const headers: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "https://oauth2.googleapis.com/token") return tokenResponse();
+    headers.push(new Headers(init?.headers).get("x-goog-drive-resource-keys") ?? "");
+    if (url.includes(`/files/${fileId}?`) || url.includes(`/files/${encodeURIComponent(fileId)}?`)) {
+      return jsonResponse({
+        ...file({ resourceKey }),
+        parents: [folderId],
+      });
+    }
+    return jsonResponse({
+      files: [{ id: fileId, name: "shared.txt", mimeType: "text/plain", resourceKey }],
+    });
+  };
+  const listed = JSON.parse(
+    await runDrive({ operation: "list", folderId, resourceKey }, secrets, fetchImpl),
+  );
+  assert.equal(headers[0], `${folderId}/${resourceKey}`);
+  assert.deepEqual(listed.files[0], {
+    id: fileId,
+    name: "shared.txt",
+    mimeType: "text/plain",
+    resourceKey,
+  });
+  clearDriveTokens();
+  headers.length = 0;
+  const got = JSON.parse(
+    await runDrive({ operation: "get", fileId, resourceKey }, secrets, fetchImpl),
+  );
+  assert.equal(headers[0], `${fileId}/${resourceKey}`);
+  assert.equal(got.resourceKey, resourceKey);
+  assert.deepEqual(got.parents, [folderId]);
 });
 
 test("file operations use the Drive path for that operation", async () => {

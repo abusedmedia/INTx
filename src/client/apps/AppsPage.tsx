@@ -71,6 +71,7 @@ type AppRecord = AppSummary & {
   inputSchema: string;
   headVersionId: string | null;
   publicId: string | null;
+  editingLocked: boolean;
 };
 
 type AppTurnBody = {
@@ -305,6 +306,23 @@ export function AppsPage({
     });
   }
 
+  async function onEditingLocked(id: string, locked: boolean) {
+    const body = await api<{ app: AppRecord }>(`/api/apps/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ editingLocked: locked }),
+    });
+    setRecordsById((current) => {
+      const row = current[id];
+      if (!row) return current;
+      return { ...current, [id]: { ...row, editingLocked: body.app.editingLocked === true } };
+    });
+    if (locked) {
+      setStageView("preview");
+      setPicking(false);
+      clearPagePick();
+    }
+  }
+
   async function onRename(id: string, name: string) {
     const body = await api<{ app: AppRecord }>(`/api/apps/${id}`, {
       method: "PATCH",
@@ -525,7 +543,9 @@ export function AppsPage({
   const role = record?.role ?? summary?.role;
   const configureBuiltIn = admin && kind === "code";
   const showAside = (editing && kind === "record" && role === "owner") || configureBuiltIn;
-  const canEditSource = kind === "record" && role === "owner";
+  const editingLocked = record?.editingLocked === true;
+  const canEditSource = kind === "record" && role === "owner" && !editingLocked;
+  const showBuildTabs = kind !== "code" && !editingLocked;
   const versions = selectedId ? (versionsById[selectedId] ?? []) : [];
   const currentVersion = versions.find((version) => version.current);
   const headIsLatest = !currentVersion || currentVersion.id === versions[versions.length - 1]?.id;
@@ -559,16 +579,16 @@ export function AppsPage({
           aside={
             showAside ? (
             <Tabs
-              key={selectedId}
-              defaultValue={kind === "code" ? "tools" : "build"}
+              key={`${selectedId}:${editingLocked ? "locked" : "open"}`}
+              defaultValue={kind === "code" ? "tools" : editingLocked ? "settings" : "build"}
               keepMounted
               keepMountedMode="display-none"
               className="intx-interface-tabs"
             >
               <div className="intx-interface-aside-bar">
                 <Tabs.List>
-                  {kind === "code" ? null : <Tabs.Tab value="build">Build</Tabs.Tab>}
-                  {kind === "code" ? null : <Tabs.Tab value="history">History</Tabs.Tab>}
+                  {showBuildTabs ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
+                  {showBuildTabs ? <Tabs.Tab value="history">History</Tabs.Tab> : null}
                   <Tabs.Tab value="tools">Tools</Tabs.Tab>
                   <Tabs.Tab value="agents">Agents</Tabs.Tab>
                   {kind === "code" ? null : <Tabs.Tab value="settings">Settings</Tabs.Tab>}
@@ -584,7 +604,7 @@ export function AppsPage({
                   {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
                 </ActionIcon>
               </div>
-              {kind === "code" ? null : (
+              {showBuildTabs ? (
               <Tabs.Panel value="build" className="intx-interface-tab">
                 {!headIsLatest ? (
                   <Text size="xs" c="dimmed" px="sm" pt="xs" className="intx-interface-version-warn">
@@ -618,8 +638,8 @@ export function AppsPage({
                   onClearPick={() => setPagePick(null)}
                 />
               </Tabs.Panel>
-              )}
-              {kind === "code" ? null : (
+              ) : null}
+              {showBuildTabs ? (
               <Tabs.Panel value="history" className="intx-interface-tab">
                 <AppVersions
                   versions={versions}
@@ -627,13 +647,18 @@ export function AppsPage({
                   onSelect={(versionId) => void onRestoreVersion(versionId)}
                 />
               </Tabs.Panel>
-              )}
+              ) : null}
               <Tabs.Panel value="tools" className="intx-interface-tab">
                 <AppPickList
                   load={() => loadTools(selectedId)}
                   save={(ids) => saveTools(selectedId, ids)}
-                  hint="Checked tools are named in the prompt and can be called from this page. INTx Store is always available for saving."
+                  hint={
+                    editingLocked
+                      ? "Editing is locked. Tools stay as they are until you turn Editing locked off in Settings."
+                      : "Checked tools are named in the prompt and can be called from this page. INTx Store is always available for saving."
+                  }
                   empty="No tools are enabled."
+                  disabled={editingLocked}
                   onError={setError}
                 />
               </Tabs.Panel>
@@ -641,8 +666,13 @@ export function AppsPage({
                 <AgentGrantList
                   load={() => loadAgents(selectedId)}
                   save={(agents) => saveAgents(selectedId, agents)}
-                  hint="Checked agents can be asked in plain language. Nested database calls can be called with intx.callAgentDb. Checking an agent selects all of its calls."
+                  hint={
+                    editingLocked
+                      ? "Editing is locked. Agents stay as they are until you turn Editing locked off in Settings."
+                      : "Checked agents can be asked in plain language. Nested database calls can be called with intx.callAgentDb. Checking an agent selects all of its calls."
+                  }
                   empty="No agents are open to you."
+                  disabled={editingLocked}
                   onError={setError}
                 />
               </Tabs.Panel>
@@ -654,6 +684,7 @@ export function AppsPage({
                   inputSchema={record?.inputSchema ?? ""}
                   publicHref={publicHref}
                   publicReady={record !== null}
+                  editingLocked={editingLocked}
                   folder={
                     record?.folder ??
                     apps.find((item) => item.id === selectedId)?.folder ??
@@ -668,6 +699,7 @@ export function AppsPage({
                   onSave={(name) => onRename(selectedId, name)}
                   onPlacement={(placement) => onPlacement(selectedId, placement)}
                   onPublic={(enabled) => onPublic(selectedId, enabled)}
+                  onEditingLocked={(locked) => onEditingLocked(selectedId, locked)}
                   onDelete={() => onDelete(selectedId)}
                 />
               </Tabs.Panel>
