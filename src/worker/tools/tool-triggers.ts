@@ -3,6 +3,7 @@ import { MAX_TRIGGER_INPUT, webhookUrlError } from "../triggers/triggers.ts";
 import { isCron } from "../triggers/cron.ts";
 
 const MAX_CALL_INPUT = 12_000;
+const MAX_TOOL_CALLER = 64;
 
 export type ToolTriggerInput = {
   scheduleEnabled: boolean;
@@ -149,6 +150,15 @@ export function readApiBody(
         : "Send the arguments as a JSON object.",
     };
   }
+}
+
+/** Optional label for Activities on an API tool call. Header name is X-Intx-Caller. */
+export function readToolCaller(header: string | undefined): string {
+  if (typeof header !== "string") return "";
+  if (/[\u0000-\u001f\u007f]/.test(header)) return "";
+  const text = header.trim().replace(/ +/g, " ");
+  if (!text) return "";
+  return text.slice(0, MAX_TOOL_CALLER);
 }
 
 /** The API body is the tool result. JSON is pretty-printed the same way Test shows it. */

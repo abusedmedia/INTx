@@ -179,8 +179,8 @@ export function ToolTriggers({ toolKey, mcpServer }: { toolKey: string; mcpServe
                 </Text>
                 <Text size="xs" c="dimmed">
                   {mcpServer
-                    ? 'Header Authorization: Bearer <token>. Body {"name":"<tool>","arguments":{}}. The response is the tool result.'
-                    : "Header Authorization: Bearer <token>. The body is the arguments object. The response is the tool result."}
+                    ? 'Header Authorization: Bearer <token>. Optional X-Intx-Caller names the caller in Activities. Body {"name":"<tool>","arguments":{}}. The response is the tool result.'
+                    : "Header Authorization: Bearer <token>. Optional X-Intx-Caller names the caller in Activities. The body is the arguments object. The response is the tool result."}
                 </Text>
                 {triggers.apiTokenPrefix ? (
                   <Text size="sm" c="dimmed">

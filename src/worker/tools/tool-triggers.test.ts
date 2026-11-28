@@ -4,6 +4,7 @@ import {
   isToolRunRequest,
   readApiBody,
   readMcpCall,
+  readToolCaller,
   toolApiResponse,
   toolTriggerError,
   type ToolTriggerInput,
@@ -87,4 +88,12 @@ test("the tool run route is the public call", () => {
   assert.equal(isToolRunRequest("POST", "/api/tools/add_numbers/run"), true);
   assert.equal(isToolRunRequest("GET", "/api/tools/add_numbers/run"), false);
   assert.equal(isToolRunRequest("POST", "/api/admin/tools/add_numbers/test"), false);
+});
+
+test("X-Intx-Caller keeps a short label for Activities", () => {
+  assert.equal(readToolCaller("billing-cron"), "billing-cron");
+  assert.equal(readToolCaller("  nightly sync  "), "nightly sync");
+  assert.equal(readToolCaller("a".repeat(80)).length, 64);
+  assert.equal(readToolCaller("bad\nname"), "");
+  assert.equal(readToolCaller(undefined), "");
 });

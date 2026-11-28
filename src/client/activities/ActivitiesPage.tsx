@@ -117,7 +117,16 @@ type AppDetail = {
 };
 type ToolActivityItem = { key: string; name: string; calls: number; errors: number; lastAt: string };
 type ToolCatalog = { tools: ToolActivityItem[] };
-type ToolRun = { id: string; email: string; name: string; trigger: string; status: string; error: string | null; createdAt: string };
+type ToolRun = {
+  id: string;
+  email: string;
+  name: string;
+  caller: string;
+  trigger: string;
+  status: string;
+  error: string | null;
+  createdAt: string;
+};
 type ToolDetail = {
   tool: { key: string; name: string };
   totals: { calls: number; errors: number; byTrigger: { trigger: string; calls: number; errors: number }[] };
@@ -163,6 +172,14 @@ function accessLabel(source: string, event: string): string {
 
 function personLabel(name: string, email: string): string {
   return name || email || "Anonymous";
+}
+
+function toolRunnerLabel(row: ToolRun): string {
+  if (row.name || row.email) return personLabel(row.name, row.email);
+  if (row.caller) return row.caller;
+  if (row.trigger === "api") return "API";
+  if (row.trigger === "schedule") return "Schedule";
+  return "Anonymous";
 }
 
 function activityQuery(ownerId: string, launcherId: string): string {
@@ -235,7 +252,7 @@ function PlatformActivity({
                 ]}
                 rows={tool.runs.map((row) => ({
                   id: row.id,
-                  primary: `${personLabel(row.name, row.email)} · ${row.trigger} · ${statusLabel(row.status)}`,
+                  primary: `${toolRunnerLabel(row)} · ${row.trigger} · ${statusLabel(row.status)}`,
                   secondary: [absoluteTime(row.createdAt), row.error ?? ""].filter(Boolean).join(" · "),
                 }))}
                 empty="No calls in this list."

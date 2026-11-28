@@ -16,6 +16,7 @@ export type ToolRunRow = {
   userId: string;
   email: string;
   name: string;
+  caller: string;
   trigger: string;
   status: string;
   error: string | null;
@@ -46,6 +47,7 @@ type RunRow = {
   user_id: string | null;
   email: string;
   name: string;
+  caller: string;
   trigger: string;
   status: string;
   error: string | null;
@@ -60,15 +62,23 @@ export function isToolRunTrigger(value: string): value is ToolRunTrigger {
 
 export async function recordToolRun(
   env: Env,
-  input: { toolKey: string; userId: string; trigger: ToolRunTrigger; status: "done" | "error"; error: string | null },
+  input: {
+    toolKey: string;
+    userId: string;
+    caller?: string;
+    trigger: ToolRunTrigger;
+    status: "done" | "error";
+    error: string | null;
+  },
 ): Promise<void> {
   await env.DB.prepare(
-    `INSERT INTO tool_runs (id, tool_key, user_id, trigger, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tool_runs (id, tool_key, user_id, caller, trigger, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       crypto.randomUUID(),
       input.toolKey,
       input.userId || null,
+      input.caller?.trim() || "",
       input.trigger,
       input.status,
       input.error ? input.error.slice(0, 500) : null,
@@ -80,7 +90,14 @@ export async function recordToolRun(
 /** A failed activity write does not change the tool result. */
 export async function rememberToolRun(
   env: Env,
-  input: { toolKey: string; userId: string; trigger: ToolRunTrigger; status: "done" | "error"; error: string | null },
+  input: {
+    toolKey: string;
+    userId: string;
+    caller?: string;
+    trigger: ToolRunTrigger;
+    status: "done" | "error";
+    error: string | null;
+  },
 ): Promise<void> {
   try {
     await recordToolRun(env, input);
@@ -168,6 +185,7 @@ export async function readToolActivity(
        r.user_id AS user_id,
        COALESCE(u.email, '') AS email,
        COALESCE(u.name, '') AS name,
+       COALESCE(r.caller, '') AS caller,
        r.trigger AS trigger,
        r.status AS status,
        r.error AS error,
@@ -189,6 +207,7 @@ export async function readToolActivity(
       userId: row.user_id ?? "",
       email: row.email,
       name: row.name,
+      caller: row.caller ?? "",
       trigger: row.trigger,
       status: row.status,
       error: row.error,

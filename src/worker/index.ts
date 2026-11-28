@@ -80,7 +80,7 @@ import {
 import { readTestArgs, testTool } from "./tools/tool-test";
 import { readToolInstance } from "./tools/tool-instances-db";
 import { readToolTriggerRow } from "./tools/tool-triggers-db";
-import { toolApiResponse } from "./tools/tool-triggers";
+import { readToolCaller, toolApiResponse } from "./tools/tool-triggers";
 import {
   issueToolApiToken,
   readToolTriggerView,
@@ -852,7 +852,8 @@ app.post("/api/tools/:key/run", async (c) => {
   if (!token || !(await tokenHashMatches(row.api_token_hash, token))) {
     return c.json({ error: "Send the tool API token as a bearer token." }, 401);
   }
-  const result = await runTriggeredTool(c.env, key, await c.req.text(), "api");
+  const caller = readToolCaller(c.req.header("x-intx-caller"));
+  const result = await runTriggeredTool(c.env, key, await c.req.text(), "api", caller);
   if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404 | 500);
   const response = toolApiResponse(result.output);
   return c.body(response.body, 200, { "content-type": response.contentType });
