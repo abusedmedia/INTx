@@ -8,6 +8,7 @@ const MAX_UPLOAD = 100_000;
 const MAX_DOWNLOAD = 100_000;
 const MAX_TEXT = 10_000;
 const LIST_LIMIT = 50;
+const LIST_PAGE_MAX = 2000;
 const SEARCH_LIMIT = 20;
 
 export const DROPBOX_OPERATIONS = [
@@ -40,7 +41,7 @@ type Item = {
   size?: number;
 };
 
-type RpcCall = { kind: "rpc"; url: string; body: unknown };
+type RpcCall = { kind: "rpc"; url: string; body: unknown; pageLimit?: number | null; collectAll?: boolean };
 type UploadCall = { kind: "upload"; arg: unknown; contents: string };
 type DownloadCall = { kind: "download"; arg: unknown; path: string };
 type LinkCall = { kind: "link"; url: string; body: unknown; path: string };
@@ -67,22 +68,30 @@ export async function runDropbox(
   try {
     const token = await accessToken(secrets, fetchImpl, false);
     if ("error" in token) return seal({ error: token.error }, hidden);
-    let response = await send(built.call, token.accessToken, fetchImpl);
-    let tokens = [...hidden, token.accessToken];
+    let access = token.accessToken;
+    let response = await send(built.call, access, fetchImpl);
+    let tokens = [...hidden, access];
     if (response.status === 401) {
       await response.body?.cancel();
       tokenCache.delete(secrets.refreshToken);
-      pathRoots.delete(token.accessToken);
+      pathRoots.delete(access);
       const again = await accessToken(secrets, fetchImpl, true);
       if ("error" in again) return seal({ error: again.error }, tokens);
-      response = await send(built.call, again.accessToken, fetchImpl);
-      tokens = [...tokens, again.accessToken];
+      access = again.accessToken;
+      response = await send(built.call, access, fetchImpl);
+      tokens = [...tokens, access];
       if (response.status === 401) {
         tokenCache.delete(secrets.refreshToken);
-        pathRoots.delete(again.accessToken);
+        pathRoots.delete(access);
       }
     }
-    return seal(await readResult(built.call, response), tokens);
+    let result = await readResult(built.call, response);
+    if (built.call.kind === "rpc" && built.call.collectAll && !result.error) {
+      const collected = await collectListPages(result, access, secrets, tokens, fetchImpl);
+      result = collected.result;
+      tokens = collected.tokens;
+    }
+    return seal(result, tokens);
   } catch (error) {
     return seal({ error: failureMessage(error) }, hidden);
   }
@@ -94,8 +103,20 @@ function buildCall(args: Record<string, unknown>): { call: DropboxCall } | { err
   if (operation === "list_continue" || operation === "search_continue") {
     const cursor = readCursor(operation === "list_continue" ? listCursor(args) : args.cursor);
     if (typeof cursor !== "string") return cursor;
-    const path = operation === "list_continue" ? "/2/files/list_folder/continue" : "/2/files/search/continue_v2";
-    return { call: { kind: "rpc", url: `${RPC}${path}`, body: { cursor } } };
+    if (operation === "search_continue") {
+      return { call: { kind: "rpc", url: `${RPC}/2/files/search/continue_v2`, body: { cursor } } };
+    }
+    const limit = readListLimit(args.limit);
+    if (limit !== null && typeof limit === "object") return limit;
+    return {
+      call: {
+        kind: "rpc",
+        url: `${RPC}/2/files/list_folder/continue`,
+        body: { cursor },
+        pageLimit: limit,
+        collectAll: limit === null,
+      },
+    };
   }
   if (operation === "search") {
     const query = readBounded(args.query, "the search text", MAX_QUERY, true);
@@ -107,19 +128,32 @@ function buildCall(args: Record<string, unknown>): { call: DropboxCall } | { err
     return { call: { kind: "rpc", url: `${RPC}/2/files/search_v2`, body: { query, options } } };
   }
   if (operation === "list_folder") {
+    const limit = readListLimit(args.limit);
+    if (limit !== null && typeof limit === "object") return limit;
     const pending = listCursor(args);
     if (pending !== undefined) {
       const cursor = readCursor(pending);
       if (typeof cursor !== "string") return cursor;
-      return { call: { kind: "rpc", url: `${RPC}/2/files/list_folder/continue`, body: { cursor } } };
+      return {
+        call: {
+          kind: "rpc",
+          url: `${RPC}/2/files/list_folder/continue`,
+          body: { cursor },
+          pageLimit: limit,
+          collectAll: limit === null,
+        },
+      };
     }
     const path = readPath(args.path, true);
     if (typeof path !== "string") return path;
+    const pageSize = limit === null ? LIST_PAGE_MAX : limit;
     return {
       call: {
         kind: "rpc",
         url: `${RPC}/2/files/list_folder`,
-        body: { path, limit: LIST_LIMIT, recursive: false },
+        body: { path, limit: pageSize, recursive: false },
+        pageLimit: limit,
+        collectAll: limit === null,
       },
     };
   }
@@ -276,13 +310,13 @@ async function readResult(call: DropboxCall, response: Response): Promise<Record
     return { name: item?.name ?? "", path: item?.path || call.path, link };
   }
   if (call.kind === "rpc" && call.url.endsWith("/list_folder")) {
-    return { path: listedPath(call.body), ...pageOf(body, "entries") };
+    return { path: listedPath(call.body), ...pageOf(body, "entries", call.pageLimit) };
   }
-  if (call.kind === "rpc" && call.url.endsWith("/continue")) {
-    return pageOf(body, "entries");
+  if (call.kind === "rpc" && call.url.endsWith("/list_folder/continue")) {
+    return pageOf(body, "entries", call.pageLimit);
   }
   if (call.kind === "rpc" && (call.url.endsWith("/search_v2") || call.url.endsWith("/continue_v2"))) {
-    return pageOf(body, "matches");
+    return pageOf(body, "matches", SEARCH_LIMIT);
   }
   const item = metadataOf(body);
   if (!item) return { error: "Dropbox returned an unexpected result." };
@@ -322,13 +356,15 @@ function listCursor(args: Record<string, unknown>): unknown {
   return undefined;
 }
 
-function pageOf(body: unknown, key: "entries" | "matches"): Record<string, unknown> {
+function pageOf(body: unknown, key: "entries" | "matches", limit: number | null | undefined): Record<string, unknown> {
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const raw = Array.isArray(record[key]) ? record[key] : [];
-  const entries = raw
+  const mapped = raw
     .map((item) => (key === "matches" ? matchItem(item) : itemFrom(item)))
-    .filter((item): item is Item => item !== null)
-    .slice(0, key === "matches" ? SEARCH_LIMIT : LIST_LIMIT);
+    .filter((item): item is Item => item !== null);
+  // Dropbox's list limit is approximate; keep the page it returned. Search still caps matches.
+  const entries =
+    key === "matches" ? mapped.slice(0, typeof limit === "number" ? limit : SEARCH_LIMIT) : mapped;
   const hasMore = record.has_more === true;
   const cursor = typeof record.cursor === "string" ? record.cursor : "";
   return {
@@ -336,6 +372,90 @@ function pageOf(body: unknown, key: "entries" | "matches"): Record<string, unkno
     ...(hasMore ? { hasMore: true } : {}),
     ...(hasMore && cursor ? { cursor } : {}),
   };
+}
+
+async function collectListPages(
+  first: Record<string, unknown>,
+  startAccess: string,
+  secrets: DropboxSecrets,
+  tokens: string[],
+  fetchImpl: typeof fetch,
+): Promise<{ result: Record<string, unknown>; tokens: string[] }> {
+  const entries = Array.isArray(first.entries) ? [...(first.entries as Item[])] : [];
+  let cursor = typeof first.cursor === "string" ? first.cursor : "";
+  let hasMore = first.hasMore === true;
+  let access = startAccess;
+  let hidden = tokens;
+
+  while (hasMore && cursor) {
+    const preview = JSON.stringify({ ...first, entries, hasMore: true, cursor });
+    if (preview.length > MAX_RESULT) break;
+
+    const call: RpcCall = {
+      kind: "rpc",
+      url: `${RPC}/2/files/list_folder/continue`,
+      body: { cursor },
+      pageLimit: null,
+    };
+    let response = await send(call, access, fetchImpl);
+    if (response.status === 401) {
+      await response.body?.cancel();
+      tokenCache.delete(secrets.refreshToken);
+      pathRoots.delete(access);
+      const again = await accessToken(secrets, fetchImpl, true);
+      if ("error" in again) {
+        return {
+          result: listPageResult(first, entries, true, cursor, again.error),
+          tokens: hidden,
+        };
+      }
+      access = again.accessToken;
+      hidden = [...hidden, access];
+      response = await send(call, access, fetchImpl);
+      if (response.status === 401) {
+        tokenCache.delete(secrets.refreshToken);
+        pathRoots.delete(access);
+      }
+    }
+    const page = await readResult(call, response);
+    if (typeof page.error === "string") {
+      return { result: listPageResult(first, entries, true, cursor, page.error), tokens: hidden };
+    }
+    if (Array.isArray(page.entries)) entries.push(...(page.entries as Item[]));
+    hasMore = page.hasMore === true;
+    cursor = typeof page.cursor === "string" ? page.cursor : "";
+  }
+
+  return { result: listPageResult(first, entries, hasMore, cursor), tokens: hidden };
+}
+
+function listPageResult(
+  first: Record<string, unknown>,
+  entries: Item[],
+  hasMore: boolean,
+  cursor: string,
+  error?: string,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = { entries };
+  if (typeof first.path === "string") result.path = first.path;
+  if (hasMore) {
+    result.hasMore = true;
+    if (cursor) result.cursor = cursor;
+  }
+  if (error) result.error = error;
+  return result;
+}
+
+function readListLimit(value: unknown): number | null | { error: string } {
+  if (value === undefined || value === null || value === "") return LIST_LIMIT;
+  let raw = value;
+  if (typeof raw === "string" && /^-?\d+$/.test(raw.trim())) raw = Number(raw.trim());
+  if (typeof raw !== "number" || !Number.isInteger(raw)) {
+    return { error: "Pass a whole number for limit, or -1 for no limit." };
+  }
+  if (raw === -1) return null;
+  if (raw < 1) return { error: "Pass a positive limit, or -1 for no limit." };
+  return Math.min(raw, LIST_PAGE_MAX);
 }
 
 function metadataOf(body: unknown): Item | null {

@@ -35,6 +35,11 @@ const tool: ToolPlugin = {
         type: "string",
         description: "Cursor from a result with hasMore. Pass it with list_continue or search_continue. It continues that listing.",
       },
+      limit: {
+        type: "number",
+        description:
+          "For list_folder and list_continue, how many items to return. Defaults to 50. Pass -1 for no limit (keeps fetching pages until the folder is done or the result is too large).",
+      },
       contents: {
         type: "string",
         description: "Text for upload. Dropbox refuses the call when that path already exists.",

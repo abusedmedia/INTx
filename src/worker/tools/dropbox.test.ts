@@ -74,6 +74,74 @@ test("list_folder refreshes once and hides the credentials", async () => {
   assert.equal(JSON.stringify(second).includes(secrets.appSecret), false);
 });
 
+test("list_folder limit defaults to 50, accepts a custom page size, and -1 collects every page", async () => {
+  clearDropboxTokens();
+  const calls: { url: string; body: string }[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const body = String(init?.body ?? "");
+    calls.push({ url, body });
+    if (url.endsWith("/oauth2/token")) return tokenResponse();
+    if (url.endsWith("/users/get_current_account")) {
+      return jsonResponse({ root_info: { ".tag": "user", root_namespace_id: "7", home_namespace_id: "7" } });
+    }
+    if (url.endsWith("/list_folder/continue")) {
+      return jsonResponse({
+        entries: [{ ".tag": "file", name: "b.txt", path_display: "/b.txt", size: 2 }],
+        cursor: "cursor-2",
+        has_more: false,
+      });
+    }
+    if (url.endsWith("/list_folder")) {
+      const asked = JSON.parse(body) as { limit?: number };
+      if (asked.limit === 10) {
+        return jsonResponse({
+          entries: Array.from({ length: 10 }, (_, index) => ({
+            ".tag": "file",
+            name: `f${index}.txt`,
+            path_display: `/f${index}.txt`,
+            size: index,
+          })),
+          cursor: "cursor-custom",
+          has_more: true,
+        });
+      }
+      return jsonResponse({
+        entries: [{ ".tag": "file", name: "a.txt", path_display: "/a.txt", size: 1 }],
+        cursor: "cursor-1",
+        has_more: true,
+      });
+    }
+    return jsonResponse({});
+  };
+
+  const custom = JSON.parse(await runDropbox({ operation: "list_folder", path: "/Docs", limit: 10 }, secrets, fetchImpl));
+  assert.deepEqual(JSON.parse(calls.find((call) => call.url.endsWith("/list_folder"))?.body ?? ""), {
+    path: "/Docs",
+    limit: 10,
+    recursive: false,
+  });
+  assert.equal(custom.entries.length, 10);
+  assert.equal(custom.hasMore, true);
+
+  clearDropboxTokens();
+  calls.length = 0;
+  const unlimited = JSON.parse(await runDropbox({ operation: "list_folder", path: "", limit: -1 }, secrets, fetchImpl));
+  const listBody = JSON.parse(calls.find((call) => call.url.endsWith("/list_folder") && !call.url.includes("continue"))?.body ?? "");
+  assert.deepEqual(listBody, { path: "", limit: 2000, recursive: false });
+  assert.equal(calls.filter((call) => call.url.endsWith("/list_folder/continue")).length, 1);
+  assert.deepEqual(unlimited, {
+    path: "/",
+    entries: [
+      { tag: "file", name: "a.txt", path: "/a.txt", size: 1 },
+      { tag: "file", name: "b.txt", path: "/b.txt", size: 2 },
+    ],
+  });
+
+  const rejected = JSON.parse(await runDropbox({ operation: "list_folder", limit: 0 }, secrets, fetchImpl));
+  assert.equal(rejected.error, "Pass a positive limit, or -1 for no limit.");
+});
+
 test("file operations use the Dropbox path for that operation", async () => {
   const cases: { args: Record<string, unknown>; url: string; body: unknown }[] = [
     {
