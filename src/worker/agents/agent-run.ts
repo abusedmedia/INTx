@@ -425,8 +425,8 @@ async function widgetAnswer(
   const correction =
     databaseProposalCorrection(draft) ??
     (inputFields.size > 0
-      ? "Reply with only the JSON object. When you include input, use the fields listed for that app and no others."
-      : "Reply with only the JSON object.");
+      ? 'Reply with only a widget JSON object using one of the listed types. For ordinary answers use {"type":"text","content":"..."} with markdown in content. When you include input, use the fields listed for that app and no others. Do not invent other shapes.'
+      : 'Reply with only a widget JSON object using one of the listed types. For ordinary answers use {"type":"text","content":"..."} with markdown in content. Do not invent other shapes.');
   const continued: LlmTurnMessage[] = draft.trim()
     ? [
         ...messages,

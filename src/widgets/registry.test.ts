@@ -81,6 +81,10 @@ test("a tasks widget is stored and named in the shared widget prompt", () => {
 test("the prompt requires a widget object and names the text widget", () => {
   const prompt = widgetPrompt();
   assert.match(prompt, /one JSON object and nothing else/);
+  assert.match(prompt, /Use one of these types only/);
+  assert.match(prompt, /Do not invent other types/);
+  assert.match(prompt, /free-form JSON object/);
+  assert.match(prompt, /inside content as markdown/);
   assert.match(prompt, /type "text"/);
   assert.match(prompt, /markdown/);
   assert.match(prompt, /\{"type":"text","content":"your reply"\}/);

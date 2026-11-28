@@ -39,10 +39,11 @@ export function widgetPrompt(options?: { named?: boolean; types?: readonly strin
   return [
     "Your final reply is one JSON object and nothing else. Do not wrap it in markdown.",
     shape,
-    "Use one of these types:",
+    "Use one of these types only. Do not invent other types, other top-level keys, or a free-form JSON object in place of a widget.",
     ...widgets.map((widget) => `- ${widget.instruction}`),
     ...(choices ? [choiceWidgetPrompt()] : []),
     'The default is {"type":"text","content":"your reply"}.',
+    "Put lists, tables, status boards, and other structured answers inside content as markdown. Ordinary sentences are fine.",
   ].join("\n");
 }
 
