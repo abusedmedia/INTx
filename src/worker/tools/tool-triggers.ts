@@ -2,7 +2,8 @@ import { remoteToolName } from "../../tools/mcp/offer.ts";
 import { MAX_TRIGGER_INPUT, webhookUrlError } from "../triggers/triggers.ts";
 import { isCron } from "../triggers/cron.ts";
 
-const MAX_CALL_INPUT = 12_000;
+/** Large enough for a Dropbox base64 image upload on the tool API. */
+const MAX_CALL_INPUT = 500_000;
 const MAX_TOOL_CALLER = 64;
 
 export type ToolTriggerInput = {

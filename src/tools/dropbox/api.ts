@@ -5,6 +5,7 @@ const MAX_PATH = 1024;
 const MAX_QUERY = 500;
 const MAX_CURSOR = 8_000;
 const MAX_UPLOAD = 100_000;
+const MAX_UPLOAD_BYTES = 350_000;
 const MAX_DOWNLOAD = 100_000;
 const MAX_TEXT = 10_000;
 const LIST_LIMIT = 50;
@@ -45,7 +46,7 @@ type Item = {
 };
 
 type RpcCall = { kind: "rpc"; url: string; body: unknown; pageLimit?: number | null; collectAll?: boolean };
-type UploadCall = { kind: "upload"; arg: unknown; contents: string };
+type UploadCall = { kind: "upload"; arg: unknown; body: string | Uint8Array };
 type DownloadCall = { kind: "download"; arg: unknown; path: string };
 type LinkCall = { kind: "link"; url: string; body: unknown; path: string; shared?: boolean };
 type DropboxCall = RpcCall | UploadCall | DownloadCall | LinkCall;
@@ -182,13 +183,26 @@ function buildCall(args: Record<string, unknown>): { call: DropboxCall } | { err
   const path = readPath(args.path, false);
   if (typeof path !== "string") return path;
   if (operation === "upload") {
-    if (typeof args.contents !== "string") return { error: "Pass the text to upload." };
+    if (typeof args.contents !== "string") return { error: "Pass the text or base64 contents to upload." };
+    const encoding = readUploadEncoding(args.encoding);
+    if (typeof encoding !== "string") return encoding;
+    if (encoding === "base64") {
+      const decoded = decodeBase64Contents(args.contents);
+      if ("error" in decoded) return decoded;
+      return {
+        call: {
+          kind: "upload",
+          arg: { path, mode: "add", autorename: false, mute: true },
+          body: decoded.bytes,
+        },
+      };
+    }
     if (args.contents.length > MAX_UPLOAD) return { error: "The text is too long." };
     return {
       call: {
         kind: "upload",
         arg: { path, mode: "add", autorename: false, mute: true },
-        contents: args.contents,
+        body: args.contents,
       },
     };
   }
@@ -263,7 +277,7 @@ async function send(call: DropboxCall, accessToken: string, fetchImpl: typeof fe
     return dropboxFetch(fetchImpl, `${CONTENT}/2/files/upload`, {
       method: "POST",
       headers,
-      body: call.contents,
+      body: call.body,
       signal: AbortSignal.timeout(20_000),
     });
   }
@@ -610,6 +624,32 @@ function readListLimit(value: unknown): number | null | { error: string } {
   if (raw === -1) return null;
   if (raw < 1) return { error: "Pass a positive limit, or -1 for no limit." };
   return Math.min(raw, LIST_PAGE_MAX);
+}
+
+function readUploadEncoding(value: unknown): "text" | "base64" | { error: string } {
+  if (value === undefined || value === null || value === "") return "text";
+  if (typeof value !== "string") return { error: 'Pass encoding "text" or "base64".' };
+  const encoding = value.trim().toLowerCase();
+  if (encoding === "text" || encoding === "base64") return encoding;
+  return { error: 'Pass encoding "text" or "base64".' };
+}
+
+function decodeBase64Contents(value: string): { bytes: Uint8Array } | { error: string } {
+  let raw = value.trim();
+  const dataUrl = /^data:[^;,\s]+;base64,(.+)$/s.exec(raw);
+  if (dataUrl) raw = dataUrl[1] ?? "";
+  raw = raw.replace(/\s+/g, "");
+  if (!raw) return { error: "Pass base64 contents." };
+  if (raw.length > Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 8) return { error: "The file is too large." };
+  try {
+    const binary = atob(raw);
+    if (binary.length > MAX_UPLOAD_BYTES) return { error: "The file is too large." };
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return { bytes };
+  } catch {
+    return { error: "Pass valid base64 contents." };
+  }
 }
 
 function metadataOf(body: unknown): Item | null {

@@ -1,4 +1,5 @@
-const MAX_TEST_INPUT = 12_000;
+/** Large enough for a Dropbox base64 image upload in Test. */
+const MAX_TEST_INPUT = 500_000;
 
 export function readTestArgs(value: unknown): { args: Record<string, unknown> } | { error: string } {
   if (value === undefined) return { args: {} };

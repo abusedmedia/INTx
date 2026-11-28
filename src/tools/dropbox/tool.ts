@@ -42,7 +42,13 @@ const tool: ToolPlugin = {
       },
       contents: {
         type: "string",
-        description: "Text for upload. Dropbox refuses the call when that path already exists.",
+        description:
+          "File body for upload. Plain text by default. With encoding base64, pass base64 (or a data URL) for an image or other binary file. At most about 350 KB decoded. Dropbox refuses the call when that path already exists.",
+      },
+      encoding: {
+        type: "string",
+        enum: ["text", "base64"],
+        description: 'For upload: "text" (default) or "base64" for images and other binary files.',
       },
     },
     required: ["operation"],
@@ -83,7 +89,7 @@ if (operation === "upload") {
       "Content-Type": "application/octet-stream",
       "Dropbox-API-Arg": JSON.stringify({ path, mode: "add" }),
     },
-    body: contents,
+    body: encoding === "base64" ? decodeBase64(contents) : contents,
   });
 }
 if (operation === "download") {

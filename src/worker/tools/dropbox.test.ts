@@ -356,6 +356,50 @@ test("upload and download stay on the content host", async () => {
   assert.equal(uploaded.path, "/café.txt");
   assert.equal(dropboxArg({ path: "/café.txt" }).includes("café"), false);
   clearDropboxTokens();
+  let binaryBody: Uint8Array | null = null;
+  const binaryFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/oauth2/token")) return tokenResponse();
+    if (url.endsWith("/users/get_current_account")) {
+      return jsonResponse({ root_info: { ".tag": "user", root_namespace_id: "7", home_namespace_id: "7" } });
+    }
+    assert.equal(url, "https://content.dropboxapi.com/2/files/upload");
+    assert.ok(init?.body instanceof Uint8Array);
+    binaryBody = init.body;
+    return jsonResponse({
+      ".tag": "file",
+      name: "shot.jpeg",
+      path_display: "/Roster/shot.jpeg",
+      size: 3,
+      id: "id:img",
+    });
+  };
+  const image = JSON.parse(
+    await runDropbox(
+      {
+        operation: "upload",
+        path: "/Roster/shot.jpeg",
+        encoding: "base64",
+        contents: "data:image/jpeg;base64,AQID",
+      },
+      secrets,
+      binaryFetch,
+    ),
+  );
+  assert.deepEqual(image, {
+    tag: "file",
+    name: "shot.jpeg",
+    path: "/Roster/shot.jpeg",
+    id: "id:img",
+    size: 3,
+  });
+  assert.deepEqual(Array.from(binaryBody ?? []), [1, 2, 3]);
+  assert.equal(
+    JSON.parse(await runDropbox({ operation: "upload", path: "/x.bin", encoding: "base64", contents: "!!!" }, secrets, binaryFetch))
+      .error,
+    "Pass valid base64 contents.",
+  );
+  clearDropboxTokens();
   const downloaded = JSON.parse(await runDropbox({ operation: "download", path: "/notes.txt" }, secrets, fetchImpl));
   assert.deepEqual(downloaded, { name: "notes.txt", path: "/notes.txt", text: "hello" });
 });
@@ -428,7 +472,7 @@ test("missing arguments never call Dropbox", async () => {
     error: "Pass a destination path that starts with /.",
   });
   assert.deepEqual(JSON.parse(await runDropbox({ operation: "upload", path: "/a.txt" }, secrets, fetchImpl)), {
-    error: "Pass the text to upload.",
+    error: "Pass the text or base64 contents to upload.",
   });
   assert.equal(calls, 0);
 });
