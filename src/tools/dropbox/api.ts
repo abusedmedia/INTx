@@ -277,7 +277,8 @@ async function send(call: DropboxCall, accessToken: string, fetchImpl: typeof fe
     return dropboxFetch(fetchImpl, `${CONTENT}/2/files/upload`, {
       method: "POST",
       headers,
-      body: call.body,
+      // Workers accept Uint8Array; DOM BodyInit typings lag ArrayBufferLike.
+      body: call.body as BodyInit,
       signal: AbortSignal.timeout(20_000),
     });
   }
