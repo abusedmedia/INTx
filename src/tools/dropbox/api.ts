@@ -337,13 +337,13 @@ async function resolveSharedLink(
   }
   if (response.status === 429) return { result: { error: "Dropbox is rate limiting this call." }, tokens };
   if (response.status === 401) return { result: { error: "Dropbox refused the access token." }, tokens };
-  const body = await readJson(response);
+  const { json: body, text } = await readBody(response);
   if (sharedLinkAlreadyExists(body)) {
     const existing = sharedLinkResult(sharedLinkErrorMetadata(body), call.path);
     if (typeof existing.link === "string") return { result: existing, tokens };
     return listExistingSharedLink(call.path, startAccess, secrets, tokens, fetchImpl);
   }
-  return { result: { error: errorFromBody(body, response.status) }, tokens };
+  return { result: { error: errorFromBody(body, response.status, text) }, tokens };
 }
 
 async function listExistingSharedLink(
@@ -432,12 +432,25 @@ function downloadableSharedLink(value: string | null): string | null {
   }
 }
 
-function errorFromBody(body: unknown, status: number): string {
+function errorFromBody(body: unknown, status: number, text = ""): string {
   if (status === 429) return "Dropbox is rate limiting this call.";
   if (status === 401) return "Dropbox refused the access token.";
   const summary = textField(body, "error_summary");
   if (summary) return summary.replace(/\s+/g, " ").trim().slice(0, 200);
+  const plain = dropboxPlainError(text);
+  if (plain) return plain;
   return `Dropbox returned ${status}.`;
+}
+
+function dropboxPlainError(text: string): string {
+  const trimmed = text.replace(/\s+/g, " ").trim();
+  if (!trimmed) return "";
+  const scope = trimmed.match(/required scope '([^']+)'/i);
+  if (scope) {
+    return `Dropbox app is missing the ${scope[1]} scope. Enable it in the App Console, then authorize again for a new refresh token.`;
+  }
+  if (/Error in call to API function/i.test(trimmed)) return trimmed.slice(0, 240);
+  return "";
 }
 
 async function readResult(call: DropboxCall, response: Response): Promise<Record<string, unknown>> {
@@ -659,29 +672,25 @@ export function dropboxArg(value: unknown): string {
   return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
-async function readJson(response: Response): Promise<unknown> {
+async function readBody(response: Response): Promise<{ json: unknown; text: string }> {
   const text = await response.text();
-  if (!text) return null;
+  if (!text) return { json: null, text: "" };
   try {
-    return JSON.parse(text) as unknown;
+    return { json: JSON.parse(text) as unknown, text };
   } catch {
-    return null;
+    return { json: null, text };
   }
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  return (await readBody(response)).json;
 }
 
 async function readError(response: Response): Promise<string> {
   if (response.status === 429) return "Dropbox is rate limiting this call.";
   if (response.status === 401) return "Dropbox refused the access token.";
-  const text = (await response.text()).slice(0, 2000);
-  try {
-    const body = JSON.parse(text) as { error_summary?: unknown };
-    if (typeof body.error_summary === "string" && body.error_summary.trim()) {
-      return body.error_summary.replace(/\s+/g, " ").trim().slice(0, 200);
-    }
-  } catch {
-    return `Dropbox returned ${response.status}.`;
-  }
-  return `Dropbox returned ${response.status}.`;
+  const { json, text } = await readBody(response);
+  return errorFromBody(json, response.status, text);
 }
 
 function tokenFailure(body: unknown): string {

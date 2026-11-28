@@ -271,6 +271,29 @@ test("file operations use the Dropbox path for that operation", async () => {
   }
 });
 
+test("create_shared_link names a missing sharing.write scope", async () => {
+  clearDropboxTokens();
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/oauth2/token")) return tokenResponse();
+    if (url.endsWith("/users/get_current_account")) {
+      return jsonResponse({ root_info: { ".tag": "user", root_namespace_id: "7", home_namespace_id: "7" } });
+    }
+    if (url.endsWith("/create_shared_link_with_settings")) {
+      return new Response(
+        "Error in call to API function \"sharing/create_shared_link_with_settings\": Your app (ID: 1) is not permitted to access this endpoint because it does not have the required scope 'sharing.write'. The owner of the app can enable the scope for the app using the Permissions tab on the App Console.",
+        { status: 400, headers: { "Content-Type": "text/plain; charset=utf-8" } },
+      );
+    }
+    return jsonResponse({});
+  };
+  const result = JSON.parse(await runDropbox({ operation: "create_shared_link", path: "/a.txt" }, secrets, fetchImpl));
+  assert.equal(
+    result.error,
+    "Dropbox app is missing the sharing.write scope. Enable it in the App Console, then authorize again for a new refresh token.",
+  );
+});
+
 test("create_shared_link reuses an existing public link", async () => {
   clearDropboxTokens();
   const urls: string[] = [];
