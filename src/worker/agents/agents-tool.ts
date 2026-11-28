@@ -3,7 +3,7 @@ import { deleteOwnedAgent, ensureAgentChat, startAgentTurn } from "./agent-stub"
 import { createAgent, getAgentAccess, listAgentsForUser } from "./agents-db";
 import { readAgentsTool } from "./agents-tool-input";
 import { readAgentPrompt, resolveStoredAgentModel } from "./agent-settings";
-import { agentIsRunning, readRun } from "../activities/runs-db";
+import { agentStoreIsRunning, readRun } from "../activities/runs-db";
 
 export { AGENTS_KEY };
 
@@ -46,7 +46,7 @@ export async function runAgentsTool(
       name: access.agent.name,
       instructions: access.agent.instructions,
       role: access.role,
-      running: await agentIsRunning(env, access.agent.id),
+      running: await agentStoreIsRunning(env, access.agent.id, userId),
     });
   }
   if (call.action === "run") {

@@ -1,8 +1,14 @@
 import { createAgent, getAgentAccess, type AgentRow } from "./agents-db";
+import { interactionUserId } from "./agent-sharing.ts";
 import { agentStub, deleteOwnedAgent, ensureAgentChat } from "./agent-stub";
 import { insertChatMessages, listChatMessagePage, listChatMessages, type ChatMessage } from "../chat/chat";
 import { forkAgentName, messagesThrough } from "./fork-chat";
 import { toolAgentClosed } from "../../tools/select.ts";
+import {
+  listAgentAgentDbGrantCalleeIds,
+  readAgentAgentDbCalls,
+  writeAgentAgentDbCalls,
+} from "./agent-db-call-grants.ts";
 import {
   readAgentAgentSelection,
   readAgentToolSelection,
@@ -24,7 +30,7 @@ export async function forkAgentChat(
   const access = await getAgentAccess(env, userId, agentId);
   if (!access) return { error: "Agent not found.", status: 404 };
 
-  const kept = messagesThrough(await listChatMessages(env, agentId), messageId);
+  const kept = messagesThrough(await listChatMessages(env, agentId, userId), messageId);
   if (!kept) return { error: "Choose a message to fork.", status: 400 };
 
   const source = access.agent;
@@ -49,14 +55,23 @@ export async function forkAgentChat(
     }
     const agents = await readAgentAgentSelection(env, agentId);
     if (agents.configured) {
-      await writeAgentAgentSelection(
+      const plainIds = agents.ids.filter((id) => id !== created.id);
+      await writeAgentAgentSelection(env, created.id, plainIds);
+      const dbCalleeIds = (await listAgentAgentDbGrantCalleeIds(env, agentId)).filter((id) => id !== created.id);
+      const grantIds = [...new Set([...plainIds, ...dbCalleeIds])];
+      const granted = await readAgentAgentDbCalls(env, agentId, grantIds);
+      await writeAgentAgentDbCalls(
         env,
         created.id,
-        agents.ids.filter((id) => id !== created.id),
+        grantIds.map((calleeId) => ({
+          calleeId,
+          calls: granted.get(calleeId) ?? [],
+        })),
       );
     }
     await insertChatMessages(env, created.id, kept);
-    const sourceStub = await agentStub(env, access.ownerId, agentId);
+    const sourceUserId = interactionUserId(access.agent.sharing, access.ownerId, userId);
+    const sourceStub = await agentStub(env, access.ownerId, agentId, sourceUserId);
     const documents = await sourceStub.listDocuments(kept.map((message) => message.id));
     if (documents.length > 0) {
       const destStub = await agentStub(env, userId, created.id);

@@ -1,3 +1,13 @@
+/** Agent ids that have at least one database-call grant on this app. */
+export async function listAppAgentDbGrantAgentIds(env: Env, appId: string): Promise<string[]> {
+  const result = await env.DB.prepare(
+    "SELECT DISTINCT agent_id FROM app_agent_db_calls WHERE app_id = ? ORDER BY agent_id",
+  )
+    .bind(appId)
+    .all<{ agent_id: string }>();
+  return result.results.map((row) => row.agent_id);
+}
+
 /** Granted database call names for an app → agent pair. */
 export async function readAppAgentDbCalls(
   env: Env,
@@ -38,6 +48,16 @@ export async function writeAppAgentDbCalls(
     }
   }
   await env.DB.batch(statements);
+}
+
+/** Callee ids that have at least one database-call grant from this agent. */
+export async function listAgentAgentDbGrantCalleeIds(env: Env, agentId: string): Promise<string[]> {
+  const result = await env.DB.prepare(
+    "SELECT DISTINCT callee_id FROM agent_agent_db_calls WHERE agent_id = ? ORDER BY callee_id",
+  )
+    .bind(agentId)
+    .all<{ callee_id: string }>();
+  return result.results.map((row) => row.callee_id);
 }
 
 /** Granted database call names for an agent → callee pair. */

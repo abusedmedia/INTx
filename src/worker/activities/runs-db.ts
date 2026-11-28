@@ -1,5 +1,6 @@
 import { parseRunProgress, serializeRunProgress, type RunProgress } from "./run-progress";
 import { agentHasChat } from "../agents/agent-stub";
+import { agentSharing, interactionUserId, runMatchesStore } from "../agents/agent-sharing.ts";
 
 export type RunStatus = "running" | "done" | "error";
 
@@ -155,21 +156,62 @@ export async function writeRunProgress(env: Env, runId: string, progress: RunPro
     .run();
 }
 
-export async function readChatActivity(env: Env, agentId: string): Promise<RunProgress | null> {
-  const row = await env.DB.prepare(
-    `SELECT id, progress_json FROM runs
-     WHERE agent_id = ? AND status = 'running' AND trigger IN ('chat', 'schedule')
-     ORDER BY created_at DESC LIMIT 1`,
+export type OpenRun = {
+  id: string;
+  trigger: string;
+  launcherUserId: string;
+  progressJson: string;
+};
+
+export async function listOpenRuns(env: Env, agentId: string): Promise<OpenRun[]> {
+  const result = await env.DB.prepare(
+    `SELECT id, trigger, launcher_user_id, progress_json
+     FROM runs
+     WHERE agent_id = ? AND status = 'running'
+     ORDER BY created_at DESC`,
   )
     .bind(agentId)
-    .first<{ id: string; progress_json: string }>();
-  if (!row?.progress_json) return null;
-  const owner = await env.DB.prepare("SELECT owner_id FROM agents WHERE id = ?")
+    .all<{ id: string; trigger: string; launcher_user_id: string | null; progress_json: string | null }>();
+  return result.results.map((row) => ({
+    id: row.id,
+    trigger: row.trigger,
+    launcherUserId: row.launcher_user_id ?? "",
+    progressJson: row.progress_json ?? "",
+  }));
+}
+
+export async function agentStoreIsRunning(env: Env, agentId: string, viewerId: string): Promise<boolean> {
+  const agent = await agentShare(env, agentId);
+  if (!agent) return false;
+  const storeUserId = interactionUserId(agent.sharing, agent.ownerId, viewerId);
+  const runs = await listOpenRuns(env, agentId);
+  return runs.some((run) => runMatchesStore(agent.sharing, agent.ownerId, storeUserId, run));
+}
+
+export async function readChatActivity(env: Env, agentId: string, viewerId: string): Promise<RunProgress | null> {
+  const agent = await agentShare(env, agentId);
+  if (!agent) return null;
+  const storeUserId = interactionUserId(agent.sharing, agent.ownerId, viewerId);
+  const runs = await listOpenRuns(env, agentId);
+  const row = runs.find(
+    (run) =>
+      (run.trigger === "chat" || run.trigger === "schedule") &&
+      runMatchesStore(agent.sharing, agent.ownerId, storeUserId, run),
+  );
+  if (!row?.progressJson) return null;
+  if (await agentHasChat(env, agent.ownerId, agentId, row.id, storeUserId)) return null;
+  return parseRunProgress(row.progressJson);
+}
+
+async function agentShare(
+  env: Env,
+  agentId: string,
+): Promise<{ ownerId: string; sharing: ReturnType<typeof agentSharing> } | null> {
+  const row = await env.DB.prepare("SELECT owner_id, sharing FROM agents WHERE id = ?")
     .bind(agentId)
-    .first<{ owner_id: string }>();
-  if (!owner) return null;
-  if (await agentHasChat(env, owner.owner_id, agentId, row.id)) return null;
-  return parseRunProgress(row.progress_json);
+    .first<{ owner_id: string; sharing: string | null }>();
+  if (!row) return null;
+  return { ownerId: row.owner_id, sharing: agentSharing(row.sharing) };
 }
 
 function parseVisited(raw: string, agentId: string): string[] {

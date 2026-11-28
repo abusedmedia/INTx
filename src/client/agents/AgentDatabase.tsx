@@ -114,7 +114,7 @@ function callLabel(call: Draft): string {
   return "Untitled call";
 }
 
-export function AgentDatabase({ agentId }: { agentId: string }) {
+export function AgentDatabase({ agentId, personal = false }: { agentId: string; personal?: boolean }) {
   const [calls, setCalls] = useState<Draft[]>([]);
   const [tables, setTables] = useState<OwnedTable[]>([]);
   const [tablesError, setTablesError] = useState<string | null>(null);
@@ -338,6 +338,9 @@ export function AgentDatabase({ agentId }: { agentId: string }) {
             <Text size="sm" c="dimmed">
               An app or agent that grants a call runs it by name with intx.callAgentDb (or as a tool on another agent). INTx runs that statement
               and returns the output. No model turn runs.
+              {personal
+                ? " These calls are shared. Each person runs them on their own rows. Tables you add are created empty for them."
+                : ""}
             </Text>
             {calls.length === 0 ? (
               <Text size="sm" c="dimmed">

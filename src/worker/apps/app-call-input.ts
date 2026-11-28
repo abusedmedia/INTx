@@ -1,23 +1,33 @@
-import { INTX_CALL_AGENT, INTX_CALL_AGENT_DB, INTX_CALL_TOOL } from "../../app-runtime/messages.ts";
+import { INTX_CALL_AGENT, INTX_CALL_AGENT_DB, INTX_CALL_TOOL, INTX_CALL_WORKFLOW } from "../../app-runtime/messages.ts";
 import { isToolKey } from "../../tools/select.ts";
 import { INTERFACE_STORE_KEY, MAX_INTERFACE_STORE_VALUE } from "./app-store.ts";
 
 const MAX_AGENT_INPUT = 4000;
 const MAX_ARGS = 8000;
+const MAX_JOB_INPUT = 100_000;
 /** Room for action plus a value at the store cap. */
 const MAX_INTERFACE_STORE_ARGS = MAX_INTERFACE_STORE_VALUE + 500;
 
 export type InterfaceCall =
   | { kind: typeof INTX_CALL_TOOL; name: string; args: Record<string, unknown> }
   | { kind: typeof INTX_CALL_AGENT; agentId: string; input: string }
-  | { kind: typeof INTX_CALL_AGENT_DB; agentId: string; name: string; args: Record<string, unknown> };
+  | { kind: typeof INTX_CALL_AGENT_DB; agentId: string; name: string; args: Record<string, unknown> }
+  | { kind: typeof INTX_CALL_WORKFLOW; workflowId: string; args: Record<string, unknown> };
 
 export function readAppCall(value: unknown): InterfaceCall | { error: string } {
   if (!value || typeof value !== "object") return { error: "That call is not available." };
-  const body = value as { kind?: unknown; name?: unknown; args?: unknown; agentId?: unknown; input?: unknown };
+  const body = value as {
+    kind?: unknown;
+    name?: unknown;
+    args?: unknown;
+    agentId?: unknown;
+    input?: unknown;
+    workflowId?: unknown;
+  };
   if (body.kind === INTX_CALL_TOOL) return readToolCall(body);
   if (body.kind === INTX_CALL_AGENT) return readAgentCall(body);
   if (body.kind === INTX_CALL_AGENT_DB) return readAgentDbCall(body);
+  if (body.kind === INTX_CALL_WORKFLOW) return readWorkflowCall(body);
   return { error: "That call is not available." };
 }
 
@@ -46,6 +56,22 @@ function readAgentCall(body: { agentId?: unknown; input?: unknown }): InterfaceC
     return { error: "Write an input of 4000 characters or fewer." };
   }
   return { kind: INTX_CALL_AGENT, agentId: body.agentId, input };
+}
+
+function readWorkflowCall(body: { workflowId?: unknown; args?: unknown }): InterfaceCall | { error: string } {
+  if (typeof body.workflowId !== "string" || !/^[A-Za-z0-9-]{1,80}$/.test(body.workflowId)) {
+    return { error: "Workflow not found." };
+  }
+  const args = body.args === undefined ? {} : body.args;
+  if (!args || typeof args !== "object" || Array.isArray(args)) return { error: "The workflow input must be an object." };
+  let encoded = "";
+  try {
+    encoded = JSON.stringify(args);
+  } catch {
+    return { error: "The workflow input could not be read." };
+  }
+  if (encoded.length > MAX_JOB_INPUT) return { error: "The workflow input is too large." };
+  return { kind: INTX_CALL_WORKFLOW, workflowId: body.workflowId, args: args as Record<string, unknown> };
 }
 
 function readAgentDbCall(body: { agentId?: unknown; name?: unknown; args?: unknown }): InterfaceCall | { error: string } {

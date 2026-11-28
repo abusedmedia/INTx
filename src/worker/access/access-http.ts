@@ -1,5 +1,4 @@
 import type { Hono } from "hono";
-import { listCodeApps } from "../../apps/index.ts";
 import { chatWidgets } from "../../widgets/registry.ts";
 import { TEXT_WIDGET } from "../../widgets/text/widget.ts";
 import { listDeploymentAgents } from "../agents/agents-db";
@@ -81,22 +80,12 @@ async function groupDetail(env: Env, groupId: string) {
       ownerEmail: agent.ownerEmail,
       granted: agentIds.includes(agent.id),
     })),
-    apps: [
-      ...listCodeApps().map((app) => ({
-        id: app.id,
-        name: app.name,
-        ownerEmail: null as string | null,
-        kind: "code" as const,
-        granted: appIds.includes(app.id),
-      })),
-      ...deploymentApps.map((app) => ({
-        id: app.id,
-        name: app.name,
-        ownerEmail: app.ownerEmail,
-        kind: "record" as const,
-        granted: appIds.includes(app.id),
-      })),
-    ],
+    apps: deploymentApps.map((app) => ({
+      id: app.id,
+      name: app.name,
+      ownerEmail: app.ownerEmail,
+      granted: appIds.includes(app.id),
+    })),
     widgets: chatWidgets.map((widget) => ({
       type: widget.type,
       label: widget.label,
@@ -237,13 +226,7 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       if (!sections) return c.json({ error: "Choose sections from the main list." }, 400);
       const requested = hasEditing ? parseSectionList(body.editing) : sections;
       if (!requested) return c.json({ error: "Choose editing from the open sections." }, 400);
-      const open = new Set(sections);
-      await replaceGroupSections(
-        c.env,
-        groupId,
-        sections,
-        requested.filter((section) => open.has(section)),
-      );
+      await replaceGroupSections(c.env, groupId, sections, requested);
     }
 
     if (hasAgents) {
@@ -260,9 +243,7 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
     if (hasApps) {
       const selected = parseIdList(body.appIds);
       if (!selected) return c.json({ error: "Choose apps from this deployment." }, 400);
-      const codeIds = new Set(listCodeApps().map((app) => app.id));
-      const recordIds = selected.filter((id) => !codeIds.has(id));
-      if (!(await appIdsExist(c.env, recordIds))) {
+      if (!(await appIdsExist(c.env, selected))) {
         return c.json({ error: "Choose apps from this deployment." }, 400);
       }
       await replaceGroupAppIds(c.env, groupId, selected);

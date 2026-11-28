@@ -16,7 +16,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { useDisclosure, useMediaQuery } from "@mantine/hooks";
+import { useMediaQuery } from "@mantine/hooks";
 import {
   IconActivity,
   IconAddressBook,
@@ -24,7 +24,6 @@ import {
   IconArrowsRightLeft,
   IconBrandGoogleDrive,
   IconBrandTrello,
-  IconBuilding,
   IconClock,
   IconCloud,
   IconCode,
@@ -32,16 +31,16 @@ import {
   IconDatabase,
   IconFileSpreadsheet,
   IconFileText,
-  IconFolder,
   IconLayout,
   IconLogout,
   IconMail,
-  IconPalette,
   IconPlugConnected,
   IconPlus,
   IconPointFilled,
   IconRobot,
+  IconRoute,
   IconSettings,
+  IconShare,
   IconStarFilled,
   IconTable,
   IconTool,
@@ -51,8 +50,10 @@ import {
   IconWebhook,
 } from "@tabler/icons-react";
 import { BRIDGE_PLUGIN_KEY } from "../../tools/bridge/key";
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { enabledAgentTriggers, type AgentTriggerFlags } from "../../agent-triggers";
+import { useBranding } from "../theme/AccentProvider";
+import { pageTitle } from "../page-title";
 import { readAppLocation } from "../extension-context";
 import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
@@ -62,10 +63,10 @@ import {
   countSidebarSections,
   sidebarSections,
   sidebarStatus,
-  type SidebarGroup,
   type SidebarGroupDef,
-  type SidebarSections,
 } from "./sidebar-list";
+import { renderSidebarSections, SidebarOrderNav } from "./SidebarOrderNav";
+import { MOBILE_NAV, useShellNav } from "./ShellNavProvider";
 
 export type ShellAgent = {
   id: string;
@@ -129,7 +130,6 @@ type InterfaceItem = {
   folder?: string;
   starred?: boolean;
   running?: boolean;
-  kind?: "code" | "record";
   role?: "owner" | "member";
 };
 
@@ -147,7 +147,7 @@ type InterfaceShellProps = {
   children: ReactNode;
 };
 
-export type SettingsNavId = "theme" | "groups" | "invitations" | "users" | "agents" | "model" | "tables";
+export type SettingsNavId = "users" | "groups" | "invitations" | "agents" | "model" | "tables";
 
 type SettingsGroupItem = { id: string; name: string };
 
@@ -247,6 +247,29 @@ type ToolsShellProps = {
   children: ReactNode;
 };
 
+type WorkflowItem = {
+  id: string;
+  name: string;
+  createdAt: string;
+  folder?: string;
+  starred?: boolean;
+  enabled: boolean;
+};
+
+type WorkflowsShellProps = {
+  section: "workflows";
+  user: ShellUser;
+  admin: boolean;
+  sections: AppSection[];
+  workflows: WorkflowItem[];
+  loadingWorkflows: boolean;
+  selectedWorkflowId: string | null;
+  onSelectWorkflow: (id: string) => void;
+  onNewWorkflow: () => void;
+  editing: boolean;
+  children: ReactNode;
+};
+
 type ActivityAgentItem = {
   id: string;
   name: string;
@@ -256,7 +279,7 @@ type ActivityAgentItem = {
 
 type ActivityOption = { id: string; label: string };
 
-export type ActivityKind = "agents" | "apps" | "tools";
+export type ActivityKind = "agents" | "apps" | "tools" | "workflows";
 
 type ActivitiesShellProps = {
   section: "activities";
@@ -293,11 +316,12 @@ const HEADER_SECTIONS: {
   href: string;
   icon: typeof IconRobot;
 }[] = [
-  { id: "agents", label: "Agents", href: "/agents", icon: IconRobot },
   { id: "apps", label: "Apps", href: "/apps", icon: IconLayout },
+  { id: "agents", label: "Agents", href: "/agents", icon: IconRobot },
   { id: "tools", label: "Tools", href: "/tools", icon: IconTool },
+  { id: "workflows", label: "Workflows", href: "/workflows", icon: IconRoute },
   { id: "activities", label: "Activities", href: "/activities", icon: IconActivity },
-  { id: "settings", label: "Settings", href: "/admin", icon: IconSettings },
+  { id: "settings", label: "Settings", href: "/settings", icon: IconSettings },
 ];
 
 type ShellSection = AppSection | "dashboard";
@@ -369,46 +393,10 @@ function NameFilter({ value, onChange }: { value: string; onChange: (value: stri
   );
 }
 
-function renderSidebarSections<T extends { name: string; createdAt: string; starred?: boolean }>(
-  sections: SidebarSections<T>,
-  renderItem: (item: T) => ReactNode,
-  groupIcon: (group: SidebarGroup<T>) => ReactNode,
-) {
-  return (
-    <>
-      {sections.starred.length > 0 ? (
-        <Box key="starred" mb={4}>
-          {sections.starred.map((item) => renderItem(item))}
-        </Box>
-      ) : null}
-      {sections.folders.map((group) => (
-        <NavLink
-          key={group.id}
-          className="intx-navlink"
-          label={group.label}
-          leftSection={<IconFolder size={18} stroke={1.5} />}
-        >
-          {group.items.map((item) => renderItem(item))}
-        </NavLink>
-      ))}
-      {sections.groups.map((group) => {
-        const links = group.items.map((item) => renderItem(item));
-        if (!group.label) return <Box key={group.id || "flat"}>{links}</Box>;
-        return (
-          <NavLink key={group.id} className="intx-navlink" label={group.label} leftSection={groupIcon(group)}>
-            {links}
-          </NavLink>
-        );
-      })}
-    </>
-  );
-}
-
-const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconPalette }[] = [
-  { id: "theme", label: "Theme", icon: IconPalette },
+const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconUser }[] = [
+  { id: "users", label: "Users", icon: IconUser },
   { id: "groups", label: "Groups", icon: IconUsers },
   { id: "invitations", label: "Invitations", icon: IconMail },
-  { id: "users", label: "Users", icon: IconUser },
   { id: "agents", label: "Agents", icon: IconRobot },
   { id: "model", label: "Model", icon: IconCpu },
   { id: "tables", label: "Tables", icon: IconTable },
@@ -419,64 +407,79 @@ export function IntxShell(
     | AgentShellProps
     | InterfaceShellProps
     | ToolsShellProps
+    | WorkflowsShellProps
     | SettingsShellProps
     | ActivitiesShellProps
     | SectionShellProps,
 ) {
   const { user, sections, section, children } = props;
+  const { companyName, companyLogo } = useBranding();
   const extension = useExtension();
   const agentsProps = props.section === "agents" ? props : null;
   const appsProps = props.section === "apps" ? props : null;
   const toolsProps = props.section === "tools" ? props : null;
+  const workflowsProps = props.section === "workflows" ? props : null;
   const settingsProps = props.section === "settings" ? props : null;
   const activitiesProps = props.section === "activities" ? props : null;
+
+  useEffect(() => {
+    const sectionLabel =
+      section === "dashboard" ? null : (HEADER_SECTIONS.find((item) => item.id === section)?.label ?? null);
+    let itemName: string | null = null;
+    if (agentsProps?.selectedAgentId) {
+      itemName = agentsProps.agents.find((agent) => agent.id === agentsProps.selectedAgentId)?.name ?? null;
+    } else if (appsProps?.selectedAppId) {
+      itemName = appsProps.apps.find((app) => app.id === appsProps.selectedAppId)?.name ?? null;
+    } else if (toolsProps?.selectedToolKey) {
+      itemName = toolsProps.tools.find((tool) => tool.key === toolsProps.selectedToolKey)?.name ?? null;
+    } else if (workflowsProps?.selectedWorkflowId) {
+      itemName = workflowsProps.workflows.find((workflow) => workflow.id === workflowsProps.selectedWorkflowId)?.name ?? null;
+    } else if (activitiesProps?.selectedAgentId) {
+      itemName =
+        activitiesProps.agents.find((agent) => agent.id === activitiesProps.selectedAgentId)?.name ?? null;
+    } else if (settingsProps) {
+      if (settingsProps.selectedGroupId) {
+        itemName =
+          settingsProps.groups.find((group) => group.id === settingsProps.selectedGroupId)?.name ?? null;
+      } else {
+        itemName = SETTINGS_NAV.find((item) => item.id === settingsProps.settingsNav)?.label ?? null;
+      }
+    }
+    document.title = pageTitle(companyName, sectionLabel, itemName);
+  }, [companyName, section, agentsProps, appsProps, toolsProps, workflowsProps, settingsProps, activitiesProps]);
   const showNav =
     agentsProps !== null ||
     appsProps !== null ||
     toolsProps !== null ||
+    workflowsProps !== null ||
     settingsProps !== null ||
     activitiesProps !== null;
   const displayName = user.name?.trim() || user.email;
-  const isMobile = useMediaQuery("(max-width: 48em)") ?? false;
-  const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false);
-  const [desktopOpened, { toggle: toggleDesktop }] = useDisclosure(true);
-  const navOpened = isMobile ? mobileOpened : desktopOpened;
+  const isMobile = useMediaQuery(MOBILE_NAV, false, { getInitialValueInEffect: false });
+  const { mobileOpened, desktopOpened, toggleNav, closeMobile } = useShellNav();
+  const navOpened = showNav
+    ? isMobile
+      ? mobileOpened
+      : desktopOpened
+    : isMobile
+      ? mobileOpened
+      : false;
   const sectionItems = HEADER_SECTIONS.filter((item) => sections.includes(item.id));
   const accountLine = extension.active ? null : displayName;
 
-  function toggleNav() {
-    if (isMobile) toggleMobile();
-    else toggleDesktop();
-  }
-
   function closeNavIfMobile() {
-    if (isMobile) closeMobile();
+    closeMobile();
   }
   const [nameQuery, setNameQuery] = useState("");
-  const agentSections = agentsProps ? sidebarSections(agentsProps.agents, nameQuery, [FLAT_GROUP]) : null;
-  const interfaceSections = appsProps ? sidebarSections(appsProps.apps, nameQuery, [FLAT_GROUP]) : null;
-  const toolSections = toolsProps ? sidebarSections(toolsProps.tools, nameQuery, TOOL_KIND_GROUPS) : null;
-  const agentShown = agentSections ? countSidebarSections(agentSections) : 0;
-  const interfaceShown = interfaceSections ? countSidebarSections(interfaceSections) : 0;
-  const toolShown = toolSections ? countSidebarSections(toolSections) : 0;
-  const agentNote = agentsProps
+  const workflowSections = workflowsProps ? sidebarSections(workflowsProps.workflows, nameQuery, [FLAT_GROUP]) : null;
+  const workflowShown = workflowSections ? countSidebarSections(workflowSections) : 0;
+  const workflowNote = workflowsProps
     ? sidebarStatus(
-        agentsProps.loadingAgents,
-        agentsProps.agents.length,
-        agentShown,
-        agentsProps.editing ? "No agents yet. Create one to start chatting." : "No agents yet.",
+        workflowsProps.loadingWorkflows,
+        workflowsProps.workflows.length,
+        workflowShown,
+        workflowsProps.editing ? "No workflows yet. Create one to stitch tools." : "No workflows yet.",
       )
-    : null;
-  const interfaceNote = appsProps
-    ? sidebarStatus(
-        appsProps.loadingInterfaces,
-        appsProps.apps.length,
-        interfaceShown,
-        appsProps.editing ? "No apps yet. Create one to start." : "No apps yet.",
-      )
-    : null;
-  const toolNote = toolsProps
-    ? sidebarStatus(toolsProps.loadingTools, toolsProps.tools.length, toolShown, "No tools yet.")
     : null;
 
   return (
@@ -512,15 +515,13 @@ export function IntxShell(
                 size="sm"
               />
             ) : null}
-            <Text
-              className="intx-brand"
-              component="a"
-              href="/"
-              onClick={followSectionLink}
-              style={{ textDecoration: "none" }}
-            >
-              INTx
-            </Text>
+            <a className="intx-brand" href="/" onClick={followSectionLink}>
+              {companyLogo ? (
+                <img className="intx-brand-logo" src={companyLogo} alt={companyName} />
+              ) : (
+                companyName
+              )}
+            </a>
             {sectionItems.length > 0 ? (
               <Box component="nav" className="intx-header-nav" aria-label="Sections" visibleFrom="sm">
                 {sectionItems.map((item) => (
@@ -603,28 +604,19 @@ export function IntxShell(
               }}
             />
           ) : null}
-          <NameFilter value={nameQuery} onChange={setNameQuery} />
-
-          <ScrollArea flex={1} type="auto" offsetScrollbars>
-            {agentsProps.loadingAgents ? (
-              <Center py="md">
-                <Loader size="sm" />
-              </Center>
-            ) : null}
-            {agentNote ? (
-              <Text c="dimmed" size="sm" px="sm">
-                {agentNote}
-              </Text>
-            ) : null}
-            {agentSections
-              ? renderSidebarSections(
-                  agentSections,
-                  (agent) => (
+          <SidebarOrderNav
+            section="agents"
+            items={agentsProps.agents}
+            idOf={(agent) => agent.id}
+            fallback={[FLAT_GROUP]}
+            loading={agentsProps.loadingAgents}
+            empty={agentsProps.editing ? "No agents yet. Create one to start chatting." : "No agents yet."}
+            groupIcon={() => <IconRobot size={18} stroke={1.5} />}
+            renderItem={(agent) => (
                     <NavLink
                       key={agent.id}
                       className="intx-navlink"
                       label={agent.name}
-                      description={agent.role === "member" ? "Shared" : undefined}
                       aria-busy={agent.running || undefined}
                       leftSection={
                         agent.running ? (
@@ -636,8 +628,16 @@ export function IntxShell(
                         )
                       }
                       rightSection={
-                        enabledAgentTriggers(agent.triggers).length > 0 ? (
-                          <AgentTriggerMarks triggers={agent.triggers} />
+                        agent.role === "member" || enabledAgentTriggers(agent.triggers).length > 0 ? (
+                          <span className="intx-agent-triggers">
+                            {agent.role === "member" ? (
+                              <span className="intx-nav-mark" title="Shared">
+                                <IconShare size={14} stroke={1.5} aria-hidden />
+                                <span className="intx-sr">Shared</span>
+                              </span>
+                            ) : null}
+                            <AgentTriggerMarks triggers={agent.triggers} />
+                          </span>
                         ) : undefined
                       }
                       active={agent.id === agentsProps.selectedAgentId}
@@ -646,11 +646,8 @@ export function IntxShell(
                         agentsProps.onSelectAgent(agent.id);
                       }}
                     />
-                  ),
-                  () => <IconRobot size={18} stroke={1.5} />,
-                )
-              : null}
-          </ScrollArea>
+                  )}
+          />
         </NavbarBody>
       </AppShell.Navbar>
       ) : null}
@@ -674,27 +671,19 @@ export function IntxShell(
                 }}
               />
             ) : null}
-            <NameFilter value={nameQuery} onChange={setNameQuery} />
-            <ScrollArea flex={1} type="auto" offsetScrollbars>
-              {appsProps.loadingInterfaces ? (
-                <Center py="md">
-                  <Loader size="sm" />
-                </Center>
-              ) : null}
-              {interfaceNote ? (
-                <Text c="dimmed" size="sm" px="sm">
-                  {interfaceNote}
-                </Text>
-              ) : null}
-              {interfaceSections
-                ? renderSidebarSections(
-                    interfaceSections,
-                    (item) => (
+            <SidebarOrderNav
+              section="apps"
+              items={appsProps.apps}
+              idOf={(item) => item.id}
+              fallback={[FLAT_GROUP]}
+              loading={appsProps.loadingInterfaces}
+              empty={appsProps.editing ? "No apps yet. Create one to start." : "No apps yet."}
+              groupIcon={() => <IconLayout size={18} stroke={1.5} />}
+              renderItem={(item) => (
                       <NavLink
                         key={item.id}
                         className="intx-navlink"
                         label={item.name}
-                        description={item.kind !== "code" && item.role === "member" ? "Shared" : undefined}
                         aria-busy={item.running || undefined}
                         leftSection={
                           item.running ? (
@@ -706,10 +695,10 @@ export function IntxShell(
                           )
                         }
                         rightSection={
-                          item.kind === "code" ? (
-                            <span className="intx-nav-mark" title="Built in">
-                              <IconBuilding size={14} stroke={1.5} aria-hidden />
-                              <span className="intx-sr">Built in</span>
+                          item.role === "member" ? (
+                            <span className="intx-nav-mark" title="Shared">
+                              <IconShare size={14} stroke={1.5} aria-hidden />
+                              <span className="intx-sr">Shared</span>
                             </span>
                           ) : undefined
                         }
@@ -719,11 +708,8 @@ export function IntxShell(
                           appsProps.onSelectInterface(item.id);
                         }}
                       />
-                    ),
-                    () => <IconLayout size={18} stroke={1.5} />,
-                  )
-                : null}
-            </ScrollArea>
+                    )}
+            />
           </NavbarBody>
         </AppShell.Navbar>
       ) : null}
@@ -846,22 +832,18 @@ export function IntxShell(
                 </Menu.Dropdown>
               </Menu>
             ) : null}
-            <NameFilter value={nameQuery} onChange={setNameQuery} />
-            <ScrollArea flex={1} type="auto" offsetScrollbars>
-              {toolsProps.loadingTools ? (
-                <Center py="md">
-                  <Loader size="sm" />
-                </Center>
-              ) : null}
-              {toolNote ? (
-                <Text c="dimmed" size="sm" px="sm">
-                  {toolNote}
-                </Text>
-              ) : null}
-              {toolSections
-                ? renderSidebarSections(
-                    toolSections,
-                    (tool) => {
+            <SidebarOrderNav
+              section="tools"
+              items={toolsProps.tools}
+              idOf={(tool) => tool.key}
+              fallback={TOOL_KIND_GROUPS}
+              loading={toolsProps.loadingTools}
+              empty="No tools yet."
+              groupIcon={(group) => {
+                const GroupIcon = group.id in TOOL_KIND_ICON ? TOOL_KIND_ICON[group.id as ToolListKind] : IconTool;
+                return <GroupIcon size={18} stroke={1.5} />;
+              }}
+              renderItem={(tool) => {
                       const ToolIcon = tool.kind ? TOOL_KIND_ICON[tool.kind] : IconTool;
                       const status = tool.enabled ? "Enabled" : "Off";
                       return (
@@ -897,12 +879,57 @@ export function IntxShell(
                           }}
                         />
                       );
-                    },
-                    (group) => {
-                      const GroupIcon =
-                        group.id in TOOL_KIND_ICON ? TOOL_KIND_ICON[group.id as ToolListKind] : IconTool;
-                      return <GroupIcon size={18} stroke={1.5} />;
-                    },
+                    }}
+            />
+          </NavbarBody>
+        </AppShell.Navbar>
+      ) : null}
+
+      {workflowsProps ? (
+        <AppShell.Navbar className="intx-navbar" p={8}>
+          <NavbarBody sectionItems={sectionItems} section={section} account={accountLine} onNavigate={closeNavIfMobile}>
+            {workflowsProps.editing ? (
+              <NavLink
+                className="intx-navlink"
+                label="New workflow"
+                leftSection={<IconPlus size={18} stroke={1.5} />}
+                onClick={() => {
+                  closeNavIfMobile();
+                  workflowsProps.onNewWorkflow();
+                }}
+              />
+            ) : null}
+            <NameFilter value={nameQuery} onChange={setNameQuery} />
+            <ScrollArea flex={1} type="auto" offsetScrollbars>
+              {workflowsProps.loadingWorkflows ? (
+                <Center py="md">
+                  <Loader size="sm" />
+                </Center>
+              ) : null}
+              {workflowNote ? (
+                <Text c="dimmed" size="sm" px="sm">
+                  {workflowNote}
+                </Text>
+              ) : null}
+              {workflowSections
+                ? renderSidebarSections(
+                    workflowSections,
+                    (workflow) => (
+                    <NavLink
+                      key={workflow.id}
+                      className="intx-navlink"
+                      label={workflow.name}
+                      leftSection={
+                        workflow.starred ? <IconStarFilled size={18} stroke={1.5} /> : <IconRoute size={18} stroke={1.5} />
+                      }
+                      active={workflow.id === workflowsProps.selectedWorkflowId}
+                      onClick={() => {
+                        closeNavIfMobile();
+                        workflowsProps.onSelectWorkflow(workflow.id);
+                      }}
+                    />
+                    ),
+                    () => <IconRoute size={18} stroke={1.5} />,
                   )
                 : null}
             </ScrollArea>
@@ -927,8 +954,9 @@ export function IntxShell(
                 { label: "Agents", value: "agents" },
                 { label: "Apps", value: "apps" },
                 { label: "Tools", value: "tools" },
+                { label: "Workflows", value: "workflows" },
               ]}
-              onChange={(value) => activitiesProps.onKind(value as "agents" | "apps" | "tools")}
+              onChange={(value) => activitiesProps.onKind(value as "agents" | "apps" | "tools" | "workflows")}
             />
             {activitiesProps.admin && activitiesProps.kind !== "tools" ? (
               <Select
@@ -1036,7 +1064,7 @@ export function IntxShell(
                     label={item.label}
                     leftSection={<Icon size={18} stroke={1.5} />}
                     active={settingsProps.settingsNav === "groups" && settingsProps.selectedGroupId === null}
-                    defaultOpened
+                    opened={settingsProps.settingsNav === "groups"}
                     onClick={() => {
                       closeNavIfMobile();
                       settingsProps.onSelectSettingsNav("groups");

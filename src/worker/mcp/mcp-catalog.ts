@@ -13,7 +13,10 @@ export type McpAgentRow = {
   instructions: string;
 };
 
-export type McpCall = { kind: "tool"; key: string } | { kind: "agent"; agentId: string };
+export type McpCall =
+  | { kind: "tool"; key: string }
+  | { kind: "agent"; agentId: string }
+  | { kind: "workflow"; workflowId: string };
 
 export type McpToolSource = {
   key: string;
@@ -37,7 +40,18 @@ export type McpToolView = {
   call: McpCall;
 };
 
-export function buildMcpCatalog(tools: McpToolSource[], agents: McpAgentSource[]): McpToolView[] {
+export type McpWorkflowSource = {
+  id: string;
+  name: string;
+  description: string;
+  parameters: FunctionParameters;
+};
+
+export function buildMcpCatalog(
+  tools: McpToolSource[],
+  agents: McpAgentSource[],
+  workflows: McpWorkflowSource[] = [],
+): McpToolView[] {
   const taken = new Set<string>(APP_BUILDER_MCP_NAMES);
   const views: McpToolView[] = [];
   const listed = tools
@@ -66,6 +80,17 @@ export function buildMcpCatalog(tools: McpToolSource[], agents: McpAgentSource[]
       description: agentDescription(agent),
       parameters: DEFAULT_FUNCTION_PARAMETERS,
       call: { kind: "agent", agentId: agent.id },
+    });
+  }
+  const flowSorted = [...workflows].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  for (const workflow of flowSorted) {
+    const title = workflow.name.replace(/\s+/g, " ").trim().slice(0, 80) || "Workflow";
+    views.push({
+      name: uniqueName(slug(title, "workflow"), workflow.id, taken),
+      title,
+      description: workflow.description.replace(/\s+/g, " ").trim().slice(0, 500),
+      parameters: workflow.parameters,
+      call: { kind: "workflow", workflowId: workflow.id },
     });
   }
   return views;

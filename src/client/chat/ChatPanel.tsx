@@ -266,7 +266,7 @@ export function ChatPanel({
             body.apps.map((item) => ({
               id: item.id,
               label: item.name,
-              note: item.kind === "code" ? "Built in" : item.role === "member" ? "Shared" : undefined,
+              note: item.role === "member" ? "Shared" : undefined,
             })),
           );
         }
@@ -879,8 +879,9 @@ export function ChatPanel({
                 gap={6}
                 className={`${isAppReply(message) ? "intx-bubble intx-bubble--interface" : "intx-bubble"}${editing ? " intx-bubble--editing" : ""}`}
               >
-                {message.role === "assistant" ? <ChatThought thought={message.thought ?? ""} /> : null}
-                {message.role === "assistant" ? <ChatSteps steps={message.steps ?? []} /> : null}
+                {message.role === "assistant" ? (
+                  <ChatTrace thought={message.thought ?? ""} steps={message.steps ?? []} />
+                ) : null}
                 <Paper
                   p="sm"
                   radius="md"
@@ -1482,24 +1483,93 @@ function MessageBody({
   return <ChatMessageText content={message.content} apps={apps} />;
 }
 
+function liveToolLabel(status: string, steps: ChatStep[]): string {
+  const calling = status.match(/^Calling (.+)…$/);
+  if (calling?.[1]) return calling[1];
+  const trimmed = status.trim();
+  if (trimmed && trimmed !== "Done") return trimmed;
+  if (steps.length > 0) return steps[steps.length - 1]?.name ?? "Thinking…";
+  return "Thinking…";
+}
+
+function finishedTraceLabel(thought: string, steps: ChatStep[]): string {
+  if (steps.length === 1) return "1 tool called";
+  if (steps.length > 1) return `${steps.length} tools called`;
+  return thought.trim() ? "Reasoning" : "";
+}
+
 function LiveTurn({ activity }: { activity: ChatActivity }) {
+  const hasTrace = Boolean(activity.thought.trim() || activity.steps.length > 0);
   return (
     <Group justify="flex-start">
       <Stack gap={6} className="intx-bubble" aria-busy="true">
-        <ChatThought thought={activity.thought} />
-        <ChatSteps steps={activity.steps} />
-        <Paper p="sm" radius="md" withBorder bg="white">
-          <Group gap="xs" align="center">
-            <Box aria-hidden style={{ display: "flex" }}>
-              <Loader size={14} />
-            </Box>
-            <Text c="dimmed" size="sm" aria-live="polite">
-              {activity.status || "Thinking…"}
-            </Text>
-          </Group>
-        </Paper>
+        {hasTrace ? (
+          <ChatTrace thought={activity.thought} steps={activity.steps} live status={activity.status} />
+        ) : (
+          <Paper p="sm" radius="md" withBorder bg="white">
+            <Group gap="xs" align="center">
+              <Box aria-hidden style={{ display: "flex" }}>
+                <Loader size={14} />
+              </Box>
+              <Text c="dimmed" size="sm" aria-live="polite">
+                {activity.status || "Thinking…"}
+              </Text>
+            </Group>
+          </Paper>
+        )}
       </Stack>
     </Group>
+  );
+}
+
+function ChatTrace({
+  thought,
+  steps,
+  live = false,
+  status = "",
+}: {
+  thought: string;
+  steps: ChatStep[];
+  live?: boolean;
+  status?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const text = thought.trim();
+  if (!text && steps.length === 0) return null;
+  const label = live ? liveToolLabel(status, steps) : finishedTraceLabel(text, steps);
+  return (
+    <Paper px={6} py={2} radius="md" withBorder bg="var(--mantine-color-gray-0)">
+      <UnstyledButton onClick={() => setOpen((current) => !current)} aria-expanded={open} w="100%">
+        <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+          <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+            {live ? (
+              <Box aria-hidden style={{ display: "flex", flexShrink: 0 }}>
+                <Loader size={12} />
+              </Box>
+            ) : steps.length > 0 ? (
+              <IconTool size={12} stroke={1.5} aria-hidden style={{ flexShrink: 0 }} />
+            ) : (
+              <IconBrain size={12} stroke={1.5} aria-hidden style={{ flexShrink: 0 }} />
+            )}
+            <Text size="xs" fw={600} truncate aria-live={live ? "polite" : undefined}>
+              {label}
+            </Text>
+          </Group>
+          <IconChevronRight
+            size={12}
+            stroke={1.5}
+            aria-hidden
+            style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
+          />
+        </Group>
+      </UnstyledButton>
+      <Collapse expanded={open}>
+        <Stack gap={6} mt={4}>
+          <ChatThought thought={thought} />
+          <ChatSteps steps={steps} />
+        </Stack>
+      </Collapse>
+    </Paper>
   );
 }
 
@@ -1508,7 +1578,7 @@ function ChatThought({ thought }: { thought: string }) {
   const text = thought.trim();
   if (!text) return null;
   return (
-    <Paper px={6} py={2} radius="md" withBorder bg="var(--mantine-color-gray-0)">
+    <Paper px={6} py={2} radius="md" withBorder bg="white">
       <UnstyledButton onClick={() => setOpen((current) => !current)} aria-expanded={open} w="100%">
         <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
           <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
@@ -1542,7 +1612,7 @@ function ChatSteps({ steps }: { steps: ChatStep[] }) {
       {steps.map((step, index) => {
         const open = opened[index] ?? false;
         return (
-          <Paper key={`${step.name}-${index}`} px={6} py={2} radius="md" withBorder bg="var(--mantine-color-gray-0)">
+          <Paper key={`${step.name}-${index}`} px={6} py={2} radius="md" withBorder bg="white">
             <UnstyledButton
               onClick={() => setOpened((current) => ({ ...current, [index]: !open }))}
               aria-expanded={open}

@@ -42,6 +42,7 @@ type Agent = {
   created_at: string;
   folder?: string;
   starred?: boolean;
+  sharing?: "shared" | "personal";
   role: "owner" | "member";
   triggers?: AgentTriggerFlags;
 };
@@ -68,12 +69,29 @@ function saveAgentTools(agentId: string, ids: string[]): Promise<AppPick[]> {
   }).then((body) => body.tools.map(toolPick));
 }
 
+function workflowPick(workflow: { id: string; name: string; description: string; selected: boolean }): AppPick {
+  return { id: workflow.id, name: workflow.name, description: workflow.description, selected: workflow.selected };
+}
+
+function loadAgentWorkflows(agentId: string): Promise<AppPick[]> {
+  return api<{ workflows: { id: string; name: string; description: string; selected: boolean }[] }>(
+    `/api/agents/${agentId}/workflows`,
+  ).then((body) => body.workflows.map(workflowPick));
+}
+
+function saveAgentWorkflows(agentId: string, ids: string[]): Promise<AppPick[]> {
+  return api<{ workflows: { id: string; name: string; description: string; selected: boolean }[] }>(
+    `/api/agents/${agentId}/workflows`,
+    { method: "PUT", body: JSON.stringify({ ids }) },
+  ).then((body) => body.workflows.map(workflowPick));
+}
+
 function loadAgentAgents(agentId: string): Promise<AgentGrant[]> {
   return api<{
     agents: {
       id: string;
       name: string;
-      selected: boolean;
+      plainLanguage: boolean;
       shared: boolean;
       calls: { name: string; selected: boolean }[];
     }[];
@@ -82,7 +100,7 @@ function loadAgentAgents(agentId: string): Promise<AgentGrant[]> {
       id: agent.id,
       name: agent.name,
       description: agent.shared ? "Shared with you" : "",
-      selected: agent.selected,
+      plainLanguage: agent.plainLanguage,
       calls: agent.calls ?? [],
     })),
   );
@@ -93,7 +111,7 @@ function saveAgentAgents(agentId: string, agents: AgentGrantSave[]): Promise<Age
     agents: {
       id: string;
       name: string;
-      selected: boolean;
+      plainLanguage: boolean;
       shared: boolean;
       calls: { name: string; selected: boolean }[];
     }[];
@@ -105,7 +123,7 @@ function saveAgentAgents(agentId: string, agents: AgentGrantSave[]): Promise<Age
       id: agent.id,
       name: agent.name,
       description: agent.shared ? "Shared with you" : "",
-      selected: agent.selected,
+      plainLanguage: agent.plainLanguage,
       calls: agent.calls ?? [],
     })),
   );
@@ -252,7 +270,7 @@ function AgentWorkspace({
   onEdit: (messageId: string, content: string) => Promise<void>;
   onStop: () => Promise<void>;
   onFork: (messageId: string) => Promise<void>;
-  onClear: () => Promise<void>;
+  onClear?: () => Promise<void>;
   onError: (message: string | null) => void;
   onLoadDocument: (documentId: string) => Promise<{
     id: string;
@@ -312,6 +330,7 @@ function AgentWorkspace({
             <Tabs.List>
               <Tabs.Tab value="settings">Settings</Tabs.Tab>
               <Tabs.Tab value="tools">Tools</Tabs.Tab>
+              <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
               <Tabs.Tab value="agents">Agents</Tabs.Tab>
               <Tabs.Tab value="triggers">Triggers</Tabs.Tab>
               <Tabs.Tab value="database">Database</Tabs.Tab>
@@ -345,11 +364,20 @@ function AgentWorkspace({
               onError={onError}
             />
           </Tabs.Panel>
+          <Tabs.Panel value="workflows" className="intx-interface-tab">
+            <AppPickList
+              load={() => loadAgentWorkflows(agent.id)}
+              save={(ids) => saveAgentWorkflows(agent.id, ids)}
+              hint="A checked workflow starts a job. The turn waits a short time, then returns the job id when the job is still running."
+              empty="No workflows are enabled."
+              onError={onError}
+            />
+          </Tabs.Panel>
           <Tabs.Panel value="agents" className="intx-interface-tab">
             <AgentGrantList
               load={() => loadAgentAgents(agent.id)}
               save={(agents) => saveAgentAgents(agent.id, agents)}
-              hint="Checked agents can be asked in plain language. Nested database calls run without a model turn. Checking an agent selects all of its calls."
+              hint="Open an agent and choose each way to call it. Plain language starts a model turn. Each database call runs on its own without a turn."
               empty="No other agents are open to you."
               onError={onError}
             />
@@ -358,7 +386,9 @@ function AgentWorkspace({
             <AgentTriggers agentId={agent.id} onSaved={onTriggers} />
           </Tabs.Panel>
           <Tabs.Panel value="database" className="intx-interface-tab">
-            {asideTab === "database" ? <AgentDatabase agentId={agent.id} /> : null}
+            {asideTab === "database" ? (
+              <AgentDatabase agentId={agent.id} personal={agent.sharing === "personal"} />
+            ) : null}
           </Tabs.Panel>
         </Tabs>
       }
@@ -404,6 +434,7 @@ export function AgentsPage({
   const [asideOpen, setAsideOpen] = useState(true);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const selectedIdRef = useRef(selectedId);
+  const resumeOnOpen = useRef(true);
   const runningRef = useRef(runningByAgent);
   const pendingRef = useRef(pendingByAgent);
   const stoppingRef = useRef(false);
@@ -450,7 +481,15 @@ export function AgentsPage({
   const selected = agents.find((agent) => agent.id === selectedId) ?? null;
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      resumeOnOpen.current = true;
+      return;
+    }
+    if (resumeOnOpen.current) {
+      resumeOnOpen.current = false;
+      const fromUrl = agentIdFromUrl();
+      if (fromUrl && fromUrl !== selectedId) return;
+    }
     setAgentInUrl(selectedId);
   }, [active, selectedId]);
 
@@ -459,9 +498,10 @@ export function AgentsPage({
     if (active) {
       const fromUrl = agentIdFromUrl();
       if (fromUrl && agents.some((agent) => agent.id === fromUrl)) {
-        setSelectedId(fromUrl);
+        if (fromUrl !== selectedId) setSelectedId(fromUrl);
         return;
       }
+      if (fromUrl && fromUrl !== selectedId) setAgentInUrl(selectedId);
     }
     if (selectedId && agents.some((agent) => agent.id === selectedId)) return;
     if (agents.length === 1) selectAgent(agents[0].id);
@@ -891,7 +931,9 @@ export function AgentsPage({
             onEdit={editMessage}
             onStop={stopSubmit}
             onFork={forkAt}
-            onClear={clearMessages}
+            onClear={
+              selected.role === "owner" || selected.sharing === "personal" ? clearMessages : undefined
+            }
             onError={setError}
             onLoadDocument={loadDocument}
             onSave={async (patch) => {

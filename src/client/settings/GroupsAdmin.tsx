@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Checkbox,
+  Collapse,
   Group,
   Loader,
   Select,
@@ -10,20 +11,28 @@ import {
   Switch,
   Text,
   TextInput,
+  UnstyledButton,
 } from "@mantine/core";
-import { IconTrash } from "@tabler/icons-react";
+import { IconChevronRight, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, messageOf } from "../api";
+import {
+  normalizeGroupEditing,
+  SECTIONS_WITH_EDITING_OPTION,
+} from "../../worker/access/sections";
 
 import type { AppSection } from "../sections";
 
 const GROUP_SECTIONS: { id: AppSection; label: string }[] = [
-  { id: "agents", label: "Agents" },
   { id: "apps", label: "Apps" },
+  { id: "agents", label: "Agents" },
   { id: "tools", label: "Tools" },
+  { id: "workflows", label: "Workflows" },
   { id: "activities", label: "Activities" },
   { id: "settings", label: "Settings" },
 ];
+
+const EDITING_OPTION = new Set<string>(SECTIONS_WITH_EDITING_OPTION);
 
 export type GroupRecord = {
   id: string;
@@ -42,9 +51,93 @@ type GroupDetail = {
   editing: AppSection[];
   tools: { key: string; name: string; granted: boolean }[];
   agents: { id: string; name: string; ownerEmail: string; granted: boolean }[];
-  apps: { id: string; name: string; ownerEmail: string | null; kind: "code" | "record"; granted: boolean }[];
+  apps: { id: string; name: string; ownerEmail: string | null; granted: boolean }[];
   widgets: { type: string; label: string; granted: boolean; required: boolean }[];
 };
+
+type OwnedItem = { id: string; name: string; ownerEmail: string | null };
+
+function ownerLabel(email: string | null): string {
+  return email?.trim() ? email : "No owner";
+}
+
+function groupByOwner<T extends OwnedItem>(items: T[]): { owner: string; items: T[] }[] {
+  const groups: { owner: string; items: T[] }[] = [];
+  const indexByOwner = new Map<string, number>();
+  for (const item of items) {
+    const owner = ownerLabel(item.ownerEmail);
+    const existing = indexByOwner.get(owner);
+    if (existing === undefined) {
+      indexByOwner.set(owner, groups.length);
+      groups.push({ owner, items: [item] });
+      continue;
+    }
+    groups[existing].items.push(item);
+  }
+  return groups;
+}
+
+function OwnerGroupedChecks({
+  items,
+  selectedIds,
+  onToggle,
+}: {
+  items: OwnedItem[];
+  selectedIds: string[];
+  onToggle: (id: string, checked: boolean) => void;
+}) {
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const groups = groupByOwner(items);
+
+  return (
+    <Stack gap="xs">
+      {groups.map((group) => {
+        const open = opened[group.owner] === true;
+        const selectedCount = group.items.filter((item) => selectedIds.includes(item.id)).length;
+        return (
+          <Stack key={group.owner} gap={6}>
+            <UnstyledButton
+              onClick={() =>
+                setOpened((current) => ({ ...current, [group.owner]: !open }))
+              }
+              aria-expanded={open}
+              w="100%"
+            >
+              <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+                <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+                  <Text size="sm" fw={600} truncate style={{ minWidth: 0 }}>
+                    {group.owner}
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    {selectedCount}/{group.items.length}
+                  </Text>
+                </Group>
+                <IconChevronRight
+                  size={14}
+                  stroke={1.5}
+                  aria-hidden
+                  style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
+                />
+              </Group>
+            </UnstyledButton>
+            <Collapse expanded={open}>
+              <Stack gap="xs" pl="md">
+                {group.items.map((item) => (
+                  <Checkbox
+                    key={item.id}
+                    label={item.name}
+                    checked={selectedIds.includes(item.id)}
+                    onChange={(event) => onToggle(item.id, event.currentTarget.checked)}
+                  />
+                ))}
+              </Stack>
+            </Collapse>
+          </Stack>
+        );
+      })}
+    </Stack>
+  );
+}
 
 type Invitation = {
   id: string;
@@ -66,8 +159,8 @@ export function GroupEditor({
 }) {
   const [detail, setDetail] = useState<GroupDetail | null>(null);
   const [name, setName] = useState("");
-  const [sections, setSections] = useState<AppSection[]>(["agents", "apps"]);
-  const [editing, setEditing] = useState<AppSection[]>(["agents", "apps"]);
+  const [sections, setSections] = useState<AppSection[]>(["apps", "agents"]);
+  const [editing, setEditing] = useState<AppSection[]>(["apps", "agents"]);
   const [toolKeys, setToolKeys] = useState<string[]>([]);
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
@@ -82,8 +175,9 @@ export function GroupEditor({
       .then((body) => {
         setDetail(body);
         setName(body.group.name);
-        setSections(body.sections ?? ["agents", "apps"]);
-        setEditing(body.editing ?? body.sections ?? ["agents", "apps"]);
+        const nextSections = body.sections ?? ["apps", "agents"];
+        setSections(nextSections);
+        setEditing(normalizeGroupEditing(nextSections, body.editing ?? body.sections ?? ["apps", "agents"]));
         setToolKeys(body.tools.filter((tool) => tool.granted).map((tool) => tool.key));
         setAgentIds(body.agents.filter((agent) => agent.granted).map((agent) => agent.id));
         setAppIds((body.apps ?? []).filter((app) => app.granted).map((app) => app.id));
@@ -102,12 +196,22 @@ export function GroupEditor({
     try {
       const body = await api<GroupDetail>(`/api/admin/groups/${groupId}`, {
         method: "PATCH",
-        body: JSON.stringify({ name, sections, editing, toolKeys, agentIds, appIds, widgetTypes, appBuilderMcp }),
+        body: JSON.stringify({
+          name,
+          sections,
+          editing: normalizeGroupEditing(sections, editing),
+          toolKeys,
+          agentIds,
+          appIds,
+          widgetTypes,
+          appBuilderMcp,
+        }),
       });
       setDetail(body);
       setName(body.group.name);
-      setSections(body.sections ?? sections);
-      setEditing(body.editing ?? editing);
+      const nextSections = body.sections ?? sections;
+      setSections(nextSections);
+      setEditing(normalizeGroupEditing(nextSections, body.editing ?? editing));
       setAppBuilderMcp(body.group.appBuilderMcp === true);
       setSaved(true);
       onChanged();
@@ -166,9 +270,10 @@ export function GroupEditor({
         <Stack gap="xs">
           <Text fw={600}>Sections</Text>
           <Text size="sm" c="dimmed">
-            People in this group can open a checked section. Editing lets them change an item in that
-            section. Someone in more than one group can open a section, or edit it, when any of their
-            groups allows it. An admin can open and edit every section.
+            People in this group can open a checked section. Editing on Apps, Agents, and Tools lets
+            them change an item there. Settings is editable when it is open; Activities is view only.
+            Someone in more than one group can open a section, or edit it, when any of their groups
+            allows it. An admin can open and edit every section.
           </Text>
           {GROUP_SECTIONS.map((section) => (
             <Group key={section.id} justify="space-between" wrap="nowrap">
@@ -177,27 +282,35 @@ export function GroupEditor({
                 checked={sections.includes(section.id)}
                 onChange={(event) => {
                   const checked = event.currentTarget.checked;
-                  setSections((current) =>
-                    checked ? [...current, section.id] : current.filter((id) => id !== section.id),
-                  );
-                  setEditing((current) =>
-                    checked ? [...current, section.id] : current.filter((id) => id !== section.id),
-                  );
+                  const nextSections = checked
+                    ? [...sections, section.id]
+                    : sections.filter((id) => id !== section.id);
+                  setSections(nextSections);
+                  setEditing((current) => {
+                    if (EDITING_OPTION.has(section.id)) {
+                      return checked
+                        ? [...current, section.id]
+                        : current.filter((id) => id !== section.id);
+                    }
+                    return normalizeGroupEditing(nextSections, current);
+                  });
                   setSaved(false);
                 }}
               />
-              <Checkbox
-                label="Editing"
-                checked={editing.includes(section.id)}
-                disabled={!sections.includes(section.id)}
-                onChange={(event) => {
-                  const checked = event.currentTarget.checked;
-                  setEditing((current) =>
-                    checked ? [...current, section.id] : current.filter((id) => id !== section.id),
-                  );
-                  setSaved(false);
-                }}
-              />
+              {EDITING_OPTION.has(section.id) ? (
+                <Checkbox
+                  label="Editing"
+                  checked={editing.includes(section.id)}
+                  disabled={!sections.includes(section.id)}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setEditing((current) =>
+                      checked ? [...current, section.id] : current.filter((id) => id !== section.id),
+                    );
+                    setSaved(false);
+                  }}
+                />
+              ) : null}
             </Group>
           ))}
         </Stack>
@@ -211,21 +324,18 @@ export function GroupEditor({
             <Text size="sm" c="dimmed">
               No agents yet.
             </Text>
-          ) : null}
-          {detail.agents.map((agent) => (
-            <Checkbox
-              key={agent.id}
-              label={`${agent.name} (${agent.ownerEmail})`}
-              checked={agentIds.includes(agent.id)}
-              onChange={(event) => {
-                const checked = event.currentTarget.checked;
+          ) : (
+            <OwnerGroupedChecks
+              items={detail.agents}
+              selectedIds={agentIds}
+              onToggle={(id, checked) => {
                 setAgentIds((current) =>
-                  checked ? [...current, agent.id] : current.filter((id) => id !== agent.id),
+                  checked ? [...current, id] : current.filter((agentId) => agentId !== id),
                 );
                 setSaved(false);
               }}
             />
-          ))}
+          )}
         </Stack>
         <Stack gap="xs">
           <Text fw={600}>Tools</Text>
@@ -256,28 +366,26 @@ export function GroupEditor({
         <Stack gap="xs">
           <Text fw={600}>Apps</Text>
           <Text size="sm" c="dimmed">
-            Members can open a checked app. The owner of a generated app can still open it, and editing stays with
-            that owner. A built-in app has no owner. Someone in no group can open every built-in app.
+            Members can open a checked app and call the tools and agents checked on that app, even when
+            those items are not granted here. The owner can still open it, and editing stays with that
+            owner.
           </Text>
           {(detail.apps ?? []).length === 0 ? (
             <Text size="sm" c="dimmed">
               No apps yet.
             </Text>
-          ) : null}
-          {(detail.apps ?? []).map((app) => (
-            <Checkbox
-              key={app.id}
-              label={app.kind === "code" ? `${app.name} (built in)` : `${app.name} (${app.ownerEmail})`}
-              checked={appIds.includes(app.id)}
-              onChange={(event) => {
-                const checked = event.currentTarget.checked;
+          ) : (
+            <OwnerGroupedChecks
+              items={detail.apps ?? []}
+              selectedIds={appIds}
+              onToggle={(id, checked) => {
                 setAppIds((current) =>
-                  checked ? [...current, app.id] : current.filter((id) => id !== app.id),
+                  checked ? [...current, id] : current.filter((appId) => appId !== id),
                 );
                 setSaved(false);
               }}
             />
-          ))}
+          )}
         </Stack>
         <Stack gap="xs">
           <Text fw={600}>Widgets</Text>

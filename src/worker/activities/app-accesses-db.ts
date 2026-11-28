@@ -8,7 +8,6 @@ export type AppActivityItem = {
   ownerId: string;
   ownerEmail: string;
   ownerName: string;
-  builtIn: boolean;
   opens: number;
   people: number;
   publicOpens: number;
@@ -33,7 +32,7 @@ export type AppActivityTotals = {
 };
 
 export type AppActivityDetail = {
-  app: { id: string; name: string; ownerEmail: string; ownerName: string; builtIn: boolean };
+  app: { id: string; name: string; ownerEmail: string; ownerName: string };
   totals: AppActivityTotals;
   accesses: AppAccessRow[];
 };
@@ -66,14 +65,11 @@ type TotalsRow = {
   public_opens: number;
 };
 
-async function appName(id: string, stored: string): Promise<{ name: string; builtIn: boolean }> {
-  const { getCodeApp } = await import("../../apps/index.ts");
-  const code = getCodeApp(id);
-  if (code) return { name: code.name, builtIn: true };
-  return { name: stored || id, builtIn: false };
+function appName(stored: string, id: string): string {
+  return stored || id;
 }
 
-/** Admin with an empty owner id sees every app, including built-ins. */
+/** Admin with an empty owner id sees every app. */
 export function appActivityScope(admin: boolean, requestedOwnerId: string, userId: string): {
   clause: string;
   binds: string[];
@@ -154,20 +150,16 @@ export async function listAppActivity(
      ORDER BY last_at DESC`,
   );
   const result = await (scope.binds.length > 0 ? statement.bind(...scope.binds) : statement).all<AppListRow>();
-  return Promise.all(result.results.map(async (row) => {
-    const named = await appName(row.app_id, row.name);
-    return {
-      id: row.app_id,
-      name: named.name,
-      ownerId: row.owner_id,
-      ownerEmail: row.owner_email,
-      ownerName: row.owner_name,
-      builtIn: named.builtIn,
-      opens: Number(row.opens),
-      people: Number(row.people),
-      publicOpens: Number(row.public_opens),
-      lastAt: row.last_at,
-    };
+  return result.results.map((row) => ({
+    id: row.app_id,
+    name: appName(row.name, row.app_id),
+    ownerId: row.owner_id,
+    ownerEmail: row.owner_email,
+    ownerName: row.owner_name,
+    opens: Number(row.opens),
+    people: Number(row.people),
+    publicOpens: Number(row.public_opens),
+    lastAt: row.last_at,
   }));
 }
 
@@ -235,14 +227,12 @@ export async function readAppActivity(
         .bind(stored.owner_id)
         .first<{ email: string; name: string }>()
     : null;
-  const named = await appName(appId, stored?.name ?? "");
   return {
     app: {
       id: appId,
-      name: named.name,
+      name: appName(stored?.name ?? "", appId),
       ownerEmail: owner?.email ?? "",
       ownerName: owner?.name ?? "",
-      builtIn: named.builtIn,
     },
     totals: {
       opens: Number(totals?.opens ?? 0),
@@ -308,16 +298,16 @@ export async function readOwnedAppActivity(
       people: Number(totals?.people ?? 0),
       publicOpens: Number(totals?.public_opens ?? 0),
     },
-    accesses: await Promise.all(rows.results.map(async (row) => ({
+    accesses: rows.results.map((row) => ({
       id: row.id,
       appId: row.app_id,
-      appName: (await appName(row.app_id, row.app_name)).name,
+      appName: appName(row.app_name, row.app_id),
       userId: row.user_id ?? "",
       email: row.email,
       name: row.name,
       source: row.source,
       event: row.event ?? "",
       createdAt: row.created_at,
-    }))),
+    })),
   };
 }

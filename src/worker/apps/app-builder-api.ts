@@ -17,6 +17,7 @@ import {
   saveInterfaceToolChoices,
 } from "./app-focus.ts";
 import { readAgentGrants, readChoiceKeys, type AgentGrantInput } from "./app-selection.ts";
+import { listAppWorkflowChoices, saveAppWorkflowChoices } from "../workflows/grants.ts";
 import {
   defaultInterfaceName,
   normalizeInterfaceName,
@@ -69,7 +70,7 @@ export async function readOwnedApp(
       agents: {
         id: string;
         name: string;
-        selected: boolean;
+        plainLanguage: boolean;
         calls: {
           name: string;
           inputSchema: string;
@@ -80,14 +81,16 @@ export async function readOwnedApp(
         }[];
         tables?: { name: string; columns: { name: string; type: string }[] }[];
       }[];
+      workflows: { id: string; name: string; description: string; selected: boolean }[];
     }
   | { error: string }
 > {
   const app = await readApp(env, ownerId, appId);
   if (!app) return { error: "App not found." };
-  const [toolChoices, agentChoices, catalog, focus] = await Promise.all([
+  const [toolChoices, agentChoices, workflowChoices, catalog, focus] = await Promise.all([
     interfaceToolChoices(env, ownerId, appId),
     interfaceAgentChoices(env, ownerId, appId),
+    listAppWorkflowChoices(env, ownerId, appId),
     loadToolCatalog(env),
     readAppFocus(env, appId),
   ]);
@@ -103,8 +106,12 @@ export async function readOwnedApp(
       selected: tool.selected,
     };
   });
-  const selectedIds = new Set(
-    focus?.agentsConfigured ? focus.agentIds : agentChoices.filter((agent) => agent.selected).map((agent) => agent.id),
+  const grantedAgentIds = new Set(
+    focus?.agentsConfigured
+      ? [...focus.agentIds, ...focus.databaseAgentIds]
+      : agentChoices
+          .filter((agent) => agent.plainLanguage || agent.calls.some((call) => call.selected))
+          .map((agent) => agent.id),
   );
   const agents = await Promise.all(
     agentChoices.map(async (agent) => {
@@ -114,7 +121,7 @@ export async function readOwnedApp(
       const row: {
         id: string;
         name: string;
-        selected: boolean;
+        plainLanguage: boolean;
         calls: {
           name: string;
           inputSchema: string;
@@ -127,7 +134,7 @@ export async function readOwnedApp(
       } = {
         id: agent.id,
         name: agent.name,
-        selected: agent.selected,
+        plainLanguage: agent.plainLanguage,
         calls: enabled.map((call) => ({
           name: call.name,
           inputSchema: call.inputSchema,
@@ -137,7 +144,7 @@ export async function readOwnedApp(
           granted: granted.has(call.name),
         })),
       };
-      if (selectedIds.has(agent.id) && enabled.length > 0) {
+      if (grantedAgentIds.has(agent.id) && enabled.length > 0) {
         const tables = await readAgentStoreTables(env, ownerId, agent.id);
         if (tables) row.tables = tables;
       }
@@ -156,6 +163,7 @@ export async function readOwnedApp(
     })),
     tools,
     agents,
+    workflows: workflowChoices,
   };
 }
 
@@ -276,17 +284,18 @@ export async function bindOwnedApp(
   env: Env,
   ownerId: string,
   appId: string,
-  input: { tools?: unknown; agents?: unknown },
-): Promise<{ tools: unknown; agents: unknown } | { error: string }> {
+  input: { tools?: unknown; agents?: unknown; workflows?: unknown },
+): Promise<{ tools: unknown; agents: unknown; workflows: unknown } | { error: string }> {
   const app = await readApp(env, ownerId, appId);
   if (!app) return { error: "App not found." };
   const editing = appEditingLockedError(app);
   if (editing) return editing;
-  if (input.tools === undefined && input.agents === undefined) {
-    return { error: "Send tools, agents, or both." };
+  if (input.tools === undefined && input.agents === undefined && input.workflows === undefined) {
+    return { error: "Send tools, agents, workflows, or a combination." };
   }
   let tools = await interfaceToolChoices(env, ownerId, appId);
   let agents = await interfaceAgentChoices(env, ownerId, appId);
+  let workflows = await listAppWorkflowChoices(env, ownerId, appId);
   if (!tools || !agents) return { error: "App not found." };
 
   if (input.tools !== undefined) {
@@ -315,7 +324,14 @@ export async function bindOwnedApp(
     if (!agents) return { error: "App not found." };
   }
 
-  return { tools, agents };
+  if (input.workflows !== undefined) {
+    if (!Array.isArray(input.workflows) || input.workflows.some((id) => typeof id !== "string")) {
+      return { error: "Choose workflows you own." };
+    }
+    workflows = await saveAppWorkflowChoices(env, ownerId, appId, input.workflows);
+  }
+
+  return { tools, agents, workflows };
 }
 
 export async function applyOwnedAppData(

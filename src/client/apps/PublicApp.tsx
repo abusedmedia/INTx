@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { publicIdFromPath } from "../../worker/apps/public-app";
 import { api, messageOf } from "../api";
 import { useExtension } from "../extension";
-import { useAccent } from "../theme/AccentProvider";
+import { pageTitle } from "../page-title";
+import { useAccent, useBranding } from "../theme/AccentProvider";
 import { AppFrame, interfaceFrameDoc } from "./AppFrame";
 
 type PublicPage = {
@@ -17,9 +18,14 @@ type PublicPage = {
 export function PublicApp({ path }: { path: string }) {
   const id = publicIdFromPath(path);
   const { accent } = useAccent();
+  const { companyName } = useBranding();
   const extension = useExtension();
   const [page, setPage] = useState<PublicPage | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.title = pageTitle(companyName, page?.name);
+  }, [companyName, page?.name]);
 
   useEffect(() => {
     if (!id) {

@@ -1,5 +1,9 @@
 import { readAgentDbCalls, writeAgentDbCalls } from "../agents/agent-db-call-db.ts";
-import { readAppAgentDbCalls, writeAppAgentDbCalls } from "../agents/agent-db-call-grants.ts";
+import {
+  listAppAgentDbGrantAgentIds,
+  readAppAgentDbCalls,
+  writeAppAgentDbCalls,
+} from "../agents/agent-db-call-grants.ts";
 import { resolveStoredAgentModel } from "../agents/agent-settings.ts";
 import { deleteOwnedAgent, runAgentStore } from "../agents/agent-stub.ts";
 import { STORE_SCHEMA } from "../agents/agent-store.ts";
@@ -64,7 +68,9 @@ export async function applyAppDatabaseProposal(
 
   if (proposal.agentId) {
     const focus = await readAppFocus(env, appId);
-    const checked = focus?.agentsConfigured ? focus.agentIds : [];
+    const checked = focus?.agentsConfigured
+      ? [...new Set([...focus.agentIds, ...focus.databaseAgentIds])]
+      : [];
     if (!checked.includes(proposal.agentId)) {
       return { error: "That agent is not checked on this app." };
     }
@@ -87,9 +93,11 @@ async function checkedAgentsWithCalls(
   appId: string,
 ): Promise<{ id: string; name: string }[]> {
   const focus = await readAppFocus(env, appId);
-  if (!focus?.agentsConfigured || focus.agentIds.length === 0) return [];
+  if (!focus?.agentsConfigured) return [];
+  const agentIds = [...new Set([...focus.agentIds, ...focus.databaseAgentIds])];
+  if (agentIds.length === 0) return [];
   const out: { id: string; name: string }[] = [];
-  for (const agentId of focus.agentIds) {
+  for (const agentId of agentIds) {
     const agent = await getAgentForOwner(env, ownerId, agentId);
     if (!agent) continue;
     const calls = await readAgentDbCalls(env, agentId);
@@ -217,18 +225,24 @@ async function readProvision(env: Env, appId: string, messageId: string): Promis
   return row?.agent_id ?? null;
 }
 
+/** Grants database calls on Confirm. Does not grant a plain-language turn. */
 async function ensureChecked(env: Env, appId: string, agentId: string, callNames: string[]): Promise<void> {
   const focus = await readAppFocus(env, appId);
-  const ids = focus?.agentsConfigured ? [...focus.agentIds] : [];
-  const nextIds = ids.includes(agentId) ? ids : [...ids, agentId];
-  if (!ids.includes(agentId)) await writeAppAgents(env, appId, nextIds);
-  const granted = await readAppAgentDbCalls(env, appId, nextIds);
+  const plainIds = focus?.agentsConfigured ? [...focus.agentIds] : [];
+  await writeAppAgents(env, appId, plainIds);
+  const existingDb = focus?.agentsConfigured
+    ? focus.databaseAgentIds.length > 0
+      ? focus.databaseAgentIds
+      : await listAppAgentDbGrantAgentIds(env, appId)
+    : [];
+  const allIds = [...new Set([...plainIds, ...existingDb, agentId])];
+  const granted = await readAppAgentDbCalls(env, appId, allIds);
   const merged = new Set(granted.get(agentId) ?? []);
   for (const name of callNames) merged.add(name);
   await writeAppAgentDbCalls(
     env,
     appId,
-    nextIds.map((id) => ({
+    allIds.map((id) => ({
       agentId: id,
       calls: id === agentId ? [...merged].sort() : (granted.get(id) ?? []),
     })),

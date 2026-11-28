@@ -1,5 +1,9 @@
-import { Center, Code, Stack, Text, Title } from "@mantine/core";
+import { Box, Stack, Title } from "@mantine/core";
+import { IconActivity, IconLayout, IconRobot, IconRoute, IconSettings, IconTool } from "@tabler/icons-react";
 import { useExtension } from "../extension";
+import { followSectionLink } from "../navigation";
+import type { AppSection } from "../sections";
+import { HOME_SECTION, homeSections } from "./home-widgets";
 
 function welcomeName(name: string): string {
   const first = name.trim().split(/\s+/)[0] ?? "";
@@ -7,32 +11,47 @@ function welcomeName(name: string): string {
   return first;
 }
 
-export function WelcomePage({ name }: { name: string }) {
+const SECTION_ICON = {
+  apps: IconLayout,
+  agents: IconRobot,
+  tools: IconTool,
+  workflows: IconRoute,
+  activities: IconActivity,
+  settings: IconSettings,
+} as const;
+
+export function WelcomePage({ name, sections }: { name: string; sections: AppSection[] }) {
   const extension = useExtension();
   const who = welcomeName(name);
+  const open = homeSections(sections);
+
   return (
-    <Center className="intx-welcome">
-      <Stack align="center" gap="lg" maw={460} px="md">
+    <Box className={open.length === 0 ? "intx-welcome intx-welcome--solo" : "intx-welcome"}>
+      <Stack align="center" gap="lg" className="intx-welcome-stack">
         {extension.active ? null : <WelcomeArt />}
-        <Stack align="center" gap={6}>
-          <Title order={1} ta="center" fw={700}>
-            {who ? `Welcome, ${who}` : "Welcome"}
-          </Title>
-          <Text c="dimmed" ta="center" size="lg">
-            The sections you can open are in the header, and in the menu on a small screen.
-          </Text>
-          <Text c="dimmed" ta="center" size="sm" maw={420}>
-            Claude, ChatGPT, and Cursor connect at this deployment's /mcp address. They send you to Google, you
-            approve that client, and they can call the tools and agents you have exposed to MCP.
-          </Text>
-          {extension.active ? null : (
-            <Code block style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
-              {`${window.location.origin}/mcp`}
-            </Code>
-          )}
-        </Stack>
+        <Title order={1} ta="center" fw={700}>
+          {who ? `Welcome, ${who}` : "Welcome"}
+        </Title>
+        {open.length > 0 ? (
+          <Box className="intx-home-widgets">
+            {open.map((section) => (
+              <SectionWidget key={section} section={section} />
+            ))}
+          </Box>
+        ) : null}
       </Stack>
-    </Center>
+    </Box>
+  );
+}
+
+function SectionWidget({ section }: { section: AppSection }) {
+  const meta = HOME_SECTION[section];
+  const Icon = SECTION_ICON[section];
+  return (
+    <a className="intx-home-widget" href={meta.href} onClick={followSectionLink}>
+      <Icon size={28} stroke={1.5} />
+      <span>{meta.label}</span>
+    </a>
   );
 }
 

@@ -34,7 +34,6 @@ type AppSummary = {
   updatedAt: string;
   folder?: string;
   starred?: boolean;
-  kind: "code" | "record";
   role: "owner" | "member";
 };
 
@@ -54,11 +53,7 @@ function messageWithPick(content: string, picked: PagePick | null, source: strin
 }
 
 function sortApps(items: AppSummary[]): AppSummary[] {
-  return [...items].sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === "code" ? 1 : -1;
-    if (a.kind === "code") return a.name.localeCompare(b.name);
-    return a.createdAt.localeCompare(b.createdAt);
-  });
+  return [...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 type AppRecord = AppSummary & {
@@ -84,7 +79,7 @@ type ToolChoice = { key: string; name: string; description: string; selected: bo
 type AgentChoice = {
   id: string;
   name: string;
-  selected: boolean;
+  plainLanguage: boolean;
   shared: boolean;
   calls: { name: string; selected: boolean }[];
 };
@@ -98,13 +93,40 @@ function agentGrant(agent: AgentChoice): AgentGrant {
     id: agent.id,
     name: agent.name,
     description: agent.shared ? "Shared" : "",
-    selected: agent.selected,
+    plainLanguage: agent.plainLanguage,
     calls: agent.calls ?? [],
   };
 }
 
 function loadTools(appId: string): Promise<AppPick[]> {
   return api<{ tools: ToolChoice[] }>(`/api/apps/${appId}/tools`).then((body) => body.tools.map(toolPick));
+}
+
+function loadAppWorkflows(appId: string): Promise<AppPick[]> {
+  return api<{ workflows: { id: string; name: string; description: string; selected: boolean }[] }>(
+    `/api/apps/${appId}/workflows`,
+  ).then((body) =>
+    body.workflows.map((workflow) => ({
+      id: workflow.id,
+      name: workflow.name,
+      description: workflow.description,
+      selected: workflow.selected,
+    })),
+  );
+}
+
+function saveAppWorkflows(appId: string, ids: string[]): Promise<AppPick[]> {
+  return api<{ workflows: { id: string; name: string; description: string; selected: boolean }[] }>(
+    `/api/apps/${appId}/workflows`,
+    { method: "PUT", body: JSON.stringify({ ids }) },
+  ).then((body) =>
+    body.workflows.map((workflow) => ({
+      id: workflow.id,
+      name: workflow.name,
+      description: workflow.description,
+      selected: workflow.selected,
+    })),
+  );
 }
 
 function saveTools(appId: string, ids: string[]): Promise<AppPick[]> {
@@ -172,6 +194,7 @@ export function AppsPage({
   const recordsRef = useRef(recordsById);
   const pagePickRef = useRef(pagePick);
   const pickingRef = useRef(picking);
+  const resumeOnOpen = useRef(true);
   selectedIdRef.current = selectedId;
   messagesRef.current = messagesById;
   recordsRef.current = recordsById;
@@ -190,7 +213,22 @@ export function AppsPage({
   }
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      resumeOnOpen.current = true;
+      return;
+    }
+    if (resumeOnOpen.current) {
+      resumeOnOpen.current = false;
+      const fromUrl = appIdFromUrl();
+      if (fromUrl && fromUrl !== selectedId) {
+        setSelectedId(fromUrl);
+        setStageView("preview");
+        setPicking(false);
+        setPagePick(null);
+        setError(null);
+        return;
+      }
+    }
     setAppInUrl(selectedId);
   }, [active, selectedId]);
 
@@ -539,13 +577,11 @@ export function AppsPage({
 
   const record = selectedId ? (recordsById[selectedId] ?? null) : null;
   const summary = selectedId ? apps.find((item) => item.id === selectedId) : undefined;
-  const kind = record?.kind ?? summary?.kind;
   const role = record?.role ?? summary?.role;
-  const configureBuiltIn = admin && kind === "code";
-  const showAside = (editing && kind === "record" && role === "owner") || configureBuiltIn;
+  const showAside = editing && role === "owner";
   const editingLocked = record?.editingLocked === true;
-  const canEditSource = kind === "record" && role === "owner" && !editingLocked;
-  const showBuildTabs = kind !== "code" && !editingLocked;
+  const canEditSource = role === "owner" && !editingLocked;
+  const showBuildTabs = !editingLocked;
   const versions = selectedId ? (versionsById[selectedId] ?? []) : [];
   const currentVersion = versions.find((version) => version.current);
   const headIsLatest = !currentVersion || currentVersion.id === versions[versions.length - 1]?.id;
@@ -580,7 +616,7 @@ export function AppsPage({
             showAside ? (
             <Tabs
               key={`${selectedId}:${editingLocked ? "locked" : "open"}`}
-              defaultValue={kind === "code" ? "tools" : editingLocked ? "settings" : "build"}
+              defaultValue={editingLocked ? "settings" : "build"}
               keepMounted
               keepMountedMode="display-none"
               className="intx-interface-tabs"
@@ -591,7 +627,8 @@ export function AppsPage({
                   {showBuildTabs ? <Tabs.Tab value="history">History</Tabs.Tab> : null}
                   <Tabs.Tab value="tools">Tools</Tabs.Tab>
                   <Tabs.Tab value="agents">Agents</Tabs.Tab>
-                  {kind === "code" ? null : <Tabs.Tab value="settings">Settings</Tabs.Tab>}
+                  <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
+                  <Tabs.Tab value="settings">Settings</Tabs.Tab>
                 </Tabs.List>
                 <ActionIcon
                   variant="subtle"
@@ -669,14 +706,27 @@ export function AppsPage({
                   hint={
                     editingLocked
                       ? "Editing is locked. Agents stay as they are until you turn Editing locked off in Settings."
-                      : "Checked agents can be asked in plain language. Nested database calls can be called with intx.callAgentDb. Checking an agent selects all of its calls."
+                      : "Open an agent and choose each way to call it. Plain language uses intx.callAgent. Each database call uses intx.callAgentDb on its own."
                   }
                   empty="No agents are open to you."
                   disabled={editingLocked}
                   onError={setError}
                 />
               </Tabs.Panel>
-              {kind === "code" ? null : (
+              <Tabs.Panel value="workflows" className="intx-interface-tab">
+                <AppPickList
+                  load={() => loadAppWorkflows(selectedId)}
+                  save={(ids) => saveAppWorkflows(selectedId, ids)}
+                  hint={
+                    editingLocked
+                      ? "Editing is locked. Workflows stay as they are until you turn Editing locked off in Settings."
+                      : "A checked workflow can be started with intx.callWorkflow. The page waits a short time, then receives the job id when the job is still running."
+                  }
+                  empty="No workflows are enabled."
+                  disabled={editingLocked}
+                  onError={setError}
+                />
+              </Tabs.Panel>
               <Tabs.Panel value="settings" className="intx-interface-tab">
                 <AppSettings
                   key={selectedId}
@@ -703,7 +753,6 @@ export function AppsPage({
                   onDelete={() => onDelete(selectedId)}
                 />
               </Tabs.Panel>
-              )}
             </Tabs>
             ) : undefined
           }
@@ -781,11 +830,9 @@ export function AppsPage({
               <EmptyBody
                 picture="interface"
                 sentence={
-                  kind === "code"
-                    ? "This page ships with the deployment."
-                    : canEditSource
-                      ? "The page appears here after the first reply, or write the source."
-                      : "The page appears here after the first reply."
+                  canEditSource
+                    ? "The page appears here after the first reply, or write the source."
+                    : "The page appears here after the first reply."
                 }
               />
             )}

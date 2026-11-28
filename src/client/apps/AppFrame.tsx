@@ -158,6 +158,7 @@ export function AppFrame({
               name: call.name,
               args: call.args,
               agentId: call.agentId,
+              workflowId: call.workflowId,
               input: call.input,
             };
       void api<{ result: string }>(path, {

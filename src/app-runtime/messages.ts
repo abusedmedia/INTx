@@ -7,15 +7,22 @@ export const MAX_INTERFACE_FRAME_HEIGHT = 8000;
 export const INTX_CALL_TOOL = "tool";
 export const INTX_CALL_AGENT = "agent";
 export const INTX_CALL_AGENT_DB = "agent-db";
+export const INTX_CALL_WORKFLOW = "workflow";
 export const INTX_CALL_ACTIVITY = "activity";
 
 export type InterfaceCallMessage = {
   type: typeof INTX_CALL;
   id: string;
-  kind: typeof INTX_CALL_TOOL | typeof INTX_CALL_AGENT | typeof INTX_CALL_AGENT_DB | typeof INTX_CALL_ACTIVITY;
+  kind:
+    | typeof INTX_CALL_TOOL
+    | typeof INTX_CALL_AGENT
+    | typeof INTX_CALL_AGENT_DB
+    | typeof INTX_CALL_WORKFLOW
+    | typeof INTX_CALL_ACTIVITY;
   name?: string;
   args?: Record<string, unknown>;
   agentId?: string;
+  workflowId?: string;
   input?: string;
 };
 
@@ -42,6 +49,7 @@ export function isInterfaceCallMessage(value: unknown): value is InterfaceCallMe
     (data.kind === INTX_CALL_TOOL ||
       data.kind === INTX_CALL_AGENT ||
       data.kind === INTX_CALL_AGENT_DB ||
+      data.kind === INTX_CALL_WORKFLOW ||
       data.kind === INTX_CALL_ACTIVITY)
   );
 }

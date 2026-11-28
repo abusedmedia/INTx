@@ -1,9 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import { createMcpHandler } from "agents/mcp/server";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getSessionUser, type AppEnv } from "../auth/auth";
-import { callMcpTool, listMcpAgents } from "./mcp-call";
+import { callMcpTool, listMcpAgents, listMcpWorkflows } from "./mcp-call";
 import { registerAppBuilderTools } from "./mcp-app-builder";
 import { buildMcpCatalog, zodParameters, type McpAgentRow, type McpToolView } from "./mcp-catalog";
 import { consentPage, continuePage, messagePage } from "./mcp-page";
@@ -185,7 +186,10 @@ function addTool(server: McpServer, env: Env, userId: string, tool: McpToolView)
     {
       title: tool.title,
       description: tool.description,
-      inputSchema: zodParameters(tool.parameters),
+      inputSchema:
+        tool.call.kind === "workflow" && Object.keys(tool.parameters.properties).length === 0
+          ? z.object({}).catchall(z.any())
+          : zodParameters(tool.parameters),
     },
     async (args) => {
       try {
@@ -200,7 +204,11 @@ function addTool(server: McpServer, env: Env, userId: string, tool: McpToolView)
 }
 
 async function loadCatalog(env: Env, userId: string) {
-  const [tools, agents] = await Promise.all([listMcpTools(env), listMcpAgents(env, userId)]);
+  const [tools, agents, workflows] = await Promise.all([
+    listMcpTools(env),
+    listMcpAgents(env, userId),
+    listMcpWorkflows(env, userId),
+  ]);
   return buildMcpCatalog(
     tools.map((tool) => ({
       key: tool.key,
@@ -210,6 +218,7 @@ async function loadCatalog(env: Env, userId: string) {
       mcpEnabled: true,
     })),
     agents.map(agentSource),
+    workflows,
   );
 }
 

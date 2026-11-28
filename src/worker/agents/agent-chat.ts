@@ -187,6 +187,12 @@ export function readChatRow(sql: StoreSql, id: string): AgentChatRow | null {
   return readRow(row)[0] ?? null;
 }
 
+/** Marks the legacy D1 copy done without reading it. A personal chat starts empty. */
+export function skipLegacyChatImport(sql: StoreSql): void {
+  ensureChatSchema(sql);
+  markChatImported(sql);
+}
+
 function markChatImported(sql: StoreSql): void {
   sql
     .exec(

@@ -4,11 +4,12 @@ import {
   placementFromRow,
   type SidebarPlacement,
 } from "../shell/sidebar-placement.ts";
+import { agentSharing, type AgentSharing } from "./agent-sharing.ts";
 import { DEFAULT_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
 export { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
-const AGENT_COLUMNS = "name, instructions, provider, model, folder, starred, created_at";
+const AGENT_COLUMNS = "name, instructions, provider, model, folder, starred, sharing, created_at";
 
 export type AgentRow = {
   id: string;
@@ -18,6 +19,7 @@ export type AgentRow = {
   model: string;
   folder: string;
   starred: boolean;
+  sharing: AgentSharing;
   created_at: string;
 };
 
@@ -32,10 +34,11 @@ export function toAgentView<T extends AgentRow>(agent: T): T {
 }
 
 function agentFromRow(
-  row: Omit<AgentRow, "folder" | "starred"> & {
+  row: Omit<AgentRow, "folder" | "starred" | "sharing"> & {
     owner_id?: string;
     folder?: string | null;
     starred?: number | boolean | null;
+    sharing?: string | null;
   },
 ): AgentRow {
   const placement = placementFromRow({
@@ -50,6 +53,7 @@ function agentFromRow(
     model: row.model,
     folder: placement.folder,
     starred: placement.starred,
+    sharing: agentSharing(row.sharing),
     created_at: row.created_at,
   };
 }
@@ -80,7 +84,7 @@ type ListedAgentRow = AgentRow & {
 
 export async function listAgentsForUser(env: Env, userId: string): Promise<VisibleAgent[]> {
   const result = await env.DB.prepare(
-    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.folder, a.starred, a.created_at,
+    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.folder, a.starred, a.sharing, a.created_at,
             COALESCE(t.schedule_enabled, 0) AS schedule_enabled,
             COALESCE(t.api_enabled, 0) AS api_enabled,
             COALESCE(t.webhook_enabled, 0) AS webhook_enabled,
@@ -160,12 +164,12 @@ export async function createAgent(
   const id = crypto.randomUUID();
   const created_at = new Date().toISOString();
   await env.DB.prepare(
-    `INSERT INTO agents (id, owner_id, name, instructions, provider, model, folder, starred, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, '', 0, ?)`,
+    `INSERT INTO agents (id, owner_id, name, instructions, provider, model, folder, starred, sharing, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, '', 0, 'shared', ?)`,
   )
     .bind(id, ownerId, name, instructions, provider, model, created_at)
     .run();
-  return { id, name, instructions, provider, model, folder: "", starred: false, created_at };
+  return { id, name, instructions, provider, model, folder: "", starred: false, sharing: "shared", created_at };
 }
 
 export async function getAgentById(
@@ -205,6 +209,7 @@ export async function updateAgentForOwner(
     model?: string;
     folder?: unknown;
     starred?: unknown;
+    sharing?: AgentSharing;
   },
 ): Promise<AgentRow | { error: string } | null> {
   const agent = await getAgentForOwner(env, ownerId, agentId);
@@ -214,6 +219,7 @@ export async function updateAgentForOwner(
   const instructions = patch.instructions ?? agent.instructions;
   const provider = patch.provider ?? agent.provider;
   const model = patch.model ?? agent.model;
+  const sharing = patch.sharing ?? agent.sharing;
   const placement = applySidebarPlacement(
     { folder: agent.folder, starred: agent.starred },
     {
@@ -225,16 +231,77 @@ export async function updateAgentForOwner(
 
   await env.DB.prepare(
     `UPDATE agents
-     SET name = ?, instructions = ?, provider = ?, model = ?, folder = ?, starred = ?
+     SET name = ?, instructions = ?, provider = ?, model = ?, folder = ?, starred = ?, sharing = ?
      WHERE id = ? AND owner_id = ?`,
   )
-    .bind(name, instructions, provider, model, placement.folder, placement.starred ? 1 : 0, agentId, ownerId)
+    .bind(
+      name,
+      instructions,
+      provider,
+      model,
+      placement.folder,
+      placement.starred ? 1 : 0,
+      sharing,
+      agentId,
+      ownerId,
+    )
     .run();
 
-  return { ...agent, name, instructions, provider, model, folder: placement.folder, starred: placement.starred };
+  return {
+    ...agent,
+    name,
+    instructions,
+    provider,
+    model,
+    folder: placement.folder,
+    starred: placement.starred,
+    sharing,
+  };
 }
 
 export type { SidebarPlacement };
+
+export async function readAgentSharing(env: Env, agentId: string): Promise<AgentSharing> {
+  const row = await env.DB.prepare("SELECT sharing FROM agents WHERE id = ?")
+    .bind(agentId)
+    .first<{ sharing: string | null }>();
+  return agentSharing(row?.sharing);
+}
+
+export async function rememberAgentStore(env: Env, agentId: string, userId: string): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO agent_stores (agent_id, user_id, created_at) VALUES (?, ?, ?)
+     ON CONFLICT(agent_id, user_id) DO NOTHING`,
+  )
+    .bind(agentId, userId, new Date().toISOString())
+    .run();
+}
+
+export async function listAgentStoreUsers(env: Env, agentId: string): Promise<string[]> {
+  const result = await env.DB.prepare("SELECT user_id FROM agent_stores WHERE agent_id = ?")
+    .bind(agentId)
+    .all<{ user_id: string }>();
+  return result.results.map((row) => row.user_id);
+}
+
+export async function listAgentStoresForUser(
+  env: Env,
+  userId: string,
+): Promise<{ agentId: string; ownerId: string }[]> {
+  const result = await env.DB.prepare(
+    `SELECT s.agent_id, a.owner_id
+     FROM agent_stores s
+     JOIN agents a ON a.id = s.agent_id
+     WHERE s.user_id = ?`,
+  )
+    .bind(userId)
+    .all<{ agent_id: string; owner_id: string }>();
+  return result.results.map((row) => ({ agentId: row.agent_id, ownerId: row.owner_id }));
+}
+
+export async function deleteAgentStoresForUser(env: Env, userId: string): Promise<void> {
+  await env.DB.prepare("DELETE FROM agent_stores WHERE user_id = ?").bind(userId).run();
+}
 
 export async function deleteAgentForOwner(
   env: Env,
@@ -257,7 +324,9 @@ export async function deleteAgentForOwner(
     env.DB.prepare("DELETE FROM agent_agent_db_calls WHERE callee_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_agents WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_agents WHERE callee_id = ?").bind(agentId),
+    env.DB.prepare("DELETE FROM agent_workflows WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM group_agents WHERE agent_id = ?").bind(agentId),
+    env.DB.prepare("DELETE FROM agent_stores WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM app_agent_db_calls WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM app_agents WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agent_records WHERE agent_id = ?").bind(agentId),

@@ -21,8 +21,8 @@ test("a section click stays on the extension panel", () => {
     "/panel.html#/apps",
   );
   assert.equal(
-    extensionSectionTarget("/panel.html", "", "#/agents?a=agent-1", "/admin"),
-    "/panel.html#/admin",
+    extensionSectionTarget("/panel.html", "", "#/agents?a=agent-1", "/settings"),
+    "/panel.html#/settings",
   );
 });
 

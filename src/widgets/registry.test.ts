@@ -129,11 +129,7 @@ test("accepts an app widget only for an allowed id", () => {
   assert.equal(acceptWidgetReply(json), null);
   assert.equal(acceptWidgetReply(json, new Set([INTERFACE_ID])), json);
   assert.equal(acceptWidgetReply('{"type":"app","content":"Invoice"}'), null);
-  assert.equal(
-    acceptWidgetReply('{"type":"app","content":"welcome"}', new Set(["welcome"])),
-    '{"type":"app","content":"welcome"}',
-  );
-  assert.equal(acceptWidgetReply('{"type":"app","content":"welcome"}'), null);
+  assert.equal(acceptWidgetReply('{"type":"app","content":"welcome"}', new Set(["welcome"])), null);
   assert.deepEqual(readWidgetReply(json), { type: "app", content: INTERFACE_ID });
   assert.equal(replyPlainText(json), INTERFACE_ID);
 });

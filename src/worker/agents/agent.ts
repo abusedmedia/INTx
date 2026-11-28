@@ -4,6 +4,7 @@ import {
   clearChatRows,
   dropChatFrom,
   ensureChatSchema,
+  skipLegacyChatImport,
   insertChatRows,
   listChatPage,
   listChatRows,
@@ -23,6 +24,8 @@ import {
 } from "./agent-documents.ts";
 import { parseAgentObjectName } from "./agent-name";
 import {
+  applyMissingSchema,
+  ownedCreateStatements,
   readOwnedSchema,
   readOwnedTables,
   runOwnedQuery,
@@ -31,11 +34,17 @@ import {
   type AgentSqlValue,
   type OwnedTable,
   type StoreKind,
+  type StoreSql,
 } from "./agent-store";
 import { adoptLegacyChat } from "../chat/chat-store";
 import { cutAtUserMessage } from "../chat/edit-message.ts";
 import { openTurn, recordTurnInput, saveTurnResult, type TurnRequest, type TurnStart } from "./agent-turn";
 import { isCron } from "../triggers/cron";
+
+function skipSharedHistory(name: string, sql: StoreSql): void {
+  const parsed = parseAgentObjectName(name);
+  if (parsed && parsed.userId !== parsed.ownerId) skipLegacyChatImport(sql);
+}
 
 export type AgentState = {
   runningRunId: string | null;
@@ -51,12 +60,14 @@ export class PlatformAgent extends Agent<Env, AgentState> {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       ensureChatSchema(this.ctx.storage.sql);
+      skipSharedHistory(this.name, this.ctx.storage.sql);
     });
   }
 
   async beginTurn(request: TurnRequest): Promise<TurnStart> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return { started: false, runId: "", reason: "Agent not found." };
+    skipSharedHistory(this.name, this.ctx.storage.sql);
     await this.releaseIfFinished();
     if (this.state.runningRunId) {
       return {
@@ -161,6 +172,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
   async listChat(): Promise<AgentChatRow[]> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return [];
+    skipSharedHistory(this.name, this.ctx.storage.sql);
     await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
     return listChatRows(this.ctx.storage.sql);
   }
@@ -171,6 +183,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
   }): Promise<{ rows: AgentChatRow[]; hasMore: boolean } | { error: string }> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return { rows: [], hasMore: false };
+    skipSharedHistory(this.name, this.ctx.storage.sql);
     await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
     return listChatPage(this.ctx.storage.sql, options);
   }
@@ -178,6 +191,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
   async appendChat(row: AgentChatRow): Promise<void> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return;
+    skipSharedHistory(this.name, this.ctx.storage.sql);
     await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
     insertChatRows(this.ctx.storage.sql, [row]);
   }
@@ -185,6 +199,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
   async writeChat(rows: AgentChatRow[]): Promise<void> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return;
+    skipSharedHistory(this.name, this.ctx.storage.sql);
     await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
     insertChatRows(this.ctx.storage.sql, rows);
   }
@@ -192,6 +207,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
   async hasChat(id: string): Promise<boolean> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return false;
+    skipSharedHistory(this.name, this.ctx.storage.sql);
     await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
     return chatHasId(this.ctx.storage.sql, id);
   }
@@ -199,6 +215,7 @@ export class PlatformAgent extends Agent<Env, AgentState> {
   async readChat(id: string): Promise<AgentChatRow | null> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return null;
+    skipSharedHistory(this.name, this.ctx.storage.sql);
     await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
     return readChatRow(this.ctx.storage.sql, id);
   }
@@ -207,12 +224,8 @@ export class PlatformAgent extends Agent<Env, AgentState> {
   async clearChat(): Promise<boolean> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return false;
-    const running = await this.env.DB.prepare(
-      "SELECT 1 AS found FROM runs WHERE agent_id = ? AND status = 'running'",
-    )
-      .bind(parsed.agentId)
-      .first<{ found: number }>();
-    if (running) return false;
+    await this.releaseIfFinished();
+    if (this.state.runningRunId) return false;
     clearChatRows(this.ctx.storage.sql);
     return true;
   }
@@ -229,6 +242,14 @@ export class PlatformAgent extends Agent<Env, AgentState> {
 
   async readStoreSchema(): Promise<string> {
     return readOwnedSchema(this.ctx.storage.sql);
+  }
+
+  async readStoreCreates(): Promise<string[]> {
+    return ownedCreateStatements(this.ctx.storage.sql);
+  }
+
+  async applyMissingSchema(statements: string[]): Promise<void> {
+    applyMissingSchema(this.ctx.storage.sql, statements);
   }
 
   async readStoreTables(): Promise<OwnedTable[]> {

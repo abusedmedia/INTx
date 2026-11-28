@@ -3,6 +3,7 @@ import { listActivityAgents, listActivityLaunchers, listActivityOwners, readActi
 import { appActivityScope, listAppActivity, listAppActivityOwners, readAppActivity } from "./app-accesses-db";
 import { parseActivityQuery } from "./activities";
 import { enabledToolKeys, listToolActivity, readToolActivity } from "./tool-runs-db";
+import { activityOwnerId, listWorkflowActivity, readWorkflowActivity } from "../workflows/activity";
 import { userIsAdmin, type AppEnv } from "../auth/auth";
 
 /** Admins may filter by any owner. Everyone else is locked to their own agents. */
@@ -47,6 +48,20 @@ export function mountActivityRoutes(app: Hono<AppEnv>): void {
     if (!(await enabledToolKeys(c.env)).has(toolKey)) return c.json({ error: "Tool not found." }, 404);
     const detail = await readToolActivity(c.env, toolKey);
     if (!detail) return c.json({ error: "Tool not found." }, 404);
+    return c.json(detail);
+  });
+
+  app.get("/api/activities/workflows", async (c) => {
+    const user = c.get("user");
+    const { admin, ownerId } = activityOwnerId(c.env, user, c.req.query("owner") ?? "all");
+    return c.json(await listWorkflowActivity(c.env, ownerId, admin));
+  });
+
+  app.get("/api/activities/workflows/:workflowId", async (c) => {
+    const user = c.get("user");
+    const { ownerId } = activityOwnerId(c.env, user, c.req.query("owner") ?? "all");
+    const detail = await readWorkflowActivity(c.env, c.req.param("workflowId"), ownerId);
+    if (!detail) return c.json({ error: "Workflow not found." }, 404);
     return c.json(detail);
   });
 

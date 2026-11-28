@@ -1,9 +1,11 @@
 import { Alert, Button, Center, Container, Loader, Paper, Stack, Text, Title } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { useExtension } from "./extension";
+import { useBranding } from "./theme/AccentProvider";
 
 export function SignIn() {
   const extension = useExtension();
+  const { companyName, companyLogo } = useBranding();
   const params = new URLSearchParams(window.location.search);
   const error = params.get("error");
   const [allowSignup, setAllowSignup] = useState<boolean | undefined>(undefined);
@@ -28,6 +30,12 @@ export function SignIn() {
     };
   }, []);
 
+  const brand = companyLogo ? (
+    <img className="intx-brand-logo" src={companyLogo} alt={companyName} />
+  ) : (
+    <Text className="intx-brand">{companyName}</Text>
+  );
+
   if (allowSignup === undefined) {
     return (
       <Center mih="100vh" className="intx-signin-page">
@@ -42,7 +50,7 @@ export function SignIn() {
         <Container size="sm">
           <Paper p="xl" radius="md" withBorder shadow="xs">
             <Stack gap="md">
-              <Text className="intx-brand">INTx</Text>
+              {brand}
               <Title order={1}>Private tool</Title>
               <Text c="dimmed">This is a private tool. Sign-in is not open on this deployment.</Text>
             </Stack>
@@ -57,7 +65,7 @@ export function SignIn() {
       <Container size="sm">
         <Paper p="xl" radius="md" withBorder shadow="xs">
           <Stack gap="md">
-            <Text className="intx-brand">INTx</Text>
+            {brand}
             <Title order={1}>Agents on your Cloudflare account</Title>
             <Text c="dimmed">Sign in with Google. Create agents in the sidebar and chat with each one.</Text>
             {error ? (

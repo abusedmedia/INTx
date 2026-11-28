@@ -1,3 +1,5 @@
+import type { SidebarOrderEntry } from "../../sidebar-order.ts";
+
 export type SidebarItem = {
   name: string;
   createdAt: string;
@@ -80,6 +82,65 @@ export function sidebarSections<T extends SidebarItem>(
   }));
   const groups = sidebarGroups(rest, "", fallback);
   return { starred, folders, groups };
+}
+
+export type PinnedSidebarNode<T extends SidebarItem> =
+  | { t: "item"; id: string; item: T }
+  | { t: "folder"; name: string; items: T[] };
+
+export type OrderedSidebar<T extends SidebarItem> = {
+  pinned: PinnedSidebarNode<T>[];
+  auto: SidebarSections<T>;
+};
+
+/**
+ * Pinned rows keep the saved order and leave the automatic zones.
+ * A folder pin takes the unpinned items in that folder. An unknown id is skipped.
+ * Rows that the name filter hides stay out of both zones until the filter is cleared.
+ */
+export function applySidebarOrder<T extends SidebarItem>(
+  items: readonly T[],
+  query: string,
+  fallback: readonly SidebarGroupDef<T>[],
+  entries: readonly SidebarOrderEntry[],
+  idOf: (item: T) => string,
+): OrderedSidebar<T> {
+  const filtered = sidebarItems(items, query);
+  const byId = new Map(filtered.map((item) => [idOf(item), item]));
+  const claimed = new Set<string>();
+  const pinned: PinnedSidebarNode<T>[] = [];
+  for (const entry of entries) {
+    if (entry.t === "item") {
+      const item = byId.get(entry.id);
+      if (!item || claimed.has(entry.id)) continue;
+      claimed.add(entry.id);
+      pinned.push({ t: "item", id: entry.id, item });
+      continue;
+    }
+    const members = filtered.filter(
+      (item) => !item.starred && folderName(item) === entry.name && !claimed.has(idOf(item)),
+    );
+    if (members.length === 0) continue;
+    for (const item of members) claimed.add(idOf(item));
+    pinned.push({ t: "folder", name: entry.name, items: members });
+  }
+  const rest = filtered.filter((item) => !claimed.has(idOf(item)));
+  return { pinned, auto: sidebarSections(rest, "", fallback) };
+}
+
+/** Entries that still resolve to a visible row. The next save stores this list. */
+export function retainedSidebarOrder<T extends SidebarItem>(
+  entries: readonly SidebarOrderEntry[],
+  items: readonly T[],
+  idOf: (item: T) => string,
+): SidebarOrderEntry[] {
+  const view = applySidebarOrder(items, "", [{ id: "", label: "", match: () => true }], entries, idOf);
+  return view.pinned.map((node) => (node.t === "item" ? { t: "item", id: node.id } : { t: "folder", name: node.name }));
+}
+
+export function countOrderedSidebar<T extends SidebarItem>(view: OrderedSidebar<T>): number {
+  const pinned = view.pinned.reduce((total, node) => total + (node.t === "item" ? 1 : node.items.length), 0);
+  return pinned + countSidebarSections(view.auto);
 }
 
 /** Distinct folder names among the given items, for the Settings picker. */

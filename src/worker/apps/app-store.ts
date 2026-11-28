@@ -81,11 +81,8 @@ export async function runStore(
   throw new Error('Use action "read" or "write".');
 }
 
-export async function listStoreRecords(
-  env: Env,
-  codeApps: { id: string; name: string }[],
-): Promise<StoreRecordRow[]> {
-  const interfaces = await listInterfaceRows(env, codeApps);
+export async function listStoreRecords(env: Env): Promise<StoreRecordRow[]> {
+  const interfaces = await listInterfaceRows(env);
   return interfaces.sort((a, b) => {
     if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
     return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
@@ -137,16 +134,11 @@ type InterfaceListRow = {
   user_email: string | null;
 };
 
-export function visibleAppRecords(
-  rows: InterfaceListRow[],
-  codeApps: { id: string; name: string }[],
-): StoreRecordRow[] {
-  const codeNames = new Map(codeApps.map((app) => [app.id, app.name]));
+export function visibleAppRecords(rows: InterfaceListRow[]): StoreRecordRow[] {
   const records: StoreRecordRow[] = [];
   for (const row of rows) {
     const personal = Boolean(row.user_id);
-    const codeName = codeNames.get(row.app_id) ?? "";
-    const name = row.app_name || codeName;
+    const name = row.app_name ?? "";
     if (personal) {
       if (!name) continue;
       records.push({
@@ -172,24 +164,12 @@ export function visibleAppRecords(
         value: row.value,
         scope: "app",
       });
-      continue;
     }
-    if (!codeName) continue;
-    records.push({
-      id: row.app_id,
-      kind: "app",
-      name: codeName,
-      ownerEmail: "",
-      createdAt: row.created_at || row.updated_at,
-      updatedAt: row.updated_at,
-      value: row.value,
-      scope: "app",
-    });
   }
   return records;
 }
 
-async function listInterfaceRows(env: Env, codeApps: { id: string; name: string }[]): Promise<StoreRecordRow[]> {
+async function listInterfaceRows(env: Env): Promise<StoreRecordRow[]> {
   const result = await env.DB.prepare(
     `SELECT r.app_id, r.user_id, r.value, r.created_at, r.updated_at,
             i.name AS app_name, owner.email AS owner_email, person.email AS user_email
@@ -198,5 +178,5 @@ async function listInterfaceRows(env: Env, codeApps: { id: string; name: string 
      LEFT JOIN users owner ON owner.id = i.owner_id
      LEFT JOIN users person ON person.id = r.user_id AND r.user_id != ''`,
   ).all<InterfaceListRow>();
-  return visibleAppRecords(result.results, codeApps);
+  return visibleAppRecords(result.results);
 }

@@ -1,5 +1,6 @@
 import { parseApiResponseSchema, ResponseModelError, type ResponseSchema } from "../../response-model.ts";
 import { getAgentById } from "./agents-db";
+import { storeUserForRun } from "./agent-sharing.ts";
 import { runTurn, deliverWebhook, type AgentRunTrigger } from "./agent-run";
 import { insertDocuments, type DocumentDraft } from "./agent-documents.ts";
 import type { StoreSql } from "./agent-store";
@@ -135,9 +136,10 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
   const reply = replyForTrigger(run.trigger, triggers);
   if ("error" in reply) return { ok: false, error: reply.error };
 
+  const storeUserId = storeUserForRun(agent.sharing, agent.owner_id, run.trigger, run.launcherUserId);
   const history =
     run.trigger === "chat" || run.trigger === "schedule"
-      ? modelMessages(await listChatMessages(env, run.agentId))
+      ? modelMessages(await listChatMessages(env, run.agentId, storeUserId))
       : [];
   const messages = history.length > 0 ? history : [{ role: "user" as const, content: run.input }];
   const writer = createProgressWriter((progress) => writeRunProgress(env, runId, progress));
@@ -157,6 +159,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       visited: run.visited,
       chatUserId: run.trigger === "chat" ? run.launcherUserId || undefined : undefined,
       callUserId: turnCallUserId(run.trigger, run.launcherUserId, agent.owner_id),
+      storeUserId,
       signal: controller.signal,
       onProgress: (progress) => writer.update(progress),
     });
@@ -233,6 +236,10 @@ export async function saveTurnResult(
         thought: outcome.ok ? outcome.thought : "",
       });
     } else {
+      const owner = await getAgentById(env, run.agentId);
+      const personId = owner
+        ? storeUserForRun(owner.sharing, owner.owner_id, run.trigger, run.launcherUserId)
+        : "";
       await appendChatMessage(
         env,
         run.agentId,
@@ -241,6 +248,7 @@ export async function saveTurnResult(
         outcome.ok ? outcome.steps : [],
         outcome.ok ? outcome.thought : "",
         runId,
+        personId,
       );
     }
   }

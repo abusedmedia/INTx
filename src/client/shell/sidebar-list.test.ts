@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applySidebarOrder,
+  countOrderedSidebar,
   countSidebarSections,
+  retainedSidebarOrder,
   sidebarFlat,
   sidebarFolderNames,
   sidebarGroups,
@@ -101,4 +104,101 @@ test("starred items sit above folders, and foldered items leave the fallback gro
   );
   assert.equal(countSidebarSections(sections), 4);
   assert.deepEqual(sidebarFolderNames(listed), ["Ops", "Team"]);
+});
+
+const ordered = [
+  { id: "alpha", name: "Alpha", createdAt: "2026-01-01T00:00:00.000Z", folder: "Ops", starred: false },
+  { id: "beta", name: "Beta", createdAt: "2026-02-01T00:00:00.000Z", folder: "", starred: true },
+  { id: "gamma", name: "Gamma", createdAt: "2026-03-01T00:00:00.000Z", folder: "Ops", starred: false },
+  { id: "delta", name: "Delta", createdAt: "2026-04-01T00:00:00.000Z", folder: "", starred: false, kind: "api" as const },
+];
+
+const flat = [{ id: "", label: "", match: () => true }];
+
+test("an empty pin list keeps the automatic sections", () => {
+  const view = applySidebarOrder(ordered, "", flat, [], (item) => item.id);
+  assert.deepEqual(view.pinned, []);
+  assert.deepEqual(view.auto.starred.map((item) => item.id), ["beta"]);
+  assert.deepEqual(
+    view.auto.folders.map((group) => [group.label, group.items.map((item) => item.id)]),
+    [["Ops", ["alpha", "gamma"]]],
+  );
+  assert.deepEqual(view.auto.groups.map((group) => group.items.map((item) => item.id)), [["delta"]]);
+  assert.equal(countOrderedSidebar(view), 4);
+});
+
+test("a pinned item leaves its automatic zone, including a starred row", () => {
+  const view = applySidebarOrder(ordered, "", flat, [{ t: "item", id: "beta" }], (item) => item.id);
+  assert.deepEqual(
+    view.pinned.map((node) => (node.t === "item" ? node.item.id : node.name)),
+    ["beta"],
+  );
+  assert.deepEqual(view.auto.starred, []);
+  assert.equal(countOrderedSidebar(view), 4);
+});
+
+test("a pinned folder moves that folder, and a pinned member leaves the rest of it", () => {
+  const folder = applySidebarOrder(ordered, "", flat, [{ t: "folder", name: "Ops" }], (item) => item.id);
+  assert.deepEqual(folder.auto.folders, []);
+  assert.deepEqual(
+    folder.pinned.map((node) => (node.t === "folder" ? node.items.map((item) => item.id) : node.id)),
+    [["alpha", "gamma"]],
+  );
+
+  const member = applySidebarOrder(
+    ordered,
+    "",
+    flat,
+    [
+      { t: "item", id: "alpha" },
+      { t: "folder", name: "Ops" },
+    ],
+    (item) => item.id,
+  );
+  assert.deepEqual(
+    member.pinned.map((node) => (node.t === "item" ? node.id : node.items.map((item) => item.id))),
+    ["alpha", ["gamma"]],
+  );
+  assert.deepEqual(member.auto.folders, []);
+});
+
+test("an unknown pin is skipped, a duplicate is not shown twice, and the name filter hides the rest", () => {
+  const view = applySidebarOrder(
+    ordered,
+    "",
+    flat,
+    [
+      { t: "item", id: "missing" },
+      { t: "item", id: "delta" },
+      { t: "item", id: "delta" },
+      { t: "folder", name: "Gone" },
+    ],
+    (item) => item.id,
+  );
+  assert.deepEqual(
+    view.pinned.map((node) => (node.t === "item" ? node.id : node.name)),
+    ["delta"],
+  );
+  assert.deepEqual(view.auto.groups, []);
+  assert.deepEqual(retainedSidebarOrder(view.pinned.map((node) => ({ t: "item" as const, id: node.t === "item" ? node.id : node.name })), ordered, (item) => item.id), [
+    { t: "item", id: "delta" },
+  ]);
+
+  const filtered = applySidebarOrder(ordered, "nomatch", flat, [{ t: "item", id: "beta" }], (item) => item.id);
+  assert.deepEqual(filtered.pinned, []);
+  assert.equal(countOrderedSidebar(filtered), 0);
+});
+
+test("a pinned tool leaves its type group", () => {
+  const view = applySidebarOrder(
+    ordered,
+    "",
+    [
+      { id: "api", label: "APIs", match: (item) => item.kind === "api" },
+      { id: "code", label: "Code", match: (item) => item.kind === "code" },
+    ],
+    [{ t: "item", id: "delta" }],
+    (item) => item.id,
+  );
+  assert.deepEqual(view.auto.groups, []);
 });

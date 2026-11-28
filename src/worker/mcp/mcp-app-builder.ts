@@ -98,7 +98,8 @@ const TOOLS: ToolDef[] = [
         tools: { type: "array", description: "Tool keys from app_read (full list to keep)." },
         agents: {
           type: "array",
-          description: "Objects { id, calls: string[] } for agents and granted database call names.",
+          description:
+            "Objects { id, plainLanguage?: boolean, calls: string[] }. plainLanguage grants a model turn; calls grants database calls. Omit plainLanguage to keep the older true default.",
         },
       },
       required: ["appId"],

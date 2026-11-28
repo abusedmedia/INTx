@@ -3,6 +3,7 @@ import { readUser } from "./users-db";
 import {
   DEFAULT_GROUP_SECTIONS,
   editableSections,
+  normalizeGroupEditing,
   isMainSection,
   MAIN_SECTIONS,
   visibleSections,
@@ -302,7 +303,9 @@ export async function readGroupEditing(env: Env, groupId: string): Promise<MainS
   )
     .bind(groupId)
     .all<{ section: string }>();
-  return result.results.map((row) => row.section).filter(isMainSection);
+  return result.results
+    .map((row) => row.section)
+    .filter((section): section is MainSection => isMainSection(section) && section !== "activities");
 }
 
 export async function replaceGroupSections(
@@ -312,7 +315,7 @@ export async function replaceGroupSections(
   editing: readonly MainSection[],
 ): Promise<void> {
   const now = new Date().toISOString();
-  const editable = new Set(editing);
+  const editable = new Set(normalizeGroupEditing(sections, editing));
   const statements = [env.DB.prepare("DELETE FROM group_sections WHERE group_id = ?").bind(groupId)];
   for (const section of sections) {
     statements.push(

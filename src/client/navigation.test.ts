@@ -19,8 +19,8 @@ test("a modified click is left to the browser", () => {
 test("a section link is a new history entry on this origin", () => {
   assert.equal(nextDocumentUrl("http://localhost/agents?a=1", "/apps"), "/apps");
   assert.equal(nextDocumentUrl("http://localhost/apps?i=page-1", "/agents"), "/agents");
-  assert.equal(nextDocumentUrl("http://localhost/agents", "/admin"), "/admin");
-  assert.equal(nextDocumentUrl("http://localhost/admin", "/"), "/");
+  assert.equal(nextDocumentUrl("http://localhost/agents", "/settings"), "/settings");
+  assert.equal(nextDocumentUrl("http://localhost/settings", "/"), "/");
 });
 
 test("the current section does not add a history entry", () => {

@@ -103,7 +103,6 @@ type AppActivityItem = {
   id: string;
   name: string;
   ownerEmail: string;
-  builtIn: boolean;
   opens: number;
   people: number;
   publicOpens: number;
@@ -112,7 +111,7 @@ type AppActivityItem = {
 type AppCatalog = { owners: ActivityOwner[]; apps: AppActivityItem[] };
 type AppAccess = { id: string; email: string; name: string; source: string; event?: string; createdAt: string };
 type AppDetail = {
-  app: { id: string; name: string; ownerEmail: string; builtIn: boolean };
+  app: { id: string; name: string; ownerEmail: string };
   totals: { opens: number; people: number; publicOpens: number };
   accesses: AppAccess[];
 };
@@ -123,6 +122,32 @@ type ToolDetail = {
   tool: { key: string; name: string };
   totals: { calls: number; errors: number; byTrigger: { trigger: string; calls: number; errors: number }[] };
   runs: ToolRun[];
+};
+
+type WorkflowActivityItem = {
+  id: string;
+  name: string;
+  ownerEmail: string;
+  jobs: number;
+  errors: number;
+  running: boolean;
+  lastAt: string;
+};
+type WorkflowCatalog = { owners: ActivityOwner[]; workflows: WorkflowActivityItem[] };
+type WorkflowJobStep = { id: string; name: string; toolKey: string; status: string; error: string | null; output: unknown };
+type WorkflowJob = {
+  id: string;
+  trigger: string;
+  status: string;
+  error: string | null;
+  steps: WorkflowJobStep[];
+  output: unknown;
+  createdAt: string;
+  finishedAt: string | null;
+};
+type WorkflowDetail = {
+  workflow: { id: string; name: string; ownerEmail: string };
+  jobs: WorkflowJob[];
 };
 
 function sourceLabel(source: string): string {
@@ -187,7 +212,7 @@ function PlatformActivity({
             {kind === "apps" && app ? (
               <ActivityFeed
                 title={app.app.name}
-                subtitle={app.app.builtIn ? "Built in" : app.app.ownerEmail}
+                subtitle={app.app.ownerEmail}
                 totals={[
                   { label: "Opens", value: String(app.totals.opens) },
                   { label: "People", value: String(app.totals.people) },
@@ -218,6 +243,115 @@ function PlatformActivity({
             ) : null}
           </ScrollArea>
         </Box>
+      )}
+    </Box>
+  );
+}
+
+function WorkflowActivity({
+  loaded,
+  error,
+  detail,
+  selectedJobId,
+  onSelectJob,
+}: {
+  loaded: boolean;
+  error: string | null;
+  detail: WorkflowDetail | null;
+  selectedJobId: string | null;
+  onSelectJob: (id: string | null) => void;
+}) {
+  const job = detail?.jobs.find((item) => item.id === selectedJobId) ?? null;
+  return (
+    <Box className={detail ? "intx-page intx-page--interface" : "intx-page intx-page--empty"}>
+      {error ? (
+        <Alert color="red" title="Something went wrong" m="sm">
+          {error}
+        </Alert>
+      ) : null}
+      {!detail ? (
+        <EmptyBody
+          picture="agent"
+          sentence={!loaded ? "Loading activity." : "A workflow job shows up here after Test, a schedule, an API call, an agent, an app, or MCP."}
+        />
+      ) : (
+        <InterfaceWorkspace
+          aside={
+            <ScrollArea type="auto" offsetScrollbars p="sm">
+              <Stack gap="xs">
+                <Text fw={600}>{detail.workflow.name}</Text>
+                <Text size="xs" c="dimmed">
+                  {detail.workflow.ownerEmail}
+                </Text>
+                {job ? (
+                  <Stack gap="xs">
+                    <Group gap="xs">
+                      <Badge color={statusColor(job.status)}>{statusLabel(job.status)}</Badge>
+                      <Text size="xs" c="dimmed">
+                        {job.trigger}
+                      </Text>
+                    </Group>
+                    {job.error ? (
+                      <Text size="sm" c="red">
+                        {job.error}
+                      </Text>
+                    ) : null}
+                    {job.steps.map((step) => (
+                      <Text key={step.id} size="sm">
+                        {step.name} · {statusLabel(step.status)}
+                        {step.error ? ` · ${step.error}` : ""}
+                      </Text>
+                    ))}
+                    {job.status === "done" ? (
+                      <Text size="xs" style={{ whiteSpace: "pre-wrap" }}>
+                        {JSON.stringify(job.output, null, 2)}
+                      </Text>
+                    ) : null}
+                    <UnstyledButton onClick={() => onSelectJob(null)}>
+                      <Text size="sm" c="dimmed">
+                        Back to jobs
+                      </Text>
+                    </UnstyledButton>
+                  </Stack>
+                ) : (
+                  <Stack gap="xs">
+                    {detail.jobs.map((item) => (
+                      <UnstyledButton key={item.id} onClick={() => onSelectJob(item.id)}>
+                        <Text size="sm">
+                          {statusLabel(item.status)} · {item.trigger} · {absoluteTime(item.createdAt)}
+                        </Text>
+                      </UnstyledButton>
+                    ))}
+                    {detail.jobs.length === 0 ? (
+                      <Text size="sm" c="dimmed">
+                        No jobs in this list.
+                      </Text>
+                    ) : null}
+                  </Stack>
+                )}
+              </Stack>
+            </ScrollArea>
+          }
+        >
+          <Box className="intx-interface-stage intx-activity-stage">
+            <ScrollArea type="auto" offsetScrollbars p="md">
+              <Stack gap="xs">
+                <Text fw={600}>{detail.workflow.name}</Text>
+                <Text size="sm" c="dimmed">
+                  {detail.jobs.length} jobs
+                </Text>
+                {detail.jobs.map((item) => (
+                  <UnstyledButton key={item.id} onClick={() => onSelectJob(item.id)}>
+                    <Text size="sm">
+                      {statusLabel(item.status)} · {item.trigger} · {absoluteTime(item.createdAt)}
+                      {item.error ? ` · ${item.error}` : ""}
+                    </Text>
+                  </UnstyledButton>
+                ))}
+              </Stack>
+            </ScrollArea>
+          </Box>
+        </InterfaceWorkspace>
       )}
     </Box>
   );
@@ -346,6 +480,11 @@ export function ActivitiesPage({
   const [selectedToolKey, setSelectedToolKey] = useState<string | null>(null);
   const [toolDetail, setToolDetail] = useState<ToolDetail | null>(null);
   const [loadedTools, setLoadedTools] = useState(false);
+  const [workflowCatalog, setWorkflowCatalog] = useState<WorkflowCatalog | null>(null);
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
+  const [workflowDetail, setWorkflowDetail] = useState<WorkflowDetail | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [loadedWorkflows, setLoadedWorkflows] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState(true);
   const [asideTab, setAsideTab] = useState<string | null>("details");
@@ -550,10 +689,63 @@ export function ActivitiesPage({
     };
   }, [kind, selectedToolKey]);
 
+  const workflowOwner = ownerId === "all" ? "" : `?owner=${encodeURIComponent(ownerId)}`;
+
+  useEffect(() => {
+    if (kind !== "workflows") return;
+    let cancel = false;
+    api<WorkflowCatalog>(`/api/activities/workflows${workflowOwner}`)
+      .then((body) => {
+        if (cancel) return;
+        setWorkflowCatalog(body);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!cancel) setError(messageOf(err));
+      })
+      .finally(() => {
+        if (!cancel) setLoadedWorkflows(true);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [kind, workflowOwner]);
+
+  useEffect(() => {
+    if (kind !== "workflows" || !workflowCatalog) return;
+    if (ownerId !== "all" && !workflowCatalog.owners.some((owner) => owner.id === ownerId)) setOwnerId("all");
+    setSelectedWorkflowId((current) =>
+      current && workflowCatalog.workflows.some((workflow) => workflow.id === current) ? current : null,
+    );
+  }, [workflowCatalog, ownerId, kind]);
+
+  useEffect(() => {
+    if (kind !== "workflows" || !selectedWorkflowId) {
+      setWorkflowDetail(null);
+      return;
+    }
+    let cancel = false;
+    const workflowId = selectedWorkflowId;
+    api<WorkflowDetail>(`/api/activities/workflows/${workflowId}${workflowOwner}`)
+      .then((body) => {
+        if (!cancel) setWorkflowDetail(body);
+      })
+      .catch((err: unknown) => {
+        if (cancel) return;
+        setWorkflowDetail(null);
+        if (messageOf(err) !== "Workflow not found.") setError(messageOf(err));
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [kind, selectedWorkflowId, workflowOwner]);
+
   const agents = catalog?.agents ?? [];
   const apps = appCatalog?.apps ?? [];
   const tools = toolCatalog?.tools ?? [];
-  const listLoaded = kind === "agents" ? loaded : kind === "apps" ? loadedApps : loadedTools;
+  const workflows = workflowCatalog?.workflows ?? [];
+  const listLoaded =
+    kind === "agents" ? loaded : kind === "apps" ? loadedApps : kind === "tools" ? loadedTools : loadedWorkflows;
   const listItems =
     kind === "agents"
       ? agents.map((agent) => ({
@@ -581,15 +773,30 @@ export function ActivitiesPage({
               .join(" · "),
             running: false,
           }))
-        : tools.map((tool) => ({
-            id: tool.key,
-            name: tool.name,
-            description: [`${tool.calls} calls`, tool.errors ? `${tool.errors} failed` : "", relativeTime(tool.lastAt, now)]
-              .filter(Boolean)
-              .join(" · "),
-            running: false,
-          }));
-  const selectedId = kind === "agents" ? selectedAgentId : kind === "apps" ? selectedAppId : selectedToolKey;
+        : kind === "tools"
+          ? tools.map((tool) => ({
+              id: tool.key,
+              name: tool.name,
+              description: [`${tool.calls} calls`, tool.errors ? `${tool.errors} failed` : "", relativeTime(tool.lastAt, now)]
+                .filter(Boolean)
+                .join(" · "),
+              running: false,
+            }))
+          : workflows.map((workflow) => ({
+              id: workflow.id,
+              name: workflow.name,
+              description: [
+                admin ? workflow.ownerEmail : "",
+                workflow.running ? "Running" : `${workflow.jobs} jobs`,
+                workflow.errors ? `${workflow.errors} failed` : "",
+                relativeTime(workflow.lastAt, now),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              running: workflow.running,
+            }));
+  const selectedId =
+    kind === "agents" ? selectedAgentId : kind === "apps" ? selectedAppId : kind === "tools" ? selectedToolKey : selectedWorkflowId;
   const agentDetail = detail?.agent.id === selectedAgentId ? detail : null;
   const selectedRun = agentDetail?.runs.find((run) => run.id === selectedRunId) ?? null;
   const activeAsideTab = selectedRun ? asideTab : "details";
@@ -600,12 +807,16 @@ export function ActivitiesPage({
         : "No apps match this owner."
       : kind === "tools"
         ? "No tool calls yet."
-        : catalog &&
-            agents.length === 0 &&
-            launcherId === "all" &&
-            (admin ? ownerId === "all" && catalog.owners.length === 0 : catalog.launchers.length === 0)
-          ? "No runs yet."
-          : "No agents match these filters.";
+        : kind === "workflows"
+          ? workflows.length === 0
+            ? "No workflow jobs yet."
+            : "No workflows match this owner."
+          : catalog &&
+              agents.length === 0 &&
+              launcherId === "all" &&
+              (admin ? ownerId === "all" && catalog.owners.length === 0 : catalog.launchers.length === 0)
+            ? "No runs yet."
+            : "No agents match these filters.";
 
   return (
     <IntxShell
@@ -618,7 +829,9 @@ export function ActivitiesPage({
         setKind(next);
         setError(null);
       }}
-      owners={kind === "apps" ? (appCatalog?.owners ?? []) : (catalog?.owners ?? [])}
+      owners={
+        kind === "apps" ? (appCatalog?.owners ?? []) : kind === "workflows" ? (workflowCatalog?.owners ?? []) : (catalog?.owners ?? [])
+      }
       launchers={catalog?.launchers ?? []}
       ownerId={ownerId}
       launcherId={launcherId}
@@ -637,12 +850,21 @@ export function ActivitiesPage({
       onSelectAgent={(id) => {
         if (kind === "apps") setSelectedAppId(id);
         else if (kind === "tools") setSelectedToolKey(id);
+        else if (kind === "workflows") setSelectedWorkflowId(id);
         else setSelectedAgentId(id);
         setSelectedRunId(null);
         setAsideOpen(true);
       }}
     >
-      {kind === "apps" || kind === "tools" ? (
+      {kind === "workflows" ? (
+        <WorkflowActivity
+          loaded={listLoaded}
+          error={error}
+          detail={workflowDetail?.workflow.id === selectedWorkflowId ? workflowDetail : null}
+          selectedJobId={selectedJobId}
+          onSelectJob={setSelectedJobId}
+        />
+      ) : kind === "apps" || kind === "tools" ? (
         <PlatformActivity
           kind={kind}
           loaded={listLoaded}

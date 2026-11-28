@@ -41,61 +41,47 @@ test("interface_store is a plugin for apps only", () => {
   assert.equal(isStoreKind("group"), false);
 });
 
-test("tables include a built-in app and still require an owner for a generated app", () => {
-  const listed = visibleAppRecords(
-    [
-      {
-        app_id: "page-1",
-        user_id: "",
-        value: '{"n":1}',
-        created_at: "t1",
-        updated_at: "t1",
-        app_name: "Notes",
-        owner_email: "a@b.c",
-        user_email: null,
-      },
-      {
-        app_id: "welcome",
-        user_id: "",
-        value: '{"starts":2}',
-        created_at: "t2",
-        updated_at: "t2",
-        app_name: null,
-        owner_email: null,
-        user_email: null,
-      },
-      {
-        app_id: "welcome",
-        user_id: "person-1",
-        value: '{"starts":1}',
-        created_at: "t3",
-        updated_at: "t3",
-        app_name: null,
-        owner_email: null,
-        user_email: "one@b.c",
-      },
-      {
-        app_id: "gone",
-        user_id: "",
-        value: "{}",
-        created_at: "t0",
-        updated_at: "t0",
-        app_name: null,
-        owner_email: null,
-        user_email: null,
-      },
-    ],
-    [{ id: "welcome", name: "Welcome" }],
-  );
+test("tables list generated app store rows and drop orphans without an owner", () => {
+  const listed = visibleAppRecords([
+    {
+      app_id: "page-1",
+      user_id: "",
+      value: '{"n":1}',
+      created_at: "t1",
+      updated_at: "t1",
+      app_name: "Notes",
+      owner_email: "a@b.c",
+      user_email: null,
+    },
+    {
+      app_id: "page-1",
+      user_id: "person-1",
+      value: '{"starts":1}',
+      created_at: "t3",
+      updated_at: "t3",
+      app_name: "Notes",
+      owner_email: "a@b.c",
+      user_email: "one@b.c",
+    },
+    {
+      app_id: "gone",
+      user_id: "",
+      value: "{}",
+      created_at: "t0",
+      updated_at: "t0",
+      app_name: null,
+      owner_email: null,
+      user_email: null,
+    },
+  ]);
   assert.deepEqual(
     listed.map((row) => [row.id, row.name, row.ownerEmail, row.scope]),
     [
       ["page-1", "Notes", "a@b.c", "app"],
-      ["welcome", "Welcome", "", "app"],
-      ["welcome:person-1", "Welcome", "one@b.c", "user"],
+      ["page-1:person-1", "Notes", "one@b.c", "user"],
     ],
   );
-  assert.deepEqual(readAppRecordKey("welcome:person-1"), { appId: "welcome", userId: "person-1" });
+  assert.deepEqual(readAppRecordKey("page-1:person-1"), { appId: "page-1", userId: "person-1" });
   assert.deepEqual(readAppRecordKey("page-1"), { appId: "page-1", userId: "" });
   assert.deepEqual(storeScope(undefined, "person-1"), { userId: "" });
   assert.deepEqual(storeScope("app", "person-1"), { userId: "" });
@@ -104,7 +90,7 @@ test("tables include a built-in app and still require an owner for a generated a
   assert.equal("error" in storeScope("group", "person-1"), true);
 });
 
-test("listing keeps a built-in app row that has no owner", async () => {
+test("listing skips an orphan store row with no app owner", async () => {
   const sqls: string[] = [];
   const env = {
     DB: {
@@ -116,9 +102,9 @@ test("listing keeps a built-in app row that has no owner", async () => {
             return {
               results: [
                 {
-                  app_id: "welcome",
+                  app_id: "gone",
                   user_id: "",
-                  value: '{"starts":2}',
+                  value: "{}",
                   created_at: "2026-01-02T00:00:00.000Z",
                   updated_at: "2026-01-03T00:00:00.000Z",
                   app_name: null,
@@ -132,19 +118,14 @@ test("listing keeps a built-in app row that has no owner", async () => {
       },
     },
   } as unknown as Env;
-  const records = await listStoreRecords(env, [{ id: "welcome", name: "Welcome" }]);
+  const records = await listStoreRecords(env);
   const listed = sqls.find((sql) => sql.includes("app_records")) ?? "";
   assert.match(listed, /LEFT JOIN apps/);
   assert.match(listed, /LEFT JOIN users owner/);
   assert.match(listed, /LEFT JOIN users person/);
   assert.match(listed, /r\.user_id/);
   assert.equal(sqls.some((sql) => sql.includes("agent_records")), false);
-  assert.equal(records.length, 1);
-  assert.equal(records[0]?.id, "welcome");
-  assert.equal(records[0]?.name, "Welcome");
-  assert.equal(records[0]?.ownerEmail, "");
-  assert.equal(records[0]?.scope, "app");
-  assert.equal(records[0]?.value, '{"starts":2}');
+  assert.equal(records.length, 0);
 });
 
 test("a store call reads and writes an app row", async () => {

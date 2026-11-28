@@ -19,6 +19,7 @@ import {
   INTX_CALL_AGENT,
   INTX_CALL_AGENT_DB,
   INTX_CALL_TOOL,
+  INTX_CALL_WORKFLOW,
   isAppReplyMessage,
   isInterfaceThemeMessage,
   type InterfaceCallMessage,
@@ -53,6 +54,7 @@ type RuntimeGlobals = typeof globalThis & {
       payload?: Record<string, unknown>,
     ) => Promise<string>;
     activity: (name: string) => Promise<string>;
+    callWorkflow: (workflowId: string, input?: Record<string, unknown>) => Promise<string>;
     Selection: typeof SelectionWidget;
     Select: typeof SelectWidget;
   };
@@ -173,6 +175,13 @@ runtime.intx = {
       kind: INTX_CALL_AGENT_DB,
       agentId,
       args: (nameOrPayload ?? {}) as Record<string, unknown>,
+    });
+  },
+  callWorkflow(workflowId, input) {
+    return callParent({
+      kind: INTX_CALL_WORKFLOW,
+      workflowId,
+      args: input ?? {},
     });
   },
   Selection: SelectionWidget,

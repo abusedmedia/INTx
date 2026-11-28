@@ -1,5 +1,4 @@
 import { fieldsFromSchema } from "../../response-model.ts";
-import { getCodeApp } from "../../apps/index.ts";
 import { BRIDGE_PLUGIN_KEY, bridgeNeedsActivities, bridgeSurface } from "../../tools/bridge/tool.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
@@ -10,15 +9,7 @@ import { listOwnedAgentActivity } from "../activities/agent-activity.ts";
 import { readOwnedAppActivity } from "../activities/app-accesses-db.ts";
 import { enabledToolKeys, readToolActivity } from "../activities/tool-runs-db.ts";
 import { userIsAdmin } from "../auth/auth.ts";
-import { codeAppRecord } from "../apps/code-apps.ts";
-import {
-  openInterface,
-  readApp,
-  readAppById,
-  readAppFocus,
-  readCodeAppFocus,
-  type AppRecord,
-} from "../apps/apps-db.ts";
+import { readApp, readAppById, readAppFocus, type AppRecord } from "../apps/apps-db.ts";
 import { loadToolCatalog } from "./tools.ts";
 
 export { BRIDGE_PLUGIN_KEY };
@@ -183,23 +174,11 @@ async function inspectAppSource(
   if (!user) return { error: NEED_PERSON };
   const admin = userIsAdmin(env, user.email);
 
-  const code = getCodeApp(appId);
-  if (code) {
-    if (!admin) {
-      const access = await openInterface(env, userId, appId);
-      if (!access || "error" in access) return { error: "App not found." };
-    }
-    const record = codeAppRecord(code);
-    if ("error" in record) return { error: "App not found." };
-    const focus = await readCodeAppFocus(env, appId);
-    return formatAppSource(env, record, focus.toolKeys, focus.agentIds, true);
-  }
-
   const record = admin ? await readAppById(env, appId) : await readApp(env, userId, appId);
   if (!record) return { error: "App not found." };
 
   const focus = await readAppFocus(env, appId);
-  return formatAppSource(env, record, focus?.toolKeys ?? [], focus?.agentIds ?? [], false);
+  return formatAppSource(env, record, focus?.toolKeys ?? [], focus?.agentIds ?? []);
 }
 
 async function formatAppSource(
@@ -207,7 +186,6 @@ async function formatAppSource(
   record: AppRecord,
   toolKeys: string[],
   agentIds: string[],
-  builtIn: boolean,
 ): Promise<Record<string, unknown>> {
   const catalog = toolKeys.length > 0 ? await loadToolCatalog(env) : null;
   const tools = toolKeys.map((key) => {
@@ -230,7 +208,6 @@ async function formatAppSource(
   return {
     id: record.id,
     name: record.name,
-    builtIn,
     provider: record.provider,
     model: record.model,
     input: fieldsFromSchema(record.inputSchema).map((field) => ({

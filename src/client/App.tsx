@@ -14,6 +14,7 @@ import { IntxShell } from "./shell/IntxShell";
 import { WelcomePage } from "./shell/WelcomePage";
 import { SignIn } from "./SignIn";
 import { ToolsPage } from "./tools/ToolsPage";
+import { WorkflowsPage } from "./workflows/WorkflowsPage";
 
 type User = { id: string; email: string; name: string };
 type Session = {
@@ -59,7 +60,17 @@ export function App() {
 
   useEffect(() => {
     if (path !== "/tables") return;
-    const next = "/admin?tables=1";
+    const next = "/settings?tables=1";
+    const url = isExtensionContext()
+      ? `${window.location.pathname}${window.location.search}#${next}`
+      : `${next}${window.location.hash}`;
+    window.history.replaceState({}, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, [path]);
+
+  useEffect(() => {
+    if (path !== "/admin") return;
+    const next = `/settings${readAppLocation().search}`;
     const url = isExtensionContext()
       ? `${window.location.pathname}${window.location.search}#${next}`
       : `${next}${window.location.hash}`;
@@ -163,7 +174,10 @@ export function App() {
     !isAppsPath(path) &&
     path !== "/activities" &&
     path !== "/tools" &&
-    path !== "/admin";
+    path !== "/workflows" &&
+    path !== "/settings" &&
+    path !== "/admin" &&
+    path !== "/tables";
 
   return (
     <>
@@ -211,7 +225,19 @@ export function App() {
             />,
           )
         : null}
-      {path === "/admin" || path === "/tables"
+      {path === "/workflows"
+        ? gated(
+            session,
+            "workflows",
+            <WorkflowsPage
+              user={session.user}
+              admin={session.admin}
+              sections={session.sections}
+              editing={session.editing.includes("workflows")}
+            />,
+          )
+        : null}
+      {path === "/settings"
         ? gated(
             session,
             "settings",
@@ -226,7 +252,7 @@ export function App() {
       {showDashboard ? (
         <IntxShell user={session.user} admin={session.admin} sections={session.sections} section="dashboard">
           <Box className="intx-page intx-page--empty">
-            <WelcomePage name={session.user.name} />
+            <WelcomePage name={session.user.name} sections={session.sections} />
           </Box>
         </IntxShell>
       ) : null}

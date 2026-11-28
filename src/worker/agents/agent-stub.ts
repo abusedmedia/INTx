@@ -1,8 +1,17 @@
 import { getAgentByName } from "agents";
 import { documentReadCall } from "./agent-documents.ts";
 import { agentObjectName } from "./agent-name.ts";
+import { interactionUserId } from "./agent-sharing.ts";
 import { storeCall, type AgentSqlValue, type OwnedTable } from "./agent-store";
-import { deleteAgentForOwner, getAgentForOwner } from "./agents-db";
+import {
+  deleteAgentForOwner,
+  deleteAgentStoresForUser,
+  getAgentById,
+  getAgentForOwner,
+  listAgentStoresForUser,
+  listAgentStoreUsers,
+  rememberAgentStore,
+} from "./agents-db";
 import type { TurnRequest, TurnStart } from "./agent-turn";
 import type { PlatformAgent } from "./agent";
 
@@ -12,13 +21,25 @@ export async function startAgentTurn(
   agentId: string,
   request: TurnRequest,
 ): Promise<TurnStart> {
-  const stub = await agentStub(env, ownerId, agentId);
+  const agent = await getAgentById(env, agentId);
+  const named = (request.chatUserId || request.launcherUserId || "").trim();
+  const person = request.trigger === "schedule" || request.trigger === "api" ? "" : named;
+  const userId = interactionUserId(agent?.sharing ?? "shared", ownerId, person);
+  const stub =
+    userId === ownerId
+      ? await agentStub(env, ownerId, agentId)
+      : await openAgentStore(env, ownerId, agentId, userId);
   return stub.beginTurn(request);
 }
 
-export async function readAgentStoreSchema(env: Env, ownerId: string, agentId: string): Promise<string | null> {
+export async function readAgentStoreSchema(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+  storeUserId = ownerId,
+): Promise<string | null> {
   try {
-    const stub = await agentStub(env, ownerId, agentId);
+    const stub = await storeHandle(env, ownerId, agentId, storeUserId);
     return await stub.readStoreSchema();
   } catch {
     return null;
@@ -30,9 +51,10 @@ export async function readAgentStoreTables(
   env: Env,
   ownerId: string,
   agentId: string,
+  storeUserId = ownerId,
 ): Promise<OwnedTable[] | null> {
   try {
-    const stub = await agentStub(env, ownerId, agentId);
+    const stub = await storeHandle(env, ownerId, agentId, storeUserId);
     return await stub.readStoreTables();
   } catch {
     return null;
@@ -46,11 +68,12 @@ export async function runAgentStore(
   agentId: string,
   name: string,
   args: Record<string, unknown>,
+  storeUserId = ownerId,
 ): Promise<string | null> {
   const call = storeCall(name, args);
   if (call === null) return null;
   if ("error" in call) return JSON.stringify({ error: call.error });
-  const stub = await agentStub(env, ownerId, agentId);
+  const stub = await storeHandle(env, ownerId, agentId, storeUserId);
   return stub.runStore(call.kind, call.statement, call.params);
 }
 
@@ -61,9 +84,10 @@ export async function writeAgentStore(
   agentId: string,
   statement: string,
   params: AgentSqlValue[],
+  storeUserId = ownerId,
 ): Promise<{ rows: Record<string, string | number | null>[] } | { error: string }> {
   try {
-    const stub = await agentStub(env, ownerId, agentId);
+    const stub = await storeHandle(env, ownerId, agentId, storeUserId);
     const text = await stub.returningStore(statement, params);
     return rowsFromStore(text, "The call failed.");
   } catch {
@@ -77,9 +101,10 @@ export async function queryAgentStore(
   agentId: string,
   statement: string,
   params: AgentSqlValue[],
+  storeUserId = ownerId,
 ): Promise<{ rows: Record<string, string | number | null>[] } | { error: string }> {
   try {
-    const stub = await agentStub(env, ownerId, agentId);
+    const stub = await storeHandle(env, ownerId, agentId, storeUserId);
     const text = await stub.queryStore(statement, params);
     return rowsFromStore(text, "The query failed.");
   } catch {
@@ -104,11 +129,12 @@ export async function runAgentDocumentRead(
   agentId: string,
   name: string,
   args: Record<string, unknown>,
+  storeUserId = ownerId,
 ): Promise<string | null> {
   const call = documentReadCall(name, args);
   if (call === null) return null;
   if ("error" in call) return JSON.stringify({ error: call.error });
-  const stub = await agentStub(env, ownerId, agentId);
+  const stub = await agentStub(env, ownerId, agentId, storeUserId);
   return stub.readDocumentSlice(call.id, call.offset);
 }
 
@@ -117,14 +143,25 @@ export async function ensureAgentChat(env: Env, ownerId: string, agentId: string
   await stub.ensureChat();
 }
 
-export async function clearAgentChat(env: Env, ownerId: string, agentId: string): Promise<boolean> {
-  const stub = await agentStub(env, ownerId, agentId);
+export async function clearAgentChat(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+  storeUserId = ownerId,
+): Promise<boolean> {
+  const stub = await agentStub(env, ownerId, agentId, storeUserId);
   return stub.clearChat();
 }
 
-export async function agentHasChat(env: Env, ownerId: string, agentId: string, messageId: string): Promise<boolean> {
+export async function agentHasChat(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+  messageId: string,
+  storeUserId = ownerId,
+): Promise<boolean> {
   try {
-    const stub = await agentStub(env, ownerId, agentId);
+    const stub = await agentStub(env, ownerId, agentId, storeUserId);
     return await stub.hasChat(messageId);
   } catch {
     return false;
@@ -150,6 +187,15 @@ export async function readAgentChatMessage(
 export async function deleteOwnedAgent(env: Env, ownerId: string, agentId: string): Promise<boolean> {
   const agent = await getAgentForOwner(env, ownerId, agentId);
   if (!agent) return false;
+  const people = await listAgentStoreUsers(env, agentId).catch(() => [] as string[]);
+  for (const userId of people) {
+    try {
+      const stub = await agentStub(env, ownerId, agentId, userId);
+      await stub.discardStore();
+    } catch {
+      // The agent record is still removed when an object cannot be reached.
+    }
+  }
   try {
     const stub = await agentStub(env, ownerId, agentId);
     await stub.discardStore();
@@ -159,6 +205,40 @@ export async function deleteOwnedAgent(env: Env, ownerId: string, agentId: strin
   return deleteAgentForOwner(env, ownerId, agentId);
 }
 
-export function agentStub(env: Env, ownerId: string, agentId: string) {
-  return getAgentByName<Env, PlatformAgent>(env.PLATFORM_AGENT, agentObjectName(ownerId, agentId));
+/** Removes personal chats this person has on agents they do not own. */
+export async function discardUserAgentStores(env: Env, userId: string): Promise<void> {
+  const stores = await listAgentStoresForUser(env, userId).catch(() => []);
+  for (const store of stores) {
+    if (store.ownerId === userId) continue;
+    try {
+      const stub = await agentStub(env, store.ownerId, store.agentId, userId);
+      await stub.discardStore();
+    } catch {
+      // The account is still removed when an object cannot be reached.
+    }
+  }
+  await deleteAgentStoresForUser(env, userId);
+}
+
+export function agentStub(env: Env, ownerId: string, agentId: string, userId = ownerId) {
+  return getAgentByName<Env, PlatformAgent>(env.PLATFORM_AGENT, agentObjectName(ownerId, agentId, userId));
+}
+
+/** Opens another person's store and creates any tables the owner has added. */
+export async function openAgentStore(env: Env, ownerId: string, agentId: string, userId: string) {
+  const stub = await agentStub(env, ownerId, agentId, userId);
+  if (!userId || userId === ownerId) return stub;
+  await rememberAgentStore(env, agentId, userId);
+  try {
+    const creates = await (await agentStub(env, ownerId, agentId)).readStoreCreates();
+    if (creates.length > 0) await stub.applyMissingSchema(creates);
+  } catch {
+    // The person's database still opens when the owner's cannot be read.
+  }
+  return stub;
+}
+
+async function storeHandle(env: Env, ownerId: string, agentId: string, storeUserId: string) {
+  if (storeUserId && storeUserId !== ownerId) return openAgentStore(env, ownerId, agentId, storeUserId);
+  return agentStub(env, ownerId, agentId);
 }

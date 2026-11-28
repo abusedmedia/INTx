@@ -3,6 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import {
   AGENT_STORE_TOOLS,
+  applyMissingSchema,
+  ownedCreateStatements,
   readOwnedSchema,
   readOwnedTables,
   runOwnedStatement,
@@ -41,6 +43,26 @@ function result(sql: StoreSql, kind: "schema" | "write" | "query", statement: st
 }
 
 describe("agent store", () => {
+  it("copies missing tables without rows", () => {
+    const source = memorySql();
+    const copy = memorySql();
+    try {
+      result(source, "schema", "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)");
+      result(source, "write", "INSERT INTO notes (id, body) VALUES (?, ?)", [1, "kept"]);
+      source.exec("CREATE INDEX notes_body ON notes (body)");
+      applyMissingSchema(copy, ownedCreateStatements(source));
+      const tables = readOwnedTables(copy).map((table) => table.name);
+      assert.deepEqual(tables, ["notes"]);
+      const rows = copy.exec("SELECT id, body FROM notes").toArray();
+      assert.deepEqual(rows, []);
+      applyMissingSchema(copy, ownedCreateStatements(source));
+      assert.deepEqual(readOwnedTables(copy).map((table) => table.name), ["notes"]);
+    } finally {
+      source.close();
+      copy.close();
+    }
+  });
+
   it("creates a table, writes a row, and reads it back", () => {
     const sql = memorySql();
     try {

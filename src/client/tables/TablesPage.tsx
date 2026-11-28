@@ -19,7 +19,7 @@ function recordKey(record: { kind: string; id: string }): string {
 
 function recordNote(record: { ownerEmail: string; scope?: string }): string {
   if (record.scope === "user") return record.ownerEmail ? `User · ${record.ownerEmail}` : "User";
-  return record.ownerEmail ? `App · ${record.ownerEmail}` : "App · Built in";
+  return record.ownerEmail ? `App · ${record.ownerEmail}` : "App";
 }
 
 function formatValue(value: string): string {

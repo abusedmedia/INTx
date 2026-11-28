@@ -31,6 +31,7 @@ export type InterfaceTokens = {
 export type InterfacePromptCatalog = {
   tools: string[];
   agents: string[];
+  workflows?: string[];
 };
 
 export function defaultInterfaceName(existingCount: number): string {
@@ -50,6 +51,7 @@ export function normalizeInterfaceName(value: string): { name: string } | { erro
 export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools: [], agents: [] }): string {
   const tools = catalog.tools.length ? catalog.tools.join("\n") : "This app cannot call a tool.";
   const agents = catalog.agents.length ? catalog.agents.join("\n") : "This app cannot call an agent.";
+  const workflows = catalog.workflows?.length ? catalog.workflows.join("\n") : "This app cannot call a workflow.";
   return [
     "You write one React component for an INTx app.",
     "Start with one or two sentences for the person.",
@@ -66,6 +68,7 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     "Call a tool from the list below with intx.callTool(name, args). args is an object. The promise resolves to a string. When that string is JSON, call JSON.parse before reading a field. Do not use a property on the string itself.",
     "Call an agent from the list below with intx.callAgent(agentId, input). input is a string (what the agent should do). The promise resolves to a string. When that string is JSON matching the agent's API reply schema, call JSON.parse before reading a field. Do not use a property on the string itself. The agent must have API on with a JSON schema. No API token is used from the app.",
     "Call an agent's database with intx.callAgentDb(agentId, name, payload). name is that database call. payload is an object matching that call's input. The promise resolves to a string of JSON matching that call's output. Call JSON.parse before reading a field. Do not use a property on the string itself. Use it only when that agent lists that database call. The call does not start a model turn. When an agent lists one database call and no name, call intx.callAgentDb(agentId, payload).",
+    "Call a workflow from the list below with intx.callWorkflow(id, input). input is an object. The promise resolves to a string of JSON with jobId, status, output, and error. When status is running, keep the jobId. Call JSON.parse before reading a field.",
     "intx.input is the object sent with this page, or null. Read it when the page should start from those values. Each field name is a property.",
     "intx.activity(name) records one activity for this visit, in the same list as opening the page. name is a short label, such as the tab the person opened. Call it only when the person asked to track that action. Opening the page is already recorded. The promise resolves to the string ok.",
     choiceWidgetPrompt(),
@@ -84,11 +87,13 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     'When the person asks to save one small value and they have not said who can read it, the reply is a selection widget and no component. multiple is false. prompt asks who can read the saved data. One option value is "user" and its label says the signed-in person. The other option value is "app" and its label says everyone who can open the app.',
     'After they answer, the next message is the chosen label. Call intx_store with scope "user" for the signed-in person or scope "app" for everyone. Do not send a user id. The server stores a user row under the app id and that person, and an app row under the app id.',
     'intx_store read returns the stored JSON text, or the string "null" when nothing is saved. Write returns the saved JSON text. Parse with JSON.parse before reading a field. Compare the raw string to "null" to detect an empty store.',
-    "Do not call a tool or an agent that is not in these lists.",
+    "Do not call a tool, an agent, or a workflow that is not in these lists.",
     "Tools this app may call:",
     tools,
     "Agents this app may call:",
     agents,
+    "Workflows this app may call:",
+    workflows,
   ].join("\n");
 }
 

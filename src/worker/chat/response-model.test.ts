@@ -171,6 +171,21 @@ test("a caller sees the widget, plain-text, or JSON reply shape", () => {
     }),
     /Database input:.*Database output:.*Database call add\./,
   );
+  assert.match(
+    agentCatalogLine({
+      id: "agent-1",
+      name: "Records",
+      plainLanguage: false,
+      dbCalls: [
+        {
+          name: "list",
+          inputSchema: '{ "type": "object", "properties": {} }',
+          outputSchema: '{ "type": "array", "items": { "type": "object" } }',
+        },
+      ],
+    }),
+    /Database only\..*Database call list\./,
+  );
   assert.match(withReplyShape("Compare two cities."), /\{"type":"text","content":"\.\.\."\}/);
   assert.match(withReplyShape("Compare two cities.", "text"), /Returns plain text\./);
   assert.match(withReplyShape("Compare two cities.", "json"), /API reply schema/);

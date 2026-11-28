@@ -4,21 +4,16 @@ import {
   Box,
   Button,
   Center,
-  ColorSwatch,
   Group,
   Paper,
   Select,
-  SimpleGrid,
   Stack,
-  Switch,
   Text,
   Textarea,
   TextInput,
-  UnstyledButton,
 } from "@mantine/core";
 import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
-import { IconCheck, IconPlus, IconTrash } from "@tabler/icons-react";
-import { ACCENT_COLORS, type AccentColor } from "../../accent";
+import { IconPlus, IconTrash } from "@tabler/icons-react";
 import {
   LLM_PROVIDERS,
   LLM_PROVIDER_IDS,
@@ -41,7 +36,6 @@ import { api, messageOf } from "../api";
 import { isExtensionContext, readAppLocation } from "../extension-context";
 import type { AppSection } from "../sections";
 import { IntxShell, type SettingsNavId } from "../shell/IntxShell";
-import { useAccent } from "../theme/AccentProvider";
 import { TablesPanel } from "../tables/TablesPage";
 import { GroupEditor, InvitationsPanel, type GroupRecord } from "./GroupsAdmin";
 import { UsersPanel } from "./UsersAdmin";
@@ -221,25 +215,19 @@ export function SettingsPage({
   const [agentsSaved, setAgentsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [savingAccent, setSavingAccent] = useState(false);
-  const [liveDictation, setLiveDictation] = useState(false);
-  const [savingLiveDictation, setSavingLiveDictation] = useState(false);
   const [nav, setNav] = useState<SettingsNavId>(() => {
     const loc = readAppLocation();
     if (loc.pathname === "/tables") return "tables";
     if (new URLSearchParams(loc.search).get("tables") === "1") return "tables";
-    return "theme";
+    return "users";
   });
   const [groups, setGroups] = useState<GroupRecord[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
-  const { accent, setAccent } = useAccent();
 
   useEffect(() => {
     api<{
       admins: string[];
-      accent: AccentColor;
-      liveDictation?: boolean;
       llm: {
         allowed: Record<LlmProviderId, LlmAllowedModel[]>;
         apiKeys: { openai: boolean; anthropic: boolean };
@@ -251,8 +239,6 @@ export function SettingsPage({
     }>("/api/admin/settings")
       .then((body) => {
         setAdmins(body.admins);
-        setAccent(body.accent);
-        setLiveDictation(body.liveDictation === true);
         setModelDrafts({
           cloudflare: draftFromModels(body.llm.allowed.cloudflare),
           openai: draftFromModels(body.llm.allowed.openai),
@@ -326,43 +312,6 @@ export function SettingsPage({
       if (selectedGroupId === id) setSelectedGroupId(null);
     } catch (err) {
       setSettingsError(messageOf(err));
-    }
-  }
-
-  async function onPickAccent(next: AccentColor) {
-    setSettingsError(null);
-    setSavingAccent(true);
-    const previous = accent;
-    setAccent(next);
-    try {
-      await api("/api/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify({ accent: next }),
-      });
-    } catch (err) {
-      setAccent(previous);
-      setSettingsError(messageOf(err));
-    } finally {
-      setSavingAccent(false);
-    }
-  }
-
-  async function onLiveDictation(next: boolean) {
-    setSettingsError(null);
-    setSavingLiveDictation(true);
-    const previous = liveDictation;
-    setLiveDictation(next);
-    try {
-      const body = await api<{ liveDictation: boolean }>("/api/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify({ liveDictation: next }),
-      });
-      setLiveDictation(body.liveDictation);
-    } catch (err) {
-      setLiveDictation(previous);
-      setSettingsError(messageOf(err));
-    } finally {
-      setSavingLiveDictation(false);
     }
   }
 
@@ -518,48 +467,6 @@ export function SettingsPage({
           <Stack gap="lg">
           <Paper p={{ base: "md", sm: "xl" }} withBorder radius="md" shadow="xs" maw={720}>
             {nav === "tables" ? <TablesPanel editing={editing} /> : null}
-            {nav === "theme" ? (
-                  <Stack gap="md">
-                    <Text c="dimmed" size="sm">
-                      Accent color for this deployment. It applies to navigation, buttons, and chat.
-                    </Text>
-                    <SimpleGrid cols={{ base: 4, sm: 6 }} spacing="sm">
-                      {ACCENT_COLORS.map((color) => {
-                        const selected = color === accent;
-                        return (
-                          <UnstyledButton
-                            key={color}
-                            aria-label={color}
-                            aria-pressed={selected}
-                            disabled={savingAccent}
-                            onClick={() => void onPickAccent(color)}
-                            style={{ display: "flex", justifyContent: "center" }}
-                          >
-                            <ColorSwatch
-                              color={`var(--mantine-color-${color}-6)`}
-                              size={36}
-                              withShadow={selected}
-                            >
-                              {selected ? <IconCheck size={16} color="white" /> : null}
-                            </ColorSwatch>
-                          </UnstyledButton>
-                        );
-                      })}
-                    </SimpleGrid>
-                    <Switch
-                      label="Live dictation"
-                      description="Off by default. When on, chat can stream speech to text with Deepgram Nova-3 while someone speaks. That path is billed per audio minute on Workers AI. Whisper dictation stays available either way."
-                      checked={liveDictation}
-                      disabled={savingLiveDictation}
-                      onChange={(event) => void onLiveDictation(event.currentTarget.checked)}
-                    />
-                    {settingsError ? (
-                      <Alert color="red" title="Could not save">
-                        {settingsError}
-                      </Alert>
-                    ) : null}
-                  </Stack>
-            ) : null}
             {nav === "groups" && selectedGroupId ? (
               <GroupEditor
                 key={selectedGroupId}

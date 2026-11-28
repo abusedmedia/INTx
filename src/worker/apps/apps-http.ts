@@ -14,8 +14,6 @@ import { confirmDatabaseProposal } from "./app-database";
 import { reviseApp } from "./app-generate";
 import { readAgentGrants, readChoiceKeys } from "./app-selection";
 import { editMessageId } from "../chat/edit-message.ts";
-import { getCodeApp } from "../../apps/index.ts";
-import { userIsAdmin } from "../auth/auth";
 import {
   commitInterfaceTurn,
   deleteApp,
@@ -59,7 +57,7 @@ function readMessage(value: unknown): { content: string } | { error: string } {
   return { content };
 }
 
-type PublishedApp = AppRecord & Pick<InterfaceAccess, "kind" | "role">;
+type PublishedApp = AppRecord & Pick<InterfaceAccess, "role">;
 
 type AppTurnBody = {
   app: PublishedApp;
@@ -67,13 +65,12 @@ type AppTurnBody = {
   versions: AppVersionSummary[];
 };
 
-function published(record: AppRecord, access: Pick<InterfaceAccess, "kind" | "role">): PublishedApp {
-  const owner = access.kind === "record" && access.role === "owner";
+function published(record: AppRecord, access: Pick<InterfaceAccess, "role">): PublishedApp {
+  const owner = access.role === "owner";
   return {
     ...record,
     source: owner ? record.source : "",
     publicId: owner ? record.publicId : null,
-    kind: access.kind,
     role: access.role,
   };
 }
@@ -81,10 +78,10 @@ function published(record: AppRecord, access: Pick<InterfaceAccess, "kind" | "ro
 async function interfaceTurnBody(
   env: Env,
   record: AppRecord,
-  access: Pick<InterfaceAccess, "kind" | "role">,
+  access: Pick<InterfaceAccess, "role">,
 ): Promise<AppTurnBody> {
   const body = published(record, access);
-  if (access.kind === "code" || access.role !== "owner") {
+  if (access.role !== "owner") {
     return { app: body, messages: [], versions: [] };
   }
   const [allMessages, versions] = await Promise.all([
@@ -99,19 +96,7 @@ async function interfaceTurnBody(
   };
 }
 
-const ownerAccess = { kind: "record" as const, role: "owner" as const };
-
-function shipsWithDeployment(appId: string): boolean {
-  return getCodeApp(appId) !== null;
-}
-
-function codeAppConfigure(env: Env, email: string, appId: string): { error: string; status: 403 } | null {
-  if (!shipsWithDeployment(appId)) return null;
-  if (!userIsAdmin(env, email)) {
-    return { error: "This Google account is not an admin for this deployment.", status: 403 };
-  }
-  return null;
-}
+const ownerAccess = { role: "owner" as const };
 
 async function reply(
   env: Env,
@@ -222,22 +207,16 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get("/api/apps/:appId/tools", async (c) => {
-    const locked = codeAppConfigure(c.env, c.get("user").email, c.req.param("appId"));
-    if (locked) return c.json({ error: locked.error }, locked.status);
     const tools = await interfaceToolChoices(c.env, c.get("user").id, c.req.param("appId"));
     if (!tools) return c.json({ error: "App not found." }, 404);
     return c.json({ tools });
   });
 
   app.put("/api/apps/:appId/tools", async (c) => {
-    const locked = codeAppConfigure(c.env, c.get("user").email, c.req.param("appId"));
-    if (locked) return c.json({ error: locked.error }, locked.status);
-    if (!shipsWithDeployment(c.req.param("appId"))) {
-      const current = await readApp(c.env, c.get("user").id, c.req.param("appId"));
-      if (!current) return c.json({ error: "App not found." }, 404);
-      const editing = appEditingLockedError(current);
-      if (editing) return c.json({ error: editing.error }, 403);
-    }
+    const current = await readApp(c.env, c.get("user").id, c.req.param("appId"));
+    if (!current) return c.json({ error: "App not found." }, 404);
+    const editing = appEditingLockedError(current);
+    if (editing) return c.json({ error: editing.error }, 403);
     const body = await c.req.json<{ keys?: unknown }>();
     const keys = readChoiceKeys(body.keys);
     if (!keys) return c.json({ error: "Choose tools from the enabled list." }, 400);
@@ -247,22 +226,16 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get("/api/apps/:appId/agents", async (c) => {
-    const locked = codeAppConfigure(c.env, c.get("user").email, c.req.param("appId"));
-    if (locked) return c.json({ error: locked.error }, locked.status);
     const agents = await interfaceAgentChoices(c.env, c.get("user").id, c.req.param("appId"));
     if (!agents) return c.json({ error: "App not found." }, 404);
     return c.json({ agents });
   });
 
   app.put("/api/apps/:appId/agents", async (c) => {
-    const locked = codeAppConfigure(c.env, c.get("user").email, c.req.param("appId"));
-    if (locked) return c.json({ error: locked.error }, locked.status);
-    if (!shipsWithDeployment(c.req.param("appId"))) {
-      const current = await readApp(c.env, c.get("user").id, c.req.param("appId"));
-      if (!current) return c.json({ error: "App not found." }, 404);
-      const editing = appEditingLockedError(current);
-      if (editing) return c.json({ error: editing.error }, 403);
-    }
+    const current = await readApp(c.env, c.get("user").id, c.req.param("appId"));
+    if (!current) return c.json({ error: "App not found." }, 404);
+    const editing = appEditingLockedError(current);
+    if (editing) return c.json({ error: editing.error }, 403);
     const body = await c.req.json<{ agents?: unknown }>();
     const grants = readAgentGrants(body.agents);
     if (!grants) return c.json({ error: "Choose agents you can open." }, 400);
@@ -302,9 +275,6 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/apps/:appId/database-agent", async (c) => {
-    if (shipsWithDeployment(c.req.param("appId"))) {
-      return c.json({ error: "This app ships with the deployment." }, 400);
-    }
     const user = c.get("user");
     const appId = c.req.param("appId");
     const current = await readApp(c.env, user.id, appId);
@@ -319,9 +289,6 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/apps/:appId/messages", async (c) => {
-    if (shipsWithDeployment(c.req.param("appId"))) {
-      return c.json({ error: "This app ships with the deployment." }, 400);
-    }
     const user = c.get("user");
     const current = await readApp(c.env, user.id, c.req.param("appId"));
     if (!current) return c.json({ error: "App not found." }, 404);
@@ -338,9 +305,6 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/apps/:appId/versions/:versionId/restore", async (c) => {
-    if (shipsWithDeployment(c.req.param("appId"))) {
-      return c.json({ error: "This app ships with the deployment." }, 400);
-    }
     const user = c.get("user");
     const appId = c.req.param("appId");
     const versionId = c.req.param("versionId");
@@ -367,9 +331,6 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   });
 
   app.patch("/api/apps/:appId", async (c) => {
-    if (shipsWithDeployment(c.req.param("appId"))) {
-      return c.json({ error: "This app ships with the deployment." }, 400);
-    }
     const user = c.get("user");
     const appId = c.req.param("appId");
     const body = await c.req.json<{
@@ -465,9 +426,6 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
   });
 
   app.delete("/api/apps/:appId", async (c) => {
-    if (shipsWithDeployment(c.req.param("appId"))) {
-      return c.json({ error: "This app ships with the deployment." }, 400);
-    }
     const deleted = await deleteApp(c.env, c.get("user").id, c.req.param("appId"));
     if (!deleted) return c.json({ error: "App not found." }, 404);
     return c.json({ ok: true });

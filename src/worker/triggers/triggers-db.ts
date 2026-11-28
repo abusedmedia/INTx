@@ -15,6 +15,8 @@ export type FunctionTool = {
   parameters: FunctionParameters;
   /** When set, this tool runs that database call on the callee with no model turn. */
   dbCallName?: string;
+  /** When set, this tool starts that workflow and returns job JSON. */
+  workflowId?: string;
 };
 
 type TriggerRow = {

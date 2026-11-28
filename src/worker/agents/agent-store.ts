@@ -180,6 +180,52 @@ function quoteIdent(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
+/** CREATE statements for custom tables and indexes. Reserved names stay out. */
+export function ownedCreateStatements(sql: StoreSql): string[] {
+  const cursor = sql.exec(
+    `SELECT name, sql FROM sqlite_schema
+     WHERE type IN ('table', 'index') AND sql IS NOT NULL
+     ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name`,
+  );
+  const lines: string[] = [];
+  for (const row of cursor.toArray()) {
+    const name = typeof row.name === "string" ? row.name : "";
+    const create = typeof row.sql === "string" ? row.sql.trim().replace(/;+\s*$/, "") : "";
+    if (!name || !create || reservedIdent(name)) continue;
+    lines.push(create);
+  }
+  return lines;
+}
+
+/** Creates tables and indexes that are not already on this database. Rows are not copied. */
+export function applyMissingSchema(sql: StoreSql, statements: readonly string[]): void {
+  const present = new Set<string>();
+  const cursor = sql.exec(
+    `SELECT name FROM sqlite_schema WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'`,
+  );
+  for (const row of cursor.toArray()) {
+    if (typeof row.name === "string" && row.name) present.add(row.name);
+  }
+  for (const statement of statements) {
+    const name = schemaObjectName(statement);
+    if (!name || reservedIdent(name) || present.has(name)) continue;
+    try {
+      sql.exec(statement);
+      present.add(name);
+    } catch {
+      // A statement that does not apply leaves that table for a later change.
+    }
+  }
+}
+
+function schemaObjectName(statement: string): string | null {
+  const match = statement.match(
+    /^\s*create\s+(?:unique\s+)?(?:table|index)\s+(?:if\s+not\s+exists\s+)?(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w]*))/i,
+  );
+  if (!match) return null;
+  return match[1] || match[2] || match[3] || match[4] || null;
+}
+
 export function runOwnedStatement(
   sql: StoreSql,
   kind: StoreKind,

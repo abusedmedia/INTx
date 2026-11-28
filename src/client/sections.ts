@@ -1,4 +1,4 @@
-export const APP_SECTIONS = ["agents", "apps", "tools", "activities", "settings"] as const;
+export const APP_SECTIONS = ["apps", "agents", "tools", "workflows", "activities", "settings"] as const;
 
 export type AppSection = (typeof APP_SECTIONS)[number];
 

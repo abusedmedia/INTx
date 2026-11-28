@@ -41,5 +41,12 @@ export async function loadAppEntityConfig(env: Env, userId: string, appId: strin
     interfaceAgentChoices(env, userId, appId),
   ]);
   if (!tools || !agents) return null;
-  return appEntityConfig(opened.record, tools, agents);
+  return appEntityConfig(
+    opened.record,
+    tools,
+    agents.map((agent) => ({
+      name: agent.name,
+      selected: agent.plainLanguage || agent.calls.some((call) => call.selected),
+    })),
+  );
 }

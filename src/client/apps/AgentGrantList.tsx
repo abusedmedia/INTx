@@ -1,4 +1,5 @@
-import { Center, Checkbox, Loader, ScrollArea, Stack, Text } from "@mantine/core";
+import { Center, Checkbox, Collapse, Group, Loader, ScrollArea, Stack, Text, UnstyledButton } from "@mantine/core";
+import { IconChevronRight } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { messageOf } from "../api";
 
@@ -11,14 +12,25 @@ export type AgentGrant = {
   id: string;
   name: string;
   description: string;
-  selected: boolean;
+  plainLanguage: boolean;
   calls: AgentGrantCall[];
 };
 
 export type AgentGrantSave = {
   id: string;
+  plainLanguage: boolean;
   calls: string[];
 };
+
+function channelCount(item: AgentGrant): { selected: number; total: number } {
+  const total = 1 + item.calls.length;
+  const selected = (item.plainLanguage ? 1 : 0) + item.calls.filter((call) => call.selected).length;
+  return { selected, total };
+}
+
+function hasGrant(item: AgentGrant): boolean {
+  return item.plainLanguage || item.calls.some((call) => call.selected);
+}
 
 export function AgentGrantList({
   load,
@@ -36,6 +48,7 @@ export function AgentGrantList({
   onError: (message: string) => void;
 }) {
   const [rows, setRows] = useState<AgentGrant[] | null>(null);
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
   const rowsRef = useRef<AgentGrant[]>([]);
   const revision = useRef(0);
   const chain = useRef(Promise.resolve());
@@ -56,6 +69,7 @@ export function AgentGrantList({
         if (cancelled) return;
         rowsRef.current = items;
         setRows(items);
+        setOpened(Object.fromEntries(items.filter(hasGrant).map((item) => [item.id, true])));
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -72,12 +86,11 @@ export function AgentGrantList({
     const rev = ++revision.current;
     rowsRef.current = next;
     setRows(next);
-    const payload: AgentGrantSave[] = next
-      .filter((item) => item.selected)
-      .map((item) => ({
-        id: item.id,
-        calls: item.calls.filter((call) => call.selected).map((call) => call.name),
-      }));
+    const payload: AgentGrantSave[] = next.filter(hasGrant).map((item) => ({
+      id: item.id,
+      plainLanguage: item.plainLanguage,
+      calls: item.calls.filter((call) => call.selected).map((call) => call.name),
+    }));
     chain.current = chain.current.then(async () => {
       try {
         const saved = await saveRef.current(payload);
@@ -99,19 +112,12 @@ export function AgentGrantList({
     });
   }
 
-  function toggleAgent(id: string, checked: boolean) {
+  function togglePlainLanguage(id: string, checked: boolean) {
     if (disabled) return;
     persist(
-      rowsRef.current.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              selected: checked,
-              calls: item.calls.map((call) => ({ ...call, selected: checked })),
-            }
-          : item,
-      ),
+      rowsRef.current.map((item) => (item.id === id ? { ...item, plainLanguage: checked } : item)),
     );
+    if (checked) setOpened((current) => ({ ...current, [id]: true }));
   }
 
   function toggleCall(agentId: string, callName: string, checked: boolean) {
@@ -119,16 +125,15 @@ export function AgentGrantList({
     persist(
       rowsRef.current.map((item) => {
         if (item.id !== agentId) return item;
-        const calls = item.calls.map((call) =>
-          call.name === callName ? { ...call, selected: checked } : call,
-        );
         return {
           ...item,
-          selected: checked ? true : item.selected,
-          calls,
+          calls: item.calls.map((call) =>
+            call.name === callName ? { ...call, selected: checked } : call,
+          ),
         };
       }),
     );
+    if (checked) setOpened((current) => ({ ...current, [agentId]: true }));
   }
 
   if (rows === null) {
@@ -150,31 +155,62 @@ export function AgentGrantList({
             {empty}
           </Text>
         ) : null}
-        {rows.map((item) => (
-          <Stack key={item.id} gap={6}>
-            <Checkbox
-              label={item.name}
-              description={item.description || undefined}
-              checked={item.selected}
-              disabled={disabled}
-              onChange={(event) => toggleAgent(item.id, event.currentTarget.checked)}
-            />
-            {item.calls.length > 0 ? (
-              <Stack gap={4} pl="md">
-                {item.calls.map((call) => (
-                  <Checkbox
-                    key={call.name || "__default"}
-                    label={call.name || "Database call"}
-                    description={call.name ? "Database call" : "Unnamed database call"}
-                    checked={item.selected && call.selected}
-                    disabled={disabled}
-                    onChange={(event) => toggleCall(item.id, call.name, event.currentTarget.checked)}
+        {rows.map((item) => {
+          const open = opened[item.id] === true;
+          const counts = channelCount(item);
+          return (
+            <Stack key={item.id} gap={6}>
+              <UnstyledButton
+                onClick={() => setOpened((current) => ({ ...current, [item.id]: !open }))}
+                aria-expanded={open}
+                w="100%"
+              >
+                <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+                  <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+                    <Text size="sm" fw={600} truncate style={{ minWidth: 0 }}>
+                      {item.name}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {counts.selected}/{counts.total}
+                    </Text>
+                  </Group>
+                  <IconChevronRight
+                    size={14}
+                    stroke={1.5}
+                    aria-hidden
+                    style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
                   />
-                ))}
-              </Stack>
-            ) : null}
-          </Stack>
-        ))}
+                </Group>
+              </UnstyledButton>
+              {item.description ? (
+                <Text size="xs" c="dimmed" pl={2}>
+                  {item.description}
+                </Text>
+              ) : null}
+              <Collapse expanded={open}>
+                <Stack gap={4} pl="md">
+                  <Checkbox
+                    label="Plain language"
+                    description="Ask this agent in a model turn"
+                    checked={item.plainLanguage}
+                    disabled={disabled}
+                    onChange={(event) => togglePlainLanguage(item.id, event.currentTarget.checked)}
+                  />
+                  {item.calls.map((call) => (
+                    <Checkbox
+                      key={call.name || "__default"}
+                      label={call.name || "Database call"}
+                      description={call.name ? "Database call" : "Unnamed database call"}
+                      checked={call.selected}
+                      disabled={disabled}
+                      onChange={(event) => toggleCall(item.id, call.name, event.currentTarget.checked)}
+                    />
+                  ))}
+                </Stack>
+              </Collapse>
+            </Stack>
+          );
+        })}
       </Stack>
     </ScrollArea>
   );

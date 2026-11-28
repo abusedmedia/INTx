@@ -78,12 +78,25 @@
       "name": "intx-agent-turn",
       "binding": "AGENT_TURN",
       "class_name": "TurnWorkflow"
+    },
+    {
+      "name": "intx-workflow-job",
+      "binding": "WORKFLOW_JOB",
+      "class_name": "JobWorkflow"
     }
   ],
   "vars": {
     "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     // Must be the string "true" to show Google sign-in. Any other value shows a private-tool message.
-    "ALLOW_SIGNUP": "true"
+    "ALLOW_SIGNUP": "true",
+    // Mantine accent name: red, pink, grape, violet, indigo, blue, cyan, teal, green, lime, yellow, orange.
+    "ACCENT_COLOR": "red",
+    // Must be the string "true" to offer Live (Nova-3) dictation in chat. Whisper stays available either way.
+    "LIVE_DICTATION": "false",
+    // Browser title and header brand. Empty falls back to INTx.
+    "COMPANY_NAME": "INTx",
+    // Optional logo URL or asset path (for example /logo.svg). Empty shows the company name only.
+    "COMPANY_LOGO": ""
   }
   // Optional: add env.<name> for another install (own D1, Worker name, secrets).
   // Locally: CLOUDFLARE_ENV=<name> npm run dev, .dev.vars.<name>, and

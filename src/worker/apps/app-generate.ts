@@ -51,7 +51,7 @@ export async function reviseApp(
   if (!model.model.trim()) return { error: "Add a model in Settings." };
   const focus = await interfaceFocus(env, ownerId, appId);
   if (!focus) return { error: "App not found." };
-  const catalog = promptCatalog(focus.tools, focus.agents);
+  const catalog = promptCatalog(focus.tools, focus.agents, focus.workflows);
   const latestUser = [...history].reverse().find((message) => message.role === "user")?.content ?? "";
   const config = asksForEntityConfig(latestUser) ? await loadAppEntityConfig(env, ownerId, appId) : null;
   const system = withEntityConfig(
@@ -153,7 +153,11 @@ function keptPage(
   };
 }
 
-function promptCatalog(tools: ToolPlugin[], agents: FocusAgent[]): InterfacePromptCatalog {
+function promptCatalog(
+  tools: ToolPlugin[],
+  agents: FocusAgent[],
+  workflows: { id: string; name: string }[] = [],
+): InterfacePromptCatalog {
   const lines = tools.map((plugin) =>
     toolCatalogLine(plugin.key, plugin.name, plugin.description, plugin.parameters.properties),
   );
@@ -163,10 +167,12 @@ function promptCatalog(tools: ToolPlugin[], agents: FocusAgent[]): InterfaceProm
       agentCatalogLine({
         id: agent.id,
         name: agent.name,
+        plainLanguage: agent.plainLanguage,
         apiResponseSchema: agent.apiResponseSchema,
         dbCalls: agent.dbCalls,
       }),
     ),
+    workflows: workflows.slice(0, MAX_CATALOG).map((workflow) => `${workflow.id} (${workflow.name})`),
   };
   if (lines.length > MAX_CATALOG) catalog.tools.push("More tools are selected for this app. Call them by key.");
   if (agents.length > MAX_CATALOG) catalog.agents.push("More agents are selected for this app. Call them by id.");

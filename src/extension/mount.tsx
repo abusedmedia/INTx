@@ -5,6 +5,7 @@ import type { Root } from "react-dom/client";
 import { App } from "../client/App";
 import { enableExtensionContext } from "../client/extension-context";
 import { ExtensionProvider } from "../client/extension";
+import { ShellNavProvider } from "../client/shell/ShellNavProvider";
 import { AccentProvider } from "../client/theme/AccentProvider";
 import "@mantine/core/styles.css";
 import "../client/shell/shell.css";
@@ -37,7 +38,9 @@ export function mountClient(root: Root, origin: string): void {
     <StrictMode>
       <ExtensionProvider origin={origin} open={open}>
         <AccentProvider>
-          <App />
+          <ShellNavProvider>
+            <App />
+          </ShellNavProvider>
         </AccentProvider>
       </ExtensionProvider>
     </StrictMode>,

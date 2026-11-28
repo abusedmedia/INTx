@@ -1,4 +1,3 @@
-import { isCodeAppId } from "../../apps/id.ts";
 import type { ChatWidgetSpec } from "../text/widget.ts";
 
 export const INTERFACE_WIDGET = "app";
@@ -17,7 +16,6 @@ export const interfaceWidget: ChatWidgetSpec = {
   acceptContent(value: unknown): string | null {
     if (typeof value !== "string") return null;
     if (INTERFACE_ID.test(value)) return value.toLowerCase();
-    if (isCodeAppId(value)) return value;
     return null;
   },
 };

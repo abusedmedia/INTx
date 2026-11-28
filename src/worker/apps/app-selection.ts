@@ -3,6 +3,8 @@ const CALL_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export type AgentGrantInput = {
   id: string;
+  /** When true, the caller may ask this agent in plain language (a model turn). */
+  plainLanguage: boolean;
   calls: string[];
 };
 
@@ -18,21 +20,33 @@ export function readChoiceKeys(value: unknown): string[] | null {
   return keys;
 }
 
-/** Agents with nested database-call grants. Rejects duplicates and bad names. */
+/**
+ * Agents with an explicit plain-language flag and nested database-call grants.
+ * A missing plainLanguage field means true (older clients treated presence as a turn grant).
+ * Rejects duplicates, empty grants, and bad names.
+ */
 export function readAgentGrants(value: unknown): AgentGrantInput[] | null {
   if (!Array.isArray(value) || value.length > MAX_CHOICES) return null;
   const agents: AgentGrantInput[] = [];
   const seen = new Set<string>();
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return null;
-    const body = item as { id?: unknown; calls?: unknown };
+    const body = item as { id?: unknown; plainLanguage?: unknown; calls?: unknown };
     if (typeof body.id !== "string") return null;
     const id = body.id.trim();
     if (!id || id.length > 80 || seen.has(id)) return null;
     const calls = readCallNames(body.calls);
     if (!calls) return null;
+    const plainLanguage =
+      body.plainLanguage === undefined ? true : body.plainLanguage === true
+        ? true
+        : body.plainLanguage === false
+          ? false
+          : null;
+    if (plainLanguage === null) return null;
+    if (!plainLanguage && calls.length === 0) return null;
     seen.add(id);
-    agents.push({ id, calls });
+    agents.push({ id, plainLanguage, calls });
   }
   return agents;
 }

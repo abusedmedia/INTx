@@ -3,9 +3,12 @@ import { readAgentDbCalls } from "../agents/agent-db-call-db";
 import { runAgentDbContract } from "../agents/agent-db-run";
 import { waitForRun } from "../agents/agent-run";
 import { startAgentTurn } from "../agents/agent-stub";
-import { getAgentAccess, getAgentById } from "../agents/agents-db";
-import { readAppCall } from "./app-call-input";
+import { getAgentById } from "../agents/agents-db";
+import { appMayRunWorkflow } from "../workflows/grants";
+import { startWorkflowJob } from "../workflows/execute";
+import { workflowJobJson } from "../workflows/http";
 import { interfaceFocus } from "./app-focus";
+import { readAppCall } from "./app-call-input";
 import { INTERFACE_STORE_KEY, runStore } from "./app-store";
 import { resolveFollowKey } from "../tools/followup-run";
 import { noteToolResult } from "../tools/tool-trigger-run";
@@ -47,6 +50,17 @@ export async function callFromApp(
       return { error: message.slice(0, 2000) };
     }
   }
+  if (call.kind === "workflow") {
+    const allowed = await appMayRunWorkflow(env, appId, call.workflowId);
+    if (!allowed) return { error: "This app cannot call that workflow." };
+    const started = await startWorkflowJob(env, call.workflowId, {
+      trigger: "app",
+      input: call.args,
+      userId: storeUserId,
+    });
+    if ("error" in started) return { error: started.error };
+    return { result: await workflowJobJson(env, started.jobId) };
+  }
   if (call.kind === "agent-db") {
     if (actor?.database === false) return { error: "This page cannot call a database." };
     if (!focus.databaseAgentIds.includes(call.agentId)) {
@@ -63,15 +77,16 @@ export async function callFromApp(
     const contract = selectAgentDbCall(await readAgentDbCalls(env, call.agentId), call.name || granted[0]!);
     if ("error" in contract) return contract;
     if (!granted.includes(contract.name)) return { error: "This app cannot call that database call." };
-    return runAgentDbContract(env, owner.owner_id, owner.id, contract, call.args);
+    return runAgentDbContract(env, owner.owner_id, owner.id, contract, call.args, storeUserId || owner.owner_id);
   }
-  if (!focus.agents.some((agent) => agent.id === call.agentId)) {
+  // App binding is enough; the caller does not need a group agent grant or the Agents section.
+  if (!focus.agents.some((agent) => agent.id === call.agentId && agent.plainLanguage)) {
     return { error: "This app cannot call that agent." };
   }
-  const access = await getAgentAccess(env, userId, call.agentId);
-  if (!access) return { error: "Agent not found." };
+  const owner = await getAgentById(env, call.agentId);
+  if (!owner) return { error: "Agent not found." };
   try {
-    const started = await startAgentTurn(env, access.ownerId, access.agent.id, {
+    const started = await startAgentTurn(env, owner.owner_id, owner.id, {
       trigger: "app",
       input: call.input,
       visited: [],

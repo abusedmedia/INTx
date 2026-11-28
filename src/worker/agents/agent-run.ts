@@ -23,6 +23,8 @@ import { selectAgentDbCall } from "./agent-db-call";
 import { readAgentDbCalls } from "./agent-db-call-db";
 import { runAgentDbContract } from "./agent-db-run";
 import { listSelectedAgentTools } from "./agent-callables";
+import { listSelectedWorkflowTools, agentMayRunWorkflow } from "../workflows/grants";
+import { startWorkflowJob, waitForWorkflowJob } from "../workflows/execute";
 import { getAgentById } from "./agents-db";
 import type { ChatStep } from "../chat/chat-steps";
 import { findAllowedModel, ratesForModel } from "../../llm-providers";
@@ -88,17 +90,27 @@ export async function runTurn(
     chatUserId?: string;
     /** Signed-in person who started the turn, when there is one. */
     callUserId?: string;
+    /** Person whose private database and documents this turn uses. */
+    storeUserId?: string;
     onProgress?: (progress: RunProgress) => void;
     signal?: AbortSignal;
   },
 ): Promise<TurnResult> {
   const plugins = await listToolsForAgent(env, options.agentId);
   const functions = await listSelectedAgentTools(env, options.ownerId, options.agentId, options.visited);
+  const taken = new Set<string>([
+    ...AGENT_STORE_TOOLS.map((tool) => tool.name),
+    DOCUMENT_READ,
+    ...plugins.map((plugin) => plugin.key),
+    ...functions.map((fn) => fn.name),
+  ]);
+  const workflowTools = await listSelectedWorkflowTools(env, options.ownerId, options.agentId, taken);
+  const callables = [...functions, ...workflowTools];
   const tools = [
     ...AGENT_STORE_TOOLS,
     DOCUMENT_READ_TOOL,
     ...plugins.map(pluginToLlmTool),
-    ...functions.map((fn) => ({
+    ...callables.map((fn) => ({
       name: fn.name,
       description: fn.description,
       parameters: fn.parameters,
@@ -106,8 +118,8 @@ export async function runTurn(
   ];
   const displayNames = new Map<string, string>([
     ...plugins.map((plugin) => [plugin.key, plugin.name] as const),
-    ...functions.map((fn) =>
-      [fn.name, fn.dbCallName ? `${fn.agentName} · ${fn.dbCallName}` : fn.agentName] as const,
+    ...callables.map((fn) =>
+      [fn.name, fn.workflowId ? fn.agentName : fn.dbCallName ? `${fn.agentName} · ${fn.dbCallName}` : fn.agentName] as const,
     ),
     ...AGENT_STORE_LABELS,
     [DOCUMENT_READ, DOCUMENT_READ_LABEL],
@@ -127,7 +139,8 @@ export async function runTurn(
     : { prompt: "", ids: [] as string[], inputs: new Map<string, ResponseField[]>() };
   const appIds = new Set(interfaceContext.ids);
   const allowedTypes = new Set(widgetTypes);
-  const storeSchema = await readAgentStoreSchema(env, options.ownerId, options.agentId);
+  const storeUserId = options.storeUserId || options.ownerId;
+  const storeSchema = await readAgentStoreSchema(env, options.ownerId, options.agentId, storeUserId);
   const latestUser = [...options.messages].reverse().find((message) => message.role === "user")?.content ?? "";
   const entityConfig = asksForEntityConfig(latestUser)
     ? await loadAgentEntityConfig(env, options.agentId, {
@@ -262,11 +275,12 @@ export async function runTurn(
           env,
           call,
           plugins,
-          functions,
+          callables,
           options.visited,
           options.ownerId,
           options.agentId,
           options.callUserId ?? "",
+          storeUserId,
         );
       } catch (error) {
         toolContent = JSON.stringify({
@@ -464,10 +478,11 @@ async function executeToolCall(
   ownerId: string,
   agentId: string,
   callUserId: string,
+  storeUserId: string,
 ): Promise<string> {
-  const stored = await runAgentStore(env, ownerId, agentId, call.name, call.arguments);
+  const stored = await runAgentStore(env, ownerId, agentId, call.name, call.arguments, storeUserId);
   if (stored !== null) return stored;
-  const document = await runAgentDocumentRead(env, ownerId, agentId, call.name, call.arguments);
+  const document = await runAgentDocumentRead(env, ownerId, agentId, call.name, call.arguments, storeUserId);
   if (document !== null) return document;
   const plugin = plugins.find((item) => item.key === call.name);
   if (plugin) {
@@ -482,6 +497,27 @@ async function executeToolCall(
   }
   const fn = functions.find((item) => item.name === call.name);
   if (!fn) throw new Error("This agent is not allowed to use that tool.");
+  if (fn.workflowId) {
+    const allowed = await agentMayRunWorkflow(env, ownerId, agentId, fn.workflowId);
+    if (!allowed) return "This agent is not allowed to use that workflow.";
+    const payload =
+      call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+        ? (call.arguments as Record<string, unknown>)
+        : {};
+    const started = await startWorkflowJob(env, fn.workflowId, {
+      trigger: "agent",
+      input: payload,
+      userId: callUserId,
+    });
+    if ("error" in started) return started.error;
+    const job = await waitForWorkflowJob(env, started.jobId);
+    return JSON.stringify({
+      jobId: started.jobId,
+      status: job?.status ?? "running",
+      output: job?.output ?? null,
+      error: job?.error ?? null,
+    });
+  }
   if (fn.dbCallName) {
     const owner = await getAgentById(env, fn.agentId);
     if (!owner) return "Agent not found.";
@@ -491,7 +527,14 @@ async function executeToolCall(
       call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
         ? (call.arguments as Record<string, unknown>)
         : {};
-    const ran = await runAgentDbContract(env, owner.owner_id, owner.id, contract, payload);
+    const ran = await runAgentDbContract(
+      env,
+      owner.owner_id,
+      owner.id,
+      contract,
+      payload,
+      callUserId || owner.owner_id,
+    );
     if ("error" in ran) return ran.error;
     return ran.result;
   }
@@ -501,6 +544,7 @@ async function executeToolCall(
     trigger: "function",
     input: inputFromToolArguments(call.arguments),
     visited,
+    ...(callUserId ? { launcherUserId: callUserId } : {}),
   });
   if (!result.ok) return result.error ?? "The agent call failed.";
   return result.output || "The agent returned an empty reply.";
@@ -543,12 +587,14 @@ export async function invokeAgent(
     trigger: "schedule" | "api" | "function";
     input?: string;
     visited?: string[];
+    launcherUserId?: string;
   },
 ): Promise<InvokeResult> {
   const started = await startAgentTurn(env, args.ownerId, args.agentId, {
     trigger: args.trigger,
     input: args.input ?? "",
     visited: args.visited ?? [],
+    ...(args.launcherUserId ? { launcherUserId: args.launcherUserId } : {}),
   });
   if (started.skipped) {
     return { ran: false, ok: true, runId: "", input: "", output: "", error: null };

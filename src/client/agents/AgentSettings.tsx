@@ -7,6 +7,7 @@ import {
   Modal,
   ScrollArea,
   Select,
+  SegmentedControl,
   Stack,
   Switch,
   Text,
@@ -41,6 +42,8 @@ type Triggers = {
   mcpEnabled: boolean;
 };
 
+type AgentSharing = "shared" | "personal";
+
 type AgentRecord = {
   id: string;
   name: string;
@@ -49,6 +52,7 @@ type AgentRecord = {
   model: string;
   folder?: string;
   starred?: boolean;
+  sharing?: AgentSharing;
 };
 
 export type AgentSettingsPatch = {
@@ -56,6 +60,7 @@ export type AgentSettingsPatch = {
   instructions: string;
   provider?: string;
   model?: string;
+  sharing: AgentSharing;
 };
 
 type AgentSettingsProps = {
@@ -102,9 +107,14 @@ function savedModelKey(agent: { provider: string; model: string }): string {
     : "";
 }
 
+function savedSharing(agent: { sharing?: AgentSharing }): AgentSharing {
+  return agent.sharing === "personal" ? "personal" : "shared";
+}
+
 export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }: AgentSettingsProps) {
   const [name, setName] = useState(agent.name);
   const [instructions, setInstructions] = useState(agent.instructions);
+  const [sharing, setSharing] = useState<AgentSharing>(() => savedSharing(agent));
   const [selection, setSelection] = useState(() => savedModelKey(agent));
   const [catalog, setCatalog] = useState<LlmModelRef[] | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -116,16 +126,19 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
   const trimmedName = name.trim();
   const trimmedInstructions = instructions.trim();
   const currentKey = savedModelKey(agent);
+  const currentSharing = savedSharing(agent);
   const dirty =
     trimmedName !== agent.name ||
     trimmedInstructions !== agent.instructions ||
+    sharing !== currentSharing ||
     selection !== currentKey;
 
   useEffect(() => {
     setName(agent.name);
     setInstructions(agent.instructions);
+    setSharing(savedSharing(agent));
     setSelection(savedModelKey(agent));
-  }, [agent.name, agent.instructions, agent.provider, agent.model]);
+  }, [agent.name, agent.instructions, agent.provider, agent.model, agent.sharing]);
 
   useEffect(() => {
     let cancelled = false;
@@ -169,6 +182,7 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
       await onSave({
         name: trimmedName,
         instructions: trimmedInstructions,
+        sharing,
         ...(offered ? { provider: offered.provider, model: offered.model } : {}),
       });
     } catch (err) {
@@ -209,6 +223,26 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
             disabled={busy}
             onChange={onPlacement}
           />
+          <Stack gap={6}>
+            <Text size="sm" fw={500}>
+              Sharing
+            </Text>
+            <SegmentedControl
+              fullWidth
+              value={sharing}
+              disabled={busy}
+              onChange={(value) => setSharing(value === "personal" ? "personal" : "shared")}
+              data={[
+                { label: "Shared", value: "shared" },
+                { label: "Personal", value: "personal" },
+              ]}
+            />
+            <Text size="xs" c="dimmed">
+              {sharing === "personal"
+                ? "Each person who can open this agent has their own chat and database. Settings here still apply to all of them. A schedule and an API call use yours."
+                : "Everyone who can open this agent uses the same chat and database."}
+            </Text>
+          </Stack>
           <AgentPromptComposer
             name={name}
             instructions={instructions}
@@ -276,7 +310,7 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
         title="Delete agent"
       >
         <Stack>
-          <Text size="sm">Delete {agent.name}? Its chat is removed.</Text>
+          <Text size="sm">Delete {agent.name}? Its chats and databases are removed.</Text>
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setConfirming(false)} disabled={deleting}>
               Cancel

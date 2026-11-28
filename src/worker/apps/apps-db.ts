@@ -1,14 +1,6 @@
-import { getCodeApp, listCodeApps } from "../../apps/index.ts";
 import { fieldsFromSchema, type ResponseField } from "../../response-model.ts";
-import { isAdminEmail } from "../auth/admins.ts";
-import {
-  applySidebarPlacement,
-  EMPTY_SIDEBAR_PLACEMENT,
-  placementFromRow,
-} from "../shell/sidebar-placement.ts";
-import { codeAppRecord } from "./code-apps.ts";
+import { applySidebarPlacement, placementFromRow } from "../shell/sidebar-placement.ts";
 import { nextPublicId, normalizePublicId } from "./public-app.ts";
-import { readUser } from "../access/users-db.ts";
 import {
   formatAppContext,
   MAX_APPS_PER_TURN,
@@ -26,18 +18,14 @@ export type AppSummary = {
   starred: boolean;
 };
 
-export type InterfaceKind = "code" | "record";
-
 export type InterfaceRole = "owner" | "member";
 
 export type VisibleApp = AppSummary & {
-  kind: InterfaceKind;
   role: InterfaceRole;
 };
 
 export type InterfaceAccess = {
   record: AppRecord;
-  kind: InterfaceKind;
   role: InterfaceRole;
   ownerId: string;
 };
@@ -185,39 +173,6 @@ type VisibleRow = {
   starred: number;
 };
 
-async function viewerIsAdmin(env: Env, userId: string): Promise<boolean> {
-  const user = await readUser(env, userId);
-  return user ? isAdminEmail(env.ADMIN_EMAILS, user.email) : false;
-}
-
-/** `null` when this person is in no group, so every code app is open. */
-async function grantedAppIds(env: Env, userId: string): Promise<Set<string> | null> {
-  const member = await env.DB.prepare("SELECT 1 AS ok FROM group_members WHERE user_id = ? LIMIT 1")
-    .bind(userId)
-    .first();
-  if (!member) return null;
-  const result = await env.DB.prepare(
-    `SELECT ga.app_id AS app_id
-     FROM group_apps ga
-     JOIN group_members gm ON gm.group_id = ga.group_id
-     WHERE gm.user_id = ?`,
-  )
-    .bind(userId)
-    .all<{ app_id: string }>();
-  return new Set(result.results.map((row) => row.app_id));
-}
-
-function visibleCodeApps(granted: Set<string> | null) {
-  const apps = listCodeApps();
-  if (!granted) return apps;
-  return apps.filter((app) => granted.has(app.id));
-}
-
-async function codeAppsFor(env: Env, userId: string) {
-  if (await viewerIsAdmin(env, userId)) return listCodeApps();
-  return visibleCodeApps(await grantedAppIds(env, userId));
-}
-
 async function visibleRows(env: Env, userId: string): Promise<VisibleRow[]> {
   const result = await env.DB.prepare(
     `SELECT id, name, created_at, updated_at, owner_id, input_schema, public_id, folder, starred
@@ -237,32 +192,19 @@ async function visibleRows(env: Env, userId: string): Promise<VisibleRow[]> {
 }
 
 export async function listVisibleApps(env: Env, userId: string): Promise<VisibleApp[]> {
-  const [rows, code] = await Promise.all([visibleRows(env, userId), codeAppsFor(env, userId)]);
-  return [
-    ...rows.map((row) => {
-      const placement = placementFromRow(row);
-      return {
-        id: row.id,
-        name: row.name,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-        folder: placement.folder,
-        starred: placement.starred,
-        kind: "record" as const,
-        role: row.owner_id === userId ? ("owner" as const) : ("member" as const),
-      };
-    }),
-    ...code.map((app) => ({
-      id: app.id,
-      name: app.name,
-      createdAt: "",
-      updatedAt: app.id,
-      folder: EMPTY_SIDEBAR_PLACEMENT.folder,
-      starred: EMPTY_SIDEBAR_PLACEMENT.starred,
-      kind: "code" as const,
-      role: "member" as const,
-    })),
-  ];
+  const rows = await visibleRows(env, userId);
+  return rows.map((row) => {
+    const placement = placementFromRow(row);
+    return {
+      id: row.id,
+      name: row.name,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      folder: placement.folder,
+      starred: placement.starred,
+      role: row.owner_id === userId ? ("owner" as const) : ("member" as const),
+    };
+  });
 }
 
 /** Apps the person can open, shaped for the Bridge Apps surface. */
@@ -273,37 +215,24 @@ export async function listBridgeApps(
   {
     id: string;
     name: string;
-    builtIn: boolean;
     folder: string;
     starred: boolean;
     public: boolean;
     input: ResponseField[];
   }[]
 > {
-  const [rows, code] = await Promise.all([visibleRows(env, userId), codeAppsFor(env, userId)]);
-  return [
-    ...rows.map((row) => {
-      const placement = placementFromRow(row);
-      return {
-        id: row.id,
-        name: row.name,
-        builtIn: false,
-        folder: placement.folder,
-        starred: placement.starred,
-        public: Boolean(row.public_id),
-        input: fieldsFromSchema(row.input_schema),
-      };
-    }),
-    ...code.map((app) => ({
-      id: app.id,
-      name: app.name,
-      builtIn: true,
-      folder: EMPTY_SIDEBAR_PLACEMENT.folder,
-      starred: EMPTY_SIDEBAR_PLACEMENT.starred,
-      public: false,
-      input: app.input,
-    })),
-  ];
+  const rows = await visibleRows(env, userId);
+  return rows.map((row) => {
+    const placement = placementFromRow(row);
+    return {
+      id: row.id,
+      name: row.name,
+      folder: placement.folder,
+      starred: placement.starred,
+      public: Boolean(row.public_id),
+      input: fieldsFromSchema(row.input_schema),
+    };
+  });
 }
 
 export async function openInterface(
@@ -311,14 +240,6 @@ export async function openInterface(
   userId: string,
   appId: string,
 ): Promise<InterfaceAccess | { error: string } | null> {
-  const code = getCodeApp(appId);
-  if (code) {
-    const allowed = await codeAppsFor(env, userId);
-    if (!allowed.some((app) => app.id === code.id)) return null;
-    const record = codeAppRecord(code);
-    if ("error" in record) return record;
-    return { record, kind: "code", role: "member", ownerId: userId };
-  }
   const row = await env.DB.prepare(
     `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, created_at, updated_at, owner_id
      FROM apps
@@ -338,7 +259,6 @@ export async function openInterface(
   if (!row) return null;
   return {
     record: toRecord(row),
-    kind: "record",
     role: row.owner_id === userId ? "owner" : "member",
     ownerId: row.owner_id,
   };
@@ -389,19 +309,12 @@ export async function interfacePromptForMessages(
 }
 
 async function listNameableInterfaces(env: Env, userId: string): Promise<NamedApp[]> {
-  const [rows, code] = await Promise.all([visibleRows(env, userId), codeAppsFor(env, userId)]);
-  return [
-    ...rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      inputFields: fieldsFromSchema(row.input_schema),
-    })),
-    ...code.map((app) => ({
-      id: app.id,
-      name: app.name,
-      inputFields: app.input,
-    })),
-  ];
+  const rows = await visibleRows(env, userId);
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    inputFields: fieldsFromSchema(row.input_schema),
+  }));
 }
 
 export async function readApp(env: Env, ownerId: string, appId: string): Promise<AppRecord | null> {
@@ -860,6 +773,7 @@ export async function deleteApp(env: Env, ownerId: string, appId: string): Promi
     env.DB.prepare("DELETE FROM app_tools WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_agent_db_calls WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_agents WHERE app_id = ?").bind(appId),
+    env.DB.prepare("DELETE FROM app_workflows WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_versions WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_messages WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_database_agents WHERE app_id = ?").bind(appId),
@@ -873,7 +787,10 @@ export type AppFocusRows = {
   toolsConfigured: boolean;
   toolKeys: string[];
   agentsConfigured: boolean;
+  /** Agents granted a plain-language turn (intx.callAgent). */
   agentIds: string[];
+  /** Agents with at least one granted database call (intx.callAgentDb). */
+  databaseAgentIds: string[];
 };
 
 export async function readAppFocus(env: Env, appId: string): Promise<AppFocusRows | null> {
@@ -883,11 +800,12 @@ export async function readAppFocus(env: Env, appId: string): Promise<AppFocusRow
   if (!row) return null;
   const toolsConfigured = row.tools_set === 1;
   const agentsConfigured = row.agents_set === 1;
-  const [toolKeys, agentIds] = await Promise.all([
+  const [toolKeys, agentIds, databaseAgentIds] = await Promise.all([
     toolsConfigured ? readAppToolKeys(env, appId) : Promise.resolve([] as string[]),
     agentsConfigured ? readAppAgentIds(env, appId) : Promise.resolve([] as string[]),
+    agentsConfigured ? readAppDatabaseAgentIds(env, appId) : Promise.resolve([] as string[]),
   ]);
-  return { toolsConfigured, toolKeys, agentsConfigured, agentIds };
+  return { toolsConfigured, toolKeys, agentsConfigured, agentIds, databaseAgentIds };
 }
 
 async function readAppToolKeys(env: Env, appId: string): Promise<string[]> {
@@ -899,6 +817,15 @@ async function readAppToolKeys(env: Env, appId: string): Promise<string[]> {
 
 async function readAppAgentIds(env: Env, appId: string): Promise<string[]> {
   const result = await env.DB.prepare("SELECT agent_id FROM app_agents WHERE app_id = ? ORDER BY agent_id")
+    .bind(appId)
+    .all<{ agent_id: string }>();
+  return result.results.map((row) => row.agent_id);
+}
+
+async function readAppDatabaseAgentIds(env: Env, appId: string): Promise<string[]> {
+  const result = await env.DB.prepare(
+    "SELECT DISTINCT agent_id FROM app_agent_db_calls WHERE app_id = ? ORDER BY agent_id",
+  )
     .bind(appId)
     .all<{ agent_id: string }>();
   return result.results.map((row) => row.agent_id);
@@ -916,56 +843,6 @@ export async function writeAppTools(env: Env, appId: string, keys: string[]): Pr
       ),
     ),
     env.DB.prepare("UPDATE apps SET tools_set = 1 WHERE id = ?").bind(appId),
-  ]);
-}
-
-export async function readCodeAppFocus(env: Env, appId: string): Promise<AppFocusRows> {
-  const row = await env.DB.prepare("SELECT tools_set, agents_set FROM code_app_focus WHERE app_id = ?")
-    .bind(appId)
-    .first<{ tools_set: number; agents_set: number }>();
-  if (!row) return { toolsConfigured: false, toolKeys: [], agentsConfigured: false, agentIds: [] };
-  const toolsConfigured = row.tools_set === 1;
-  const agentsConfigured = row.agents_set === 1;
-  const [toolKeys, agentIds] = await Promise.all([
-    toolsConfigured ? readAppToolKeys(env, appId) : Promise.resolve([] as string[]),
-    agentsConfigured ? readAppAgentIds(env, appId) : Promise.resolve([] as string[]),
-  ]);
-  return { toolsConfigured, toolKeys, agentsConfigured, agentIds };
-}
-
-export async function writeCodeAppTools(env: Env, appId: string, keys: string[]): Promise<void> {
-  const now = new Date().toISOString();
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM app_tools WHERE app_id = ?").bind(appId),
-    ...keys.map((key) =>
-      env.DB.prepare("INSERT INTO app_tools (app_id, tool_key, created_at) VALUES (?, ?, ?)").bind(
-        appId,
-        key,
-        now,
-      ),
-    ),
-    env.DB.prepare(
-      `INSERT INTO code_app_focus (app_id, tools_set, agents_set) VALUES (?, 1, 0)
-       ON CONFLICT(app_id) DO UPDATE SET tools_set = 1`,
-    ).bind(appId),
-  ]);
-}
-
-export async function writeCodeAppAgents(env: Env, appId: string, agentIds: string[]): Promise<void> {
-  const now = new Date().toISOString();
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM app_agents WHERE app_id = ?").bind(appId),
-    ...agentIds.map((agentId) =>
-      env.DB.prepare("INSERT INTO app_agents (app_id, agent_id, created_at) VALUES (?, ?, ?)").bind(
-        appId,
-        agentId,
-        now,
-      ),
-    ),
-    env.DB.prepare(
-      `INSERT INTO code_app_focus (app_id, tools_set, agents_set) VALUES (?, 0, 1)
-       ON CONFLICT(app_id) DO UPDATE SET agents_set = 1`,
-    ).bind(appId),
   ]);
 }
 

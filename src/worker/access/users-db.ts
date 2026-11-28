@@ -1,4 +1,4 @@
-import { deleteOwnedAgent } from "../agents/agent-stub";
+import { deleteOwnedAgent, discardUserAgentStores } from "../agents/agent-stub";
 
 export type Person = {
   id: string;
@@ -60,6 +60,7 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
   for (const agent of agents.results) {
     await deleteOwnedAgent(env, userId, agent.id);
   }
+  await discardUserAgentStores(env, userId);
 
   const interfaces = await env.DB.prepare("SELECT id FROM apps WHERE owner_id = ?")
     .bind(userId)
@@ -82,6 +83,11 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
       "DELETE FROM app_agents WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
     ).bind(userId),
     env.DB.prepare("DELETE FROM apps WHERE owner_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM agent_workflows WHERE workflow_id IN (SELECT id FROM workflows WHERE owner_id = ?)").bind(userId),
+    env.DB.prepare("DELETE FROM app_workflows WHERE workflow_id IN (SELECT id FROM workflows WHERE owner_id = ?)").bind(userId),
+    env.DB.prepare("DELETE FROM workflow_jobs WHERE owner_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM workflow_triggers WHERE workflow_id IN (SELECT id FROM workflows WHERE owner_id = ?)").bind(userId),
+    env.DB.prepare("DELETE FROM workflows WHERE owner_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM mcp_codes WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM mcp_grants WHERE user_id = ?").bind(userId),

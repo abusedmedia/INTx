@@ -3,13 +3,15 @@ import { mountAccessRoutes } from "./access/access-http";
 import { mountAppRoutes } from "./apps/apps-http";
 import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
+import { mountWorkflowRoutes } from "./workflows/http";
+import { mountSidebarOrderRoutes } from "./shell/sidebar-order-http";
 import { parseAdminEmails } from "./auth/admins";
 import { readAgentDbCalls, writeAgentDbCalls } from "./agents/agent-db-call-db";
 import { readAgentDbCallInput, readAgentDbCallsInput } from "./agents/agent-db-call";
 import { confirmAgentDatabaseProposal } from "./agents/agent-database-confirm";
 import { runAgentDbContract } from "./agents/agent-db-run";
 import { deleteOwnedAgent, ensureAgentChat, readAgentStoreTables, startAgentTurn } from "./agents/agent-stub";
-import { agentIsRunning, readChatActivity, readRun } from "./activities/runs-db";
+import { agentStoreIsRunning, readChatActivity, readRun } from "./activities/runs-db";
 import {
   createAgent,
   getAgentAccess,
@@ -53,11 +55,7 @@ import { replyAgentInstructionsAssist } from "./agents/agent-prompt-assist";
 import { readAgentGrants } from "./apps/app-selection";
 import { transcribeAudio } from "./chat/dictate";
 import { extractDocument } from "./chat/extract";
-import {
-  openNovaDictationSocket,
-  readLiveDictation,
-  writeLiveDictation,
-} from "./chat/live-dictation";
+import { openNovaDictationSocket } from "./chat/live-dictation";
 import { MAX_CRAFTED_MESSAGE } from "./tools/crafted-source";
 import { replyToolBuilder } from "./tools/followup-turn";
 import { workerLoadersEnabled } from "./tools/worker-loader";
@@ -91,9 +89,14 @@ import {
   saveToolTriggers,
   shareableTool,
 } from "./tools/tool-trigger-run";
-import { isAccentColor } from "../accent";
+import { runDueWorkflowSchedules } from "./workflows/execute";
 import { findOffer, isLlmProviderId } from "../llm-providers";
-import { readAccent, writeAccent } from "./settings/accent-store";
+import {
+  liveDictationEnabled,
+  readAccent,
+  readCompanyLogo,
+  readCompanyName,
+} from "./settings/deployment";
 import { readGuestAccess, writeGuestAccess } from "./access/invitations-db";
 import {
   readAppModel,
@@ -105,7 +108,6 @@ import {
 import { saveAndSyncTriggers } from "./triggers/trigger-settings";
 import { readTriggerRow, readTriggers, rotateApiToken } from "./triggers/triggers-db";
 import { editingForUser, sectionsForUser } from "./access/groups-db";
-import { listCodeApps } from "../apps/index.ts";
 import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./apps/app-store";
 import { editSection, sectionForPath } from "./access/sections";
 import { isToolKey } from "../tools/select.ts";
@@ -121,10 +123,12 @@ app.get("/auth/login", (c) => startGoogleLogin(c));
 app.get("/auth/callback", (c) => handleGoogleCallback(c));
 app.post("/auth/logout", (c) => logout(c));
 
-app.get("/api/theme", async (c) => {
+app.get("/api/theme", (c) => {
   return c.json({
-    accent: await readAccent(c.env),
+    accent: readAccent(c.env),
     allowSignup: signupAllowed(c.env.ALLOW_SIGNUP),
+    companyName: readCompanyName(c.env),
+    companyLogo: readCompanyLogo(c.env),
   });
 });
 
@@ -152,6 +156,8 @@ app.use("/api/*", async (c, next) => {
 mountAccessRoutes(app);
 mountAppRoutes(app);
 mountActivityRoutes(app);
+mountWorkflowRoutes(app);
+mountSidebarOrderRoutes(app);
 
 app.get("/api/session", async (c) => {
   const user = c.get("user");
@@ -162,12 +168,12 @@ app.get("/api/session", async (c) => {
     sections: await sectionsForUser(c.env, user.id, admin),
     editing: await editingForUser(c.env, user.id, admin),
     workerLoaders: workerLoadersEnabled(c.env),
-    liveDictation: await readLiveDictation(c.env),
+    liveDictation: liveDictationEnabled(c.env),
   });
 });
 
 app.get("/api/tables", async (c) => {
-  return c.json({ records: await listStoreRecords(c.env, listCodeApps()) });
+  return c.json({ records: await listStoreRecords(c.env) });
 });
 
 app.delete("/api/tables/:kind/:id", async (c) => {
@@ -274,13 +280,15 @@ app.patch("/api/agents/:agentId", async (c) => {
     model?: string;
     folder?: unknown;
     starred?: unknown;
+    sharing?: unknown;
   }>();
   const hasName = body.name !== undefined;
   const hasInstructions = body.instructions !== undefined;
   const hasModel = body.model !== undefined || body.provider !== undefined;
   const hasPlacement = body.folder !== undefined || body.starred !== undefined;
-  if (!hasName && !hasInstructions && !hasModel && !hasPlacement) {
-    return c.json({ error: "Send a name, instructions, a model, a folder, and/or preferred." }, 400);
+  const hasSharing = body.sharing !== undefined;
+  if (!hasName && !hasInstructions && !hasModel && !hasPlacement && !hasSharing) {
+    return c.json({ error: "Send a name, instructions, a model, a folder, preferred, and/or sharing." }, 400);
   }
 
   const patch: {
@@ -290,6 +298,7 @@ app.patch("/api/agents/:agentId", async (c) => {
     model?: string;
     folder?: unknown;
     starred?: unknown;
+    sharing?: "shared" | "personal";
   } = {};
   if (hasName) {
     const name = body.name?.trim() ?? "";
@@ -332,6 +341,12 @@ app.patch("/api/agents/:agentId", async (c) => {
   }
   if (body.folder !== undefined) patch.folder = body.folder;
   if (body.starred !== undefined) patch.starred = body.starred;
+  if (hasSharing) {
+    if (body.sharing !== "shared" && body.sharing !== "personal") {
+      return c.json({ error: "Choose shared or personal." }, 400);
+    }
+    patch.sharing = body.sharing;
+  }
 
   const agent = await updateAgentForOwner(c.env, user.id, agentId, patch);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
@@ -647,7 +662,7 @@ app.get("/api/dictate/stream", async (c) => {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
     return c.json({ error: "Expected a WebSocket upgrade." }, 426);
   }
-  if (!(await readLiveDictation(c.env))) {
+  if (!liveDictationEnabled(c.env)) {
     return c.json({ error: "Live dictation is off." }, 403);
   }
   try {
@@ -672,15 +687,15 @@ app.get("/api/agents/:agentId/messages", async (c) => {
   if (!Number.isFinite(limit) || limit < 1) {
     return c.json({ error: "Choose how many messages to load." }, 400);
   }
-  const page = await listChatMessagePage(c.env, agentId, { limit, beforeId });
+  const page = await listChatMessagePage(c.env, agentId, { limit, beforeId }, user.id);
   if ("error" in page) return c.json({ error: page.error }, 400);
-  const running = await agentIsRunning(c.env, agentId);
+  const running = await agentStoreIsRunning(c.env, agentId, user.id);
   return c.json({
     agent: { ...toAgentView(access.agent), role: access.role },
     messages: page.messages,
     hasMore: page.hasMore,
     running,
-    activity: running ? await readChatActivity(c.env, agentId) : null,
+    activity: running ? await readChatActivity(c.env, agentId, user.id) : null,
   });
 });
 
@@ -1016,9 +1031,7 @@ function parseSettings(raw: string): unknown {
 app.get("/api/admin/settings", async (c) => {
   return c.json({
     admins: parseAdminEmails(c.env.ADMIN_EMAILS),
-    accent: await readAccent(c.env),
     guestAccess: await readGuestAccess(c.env),
-    liveDictation: await readLiveDictation(c.env),
     llm: await readLlmPublic(c.env),
     appModel: await readAppModel(c.env),
     agentPrompt: await readStoredAgentPrompt(c.env),
@@ -1028,9 +1041,7 @@ app.get("/api/admin/settings", async (c) => {
 
 app.put("/api/admin/settings", async (c) => {
   const body = await c.req.json<{
-    accent?: string;
     guestAccess?: boolean;
-    liveDictation?: boolean;
     llm?: {
       provider?: string;
       model?: string;
@@ -1040,23 +1051,11 @@ app.put("/api/admin/settings", async (c) => {
     agentPrompt?: string;
     agentModel?: { provider?: string; model?: string };
   }>();
-  if (body.accent !== undefined) {
-    if (!isAccentColor(body.accent)) {
-      return c.json({ error: "Choose an accent from the theme list." }, 400);
-    }
-    await writeAccent(c.env, body.accent);
-  }
   if (body.guestAccess !== undefined) {
     if (typeof body.guestAccess !== "boolean") {
       return c.json({ error: "Choose whether guest access is on." }, 400);
     }
     await writeGuestAccess(c.env, body.guestAccess);
-  }
-  if (body.liveDictation !== undefined) {
-    if (typeof body.liveDictation !== "boolean") {
-      return c.json({ error: "Choose whether live dictation is on." }, 400);
-    }
-    await writeLiveDictation(c.env, body.liveDictation);
   }
   if (body.llm !== undefined) {
     const models = Array.isArray(body.llm.models)
@@ -1105,9 +1104,7 @@ app.put("/api/admin/settings", async (c) => {
     if (error) return c.json({ error }, 400);
   }
   return c.json({
-    accent: await readAccent(c.env),
     guestAccess: await readGuestAccess(c.env),
-    liveDictation: await readLiveDictation(c.env),
     llm: await readLlmPublic(c.env),
     appModel: await readAppModel(c.env),
     agentPrompt: await readStoredAgentPrompt(c.env),
@@ -1127,12 +1124,16 @@ function isUpload(value: unknown): value is Blob {
 export { PlatformAgent } from "./agents/agent";
 export { ToolOutbound } from "./tools/tool-outbound";
 export { TurnWorkflow } from "./agents/turn-workflow";
+export { JobWorkflow } from "./workflows/job-workflow";
 
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {
     return app.fetch(request, env, ctx);
   },
   scheduled(controller: { scheduledTime: number }, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(runDueToolSchedules(env, new Date(controller.scheduledTime)));
+    ctx.waitUntil(Promise.all([
+      runDueToolSchedules(env, new Date(controller.scheduledTime)),
+      runDueWorkflowSchedules(env, new Date(controller.scheduledTime)),
+    ]));
   },
 };

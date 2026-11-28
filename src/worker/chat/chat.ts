@@ -7,10 +7,11 @@ import {
   type DocumentDraft,
 } from "../agents/agent-documents.ts";
 import { agentStub, clearAgentChat, startAgentTurn } from "../agents/agent-stub";
-import { getAgentAccess, getAgentById } from "../agents/agents-db";
+import { interactionUserId, runMatchesStore } from "../agents/agent-sharing.ts";
+import { getAgentAccess, getAgentById, type AgentRow } from "../agents/agents-db";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "./chat-steps";
 import { clipChatRow } from "./chat-store";
-import { agentIsRunning, finishRun, readRunningRunId } from "../activities/runs-db";
+import { finishRun, listOpenRuns } from "../activities/runs-db";
 
 export type { ChatStep, ChatDocumentMeta };
 export { CHAT_PAGE_SIZE };
@@ -34,10 +35,10 @@ const MAX_HISTORY = 24;
 const MAX_CONTENT = 8000;
 const MAX_MESSAGE = 4000;
 
-export async function listChatMessages(env: Env, agentId: string): Promise<ChatMessage[]> {
-  const agent = await getAgentById(env, agentId);
-  if (!agent) return [];
-  const stub = await agentStub(env, agent.owner_id, agentId);
+export async function listChatMessages(env: Env, agentId: string, personId = ""): Promise<ChatMessage[]> {
+  const opened = await openChat(env, agentId, personId);
+  if (!opened) return [];
+  const stub = opened.stub;
   const rows = await stub.listChat();
   return withDocumentMeta(stub, rows.map(messageFromRow));
 }
@@ -46,10 +47,11 @@ export async function listChatMessagePage(
   env: Env,
   agentId: string,
   options: { limit?: number; beforeId?: string } = {},
+  personId = "",
 ): Promise<ChatMessagePage | { error: string }> {
-  const agent = await getAgentById(env, agentId);
-  if (!agent) return { messages: [], hasMore: false };
-  const stub = await agentStub(env, agent.owner_id, agentId);
+  const opened = await openChat(env, agentId, personId);
+  if (!opened) return { messages: [], hasMore: false };
+  const stub = opened.stub;
   const page = await stub.listChatPage({
     limit: options.limit ?? CHAT_PAGE_SIZE,
     ...(options.beforeId ? { beforeId: options.beforeId } : {}),
@@ -62,9 +64,9 @@ export async function listChatMessagePage(
 }
 
 export async function insertChatMessages(env: Env, agentId: string, messages: ChatMessage[]): Promise<void> {
-  const agent = await getAgentById(env, agentId);
-  if (!agent) throw new Error("Agent not found.");
-  const stub = await agentStub(env, agent.owner_id, agentId);
+  const opened = await openChat(env, agentId, "");
+  if (!opened) throw new Error("Agent not found.");
+  const stub = opened.stub;
   const rows = messages.map((message) =>
     clipChatRow({
       id: message.id?.trim() || crypto.randomUUID(),
@@ -95,6 +97,7 @@ export async function appendChatMessage(
   steps: ChatStep[] = [],
   thought = "",
   id: string = crypto.randomUUID(),
+  personId = "",
 ): Promise<ChatMessage> {
   const stored = clipChatRow({
     id,
@@ -104,9 +107,9 @@ export async function appendChatMessage(
     stepsJson: serializeChatSteps(role === "assistant" ? steps : []),
     thought,
   });
-  const agent = await getAgentById(env, agentId);
-  if (!agent) throw new Error("Agent not found.");
-  const stub = await agentStub(env, agent.owner_id, agentId);
+  const opened = await openChat(env, agentId, personId);
+  if (!opened) throw new Error("Agent not found.");
+  const stub = opened.stub;
   await stub.appendChat(stored);
   return messageFromRow(stored);
 }
@@ -145,7 +148,7 @@ export async function acceptChatTurn(
     const status = started.reason === "This agent is already running." ? 409 : 400;
     return { error: started.reason ?? "The message could not be sent.", status };
   }
-  const page = await listChatMessagePage(env, agentId);
+  const page = await listChatMessagePage(env, agentId, {}, userId);
   if ("error" in page) return { error: page.error, status: 400 };
   return { ...page, running: true };
 }
@@ -163,7 +166,9 @@ export async function readChatDocument(
   if (!access) return { error: "Agent not found.", status: 404 };
   const id = documentId.trim();
   if (!id || id.length > 200) return { error: "Choose a document to open.", status: 400 };
-  const stub = await agentStub(env, access.ownerId, agentId);
+  const opened = await openChat(env, agentId, userId);
+  if (!opened) return { error: "Agent not found.", status: 404 };
+  const stub = opened.stub;
   const row = await stub.readDocument(id);
   if (!row) return { error: "Document not found.", status: 404 };
   return {
@@ -179,13 +184,17 @@ export async function clearChatMessages(
   env: Env,
   userId: string,
   agentId: string,
-): Promise<ChatMessagePage | { error: string; status: 404 | 409 }> {
+): Promise<ChatMessagePage | { error: string; status: 403 | 404 | 409 }> {
   const access = await getAgentAccess(env, userId, agentId);
   if (!access) return { error: "Agent not found.", status: 404 };
-  if (await agentIsRunning(env, agentId)) {
+  if (access.agent.sharing !== "personal" && access.role !== "owner") {
+    return { error: "Only the owner can clear this chat.", status: 403 };
+  }
+  if ((await openRunsForViewer(env, access.agent, access.ownerId, userId)).length > 0) {
     return { error: "This agent is already running.", status: 409 };
   }
-  const cleared = await clearAgentChat(env, access.ownerId, agentId);
+  const storeUserId = interactionUserId(access.agent.sharing, access.ownerId, userId);
+  const cleared = await clearAgentChat(env, access.ownerId, agentId, storeUserId);
   if (!cleared) return { error: "This agent is already running.", status: 409 };
   return { messages: [], hasMore: false };
 }
@@ -198,7 +207,7 @@ export async function stopChatTurn(
 ): Promise<ChatMessagePage | { error: string; status: 404 }> {
   const access = await getAgentAccess(env, userId, agentId);
   if (!access) return { error: "Agent not found.", status: 404 };
-  const runId = await readRunningRunId(env, agentId);
+  const runId = (await openRunsForViewer(env, access.agent, access.ownerId, userId))[0]?.id ?? null;
   if (runId) {
     await finishRun(env, runId, "error", "Stopped.", "");
     try {
@@ -208,13 +217,14 @@ export async function stopChatTurn(
       // The workflow already finished, or it has not started.
     }
     try {
-      const stub = await agentStub(env, access.ownerId, agentId);
+      const storeUserId = interactionUserId(access.agent.sharing, access.ownerId, userId);
+      const stub = await agentStub(env, access.ownerId, agentId, storeUserId);
       await stub.markRunFinished(runId);
     } catch {
       // The next turn clears a finished run id.
     }
   }
-  const page = await listChatMessagePage(env, agentId);
+  const page = await listChatMessagePage(env, agentId, {}, userId);
   if ("error" in page) return { error: page.error, status: 404 };
   return page;
 }
@@ -228,6 +238,19 @@ function messageFromRow(row: AgentChatRow): ChatMessage {
     steps: parseChatSteps(row.stepsJson),
     thought: row.thought,
   };
+}
+
+async function openChat(env: Env, agentId: string, personId: string) {
+  const agent = await getAgentById(env, agentId);
+  if (!agent) return null;
+  const userId = interactionUserId(agent.sharing, agent.owner_id, personId);
+  return { agent, userId, stub: await agentStub(env, agent.owner_id, agentId, userId) };
+}
+
+async function openRunsForViewer(env: Env, agent: AgentRow, ownerId: string, viewerId: string) {
+  const storeUserId = interactionUserId(agent.sharing, ownerId, viewerId);
+  const runs = await listOpenRuns(env, agent.id);
+  return runs.filter((run) => runMatchesStore(agent.sharing, ownerId, storeUserId, run));
 }
 
 async function withDocumentMeta(

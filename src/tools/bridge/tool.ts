@@ -97,7 +97,7 @@ export function bridgeIdentity(surface: string): { name: string; description: st
       return {
         name: "Apps",
         description:
-          "Lists the apps this person can open, with built-in flag, folder, starred, public, and input model. Use when the page or agent needs that catalog.",
+          "Lists the apps this person can open, with folder, starred, public, and input model. Use when the page or agent needs that catalog.",
       };
     case "Tools":
       return {

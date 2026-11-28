@@ -180,14 +180,19 @@ export function jsonSchemaPrompt(schema: ResponseSchema): string {
 export function agentCatalogLine(agent: {
   id: string;
   name: string;
+  /** When false, the catalog lists only database calls (no plain-language turn). Defaults to true. */
+  plainLanguage?: boolean;
   apiResponseSchema?: string;
   dbCalls?: { name: string; inputSchema: string; outputSchema: string }[];
 }): string {
   const name = agent.name.replace(/\s+/g, " ").trim().slice(0, 80);
+  const plainLanguage = agent.plainLanguage !== false;
   const schema = parseApiResponseSchema(agent.apiResponseSchema);
-  const reply = schema
-    ? `${agent.id} (${name}). JSON reply: ${clipCatalogSchema(JSON.stringify(schema))}.`
-    : `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`;
+  const reply = plainLanguage
+    ? schema
+      ? `${agent.id} (${name}). JSON reply: ${clipCatalogSchema(JSON.stringify(schema))}.`
+      : `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`
+    : `${agent.id} (${name}). Database only.`;
   const calls = (agent.dbCalls ?? []).filter((call) => call.outputSchema.trim());
   if (calls.length === 0) return reply;
   const listed = calls
