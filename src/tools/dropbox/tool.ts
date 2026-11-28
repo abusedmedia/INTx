@@ -8,7 +8,7 @@ const tool: ToolPlugin = {
   key: "dropbox",
   name: "Dropbox",
   description:
-    "Uses this Dropbox account when the person asks to list, find, read, upload, or change a file or folder. Pass operation and the fields that operation needs. An empty path is the root. Returns a short JSON result.",
+    "Uses this Dropbox account when the person asks to list, find, read, upload, share, or change a file or folder. Pass operation and the fields that operation needs. An empty path is the root. Returns a short JSON result.",
   parameters: {
     type: "object",
     properties: {
@@ -16,12 +16,12 @@ const tool: ToolPlugin = {
         type: "string",
         enum: DROPBOX_OPERATIONS,
         description:
-          "list_folder starts at path. list_continue passes cursor for the next page of that listing. A cursor does not open a different path.",
+          "list_folder starts at path. list_continue passes cursor for the next page of that listing. A cursor does not open a different path. create_shared_link makes a public download link for path. temporary_link is a short-lived direct file URL.",
       },
       path: {
         type: "string",
         description:
-          "Path starting with /, or a Dropbox id. Empty lists or searches the root. This is the source path for move and copy.",
+          "Path starting with /, or a Dropbox id. Empty lists or searches the root. This is the source path for move and copy. Required for create_shared_link.",
       },
       toPath: {
         type: "string",
@@ -69,7 +69,7 @@ const tool: ToolPlugin = {
       key: "refreshToken",
       label: "Refresh token",
       description:
-        "Name of a Worker secret that holds the refresh token from an offline Dropbox authorization. It starts with DROPBOX_. The Dropbox app needs account_info.read, files.metadata.read, files.content.read, and files.content.write. The value stays on the Worker.",
+        "Name of a Worker secret that holds the refresh token from an offline Dropbox authorization. It starts with DROPBOX_. The Dropbox app needs account_info.read, files.metadata.read, files.content.read, files.content.write, sharing.read, and sharing.write. The value stays on the Worker.",
       prefix: DROPBOX_PREFIX,
       default: "DROPBOX_REFRESH_TOKEN",
     },

@@ -30,15 +30,17 @@ Open **Permissions**. Check these scopes, stay on that tab, and choose **Submit*
 - `files.metadata.read`
 - `files.content.read`
 - `files.content.write`
+- `sharing.read`
+- `sharing.write`
 
-Do this before the next step. The refresh token keeps the scopes granted at authorization. Turning on a scope later needs a new authorization and a new refresh token.
+Do this before the next step. The refresh token keeps the scopes granted at authorization. Turning on a scope later needs a new authorization and a new refresh token. Public download links need `sharing.write` (and `sharing.read` when a link already exists).
 
 ## 4. Get the refresh token
 
 Sign in to the browser as the Dropbox account whose files the tool should use. Open this address, with the app key in place of `APP_KEY`:
 
 ```text
-https://www.dropbox.com/oauth2/authorize?client_id=APP_KEY&response_type=code&token_access_type=offline&scope=account_info.read%20files.metadata.read%20files.content.read%20files.content.write
+https://www.dropbox.com/oauth2/authorize?client_id=APP_KEY&response_type=code&token_access_type=offline&scope=account_info.read%20files.metadata.read%20files.content.read%20files.content.write%20sharing.read%20sharing.write
 ```
 
 `token_access_type=offline` is what makes Dropbox return a refresh token. Allow the app. Dropbox shows an authorization code on the page. Copy it and exchange it at once. The code works once and expires quickly.

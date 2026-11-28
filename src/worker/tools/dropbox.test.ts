@@ -201,6 +201,18 @@ test("file operations use the Dropbox path for that operation", async () => {
       url: "https://api.dropboxapi.com/2/files/get_temporary_link",
       body: { path: "/a.txt" },
     },
+    {
+      args: { operation: "create_shared_link", path: "/a.txt" },
+      url: "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings",
+      body: {
+        path: "/a.txt",
+        settings: {
+          audience: { ".tag": "public" },
+          access: { ".tag": "viewer" },
+          allow_download: true,
+        },
+      },
+    },
   ];
   for (const item of cases) {
     clearDropboxTokens();
@@ -231,14 +243,71 @@ test("file operations use the Dropbox path for that operation", async () => {
           link: "https://dl.dropboxusercontent.com/file",
         });
       }
+      if (item.args.operation === "create_shared_link") {
+        return jsonResponse({
+          ".tag": "file",
+          name: "a.txt",
+          path_lower: "/a.txt",
+          url: "https://www.dropbox.com/s/abc/a.txt?dl=0",
+          id: "id:share1",
+        });
+      }
       return jsonResponse({ metadata: { ".tag": "file", name: "a.txt", path_display: "/a.txt", size: 4 } });
     };
     const result = JSON.parse(await runDropbox(item.args, secrets, fetchImpl));
     assert.equal(seen?.url, item.url);
     assert.deepEqual(JSON.parse(seen?.body ?? ""), item.body);
     if (item.args.operation === "temporary_link") assert.equal(result.link, "https://dl.dropboxusercontent.com/file");
+    if (item.args.operation === "create_shared_link") {
+      assert.deepEqual(result, {
+        name: "a.txt",
+        path: "/a.txt",
+        link: "https://www.dropbox.com/s/abc/a.txt?dl=1",
+        pathLower: "/a.txt",
+        id: "id:share1",
+      });
+    }
     if (item.args.operation === "search") assert.equal(result.entries[0].path, "/Docs/notes.txt");
   }
+});
+
+test("create_shared_link reuses an existing public link", async () => {
+  clearDropboxTokens();
+  const urls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.endsWith("/oauth2/token")) return tokenResponse();
+    if (url.endsWith("/users/get_current_account")) {
+      return jsonResponse({ root_info: { ".tag": "user", root_namespace_id: "7", home_namespace_id: "7" } });
+    }
+    if (url.endsWith("/create_shared_link_with_settings")) {
+      return jsonResponse(
+        {
+          error_summary: "shared_link_already_exists/...",
+          error: {
+            ".tag": "shared_link_already_exists",
+            metadata: {
+              ".tag": "file",
+              name: "a.txt",
+              path_lower: "/a.txt",
+              url: "https://www.dropbox.com/s/exist/a.txt?dl=0",
+            },
+          },
+        },
+        409,
+      );
+    }
+    return jsonResponse({});
+  };
+  const result = JSON.parse(await runDropbox({ operation: "create_shared_link", path: "/a.txt" }, secrets, fetchImpl));
+  assert.equal(urls.filter((url) => url.endsWith("/list_shared_links")).length, 0);
+  assert.deepEqual(result, {
+    name: "a.txt",
+    path: "/a.txt",
+    link: "https://www.dropbox.com/s/exist/a.txt?dl=1",
+    pathLower: "/a.txt",
+  });
 });
 
 test("upload and download stay on the content host", async () => {

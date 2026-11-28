@@ -24,6 +24,7 @@ export const DROPBOX_OPERATIONS = [
   "upload",
   "download",
   "temporary_link",
+  "create_shared_link",
 ] as const;
 
 const OPERATIONS = new Set<string>(DROPBOX_OPERATIONS);
@@ -46,7 +47,7 @@ type Item = {
 type RpcCall = { kind: "rpc"; url: string; body: unknown; pageLimit?: number | null; collectAll?: boolean };
 type UploadCall = { kind: "upload"; arg: unknown; contents: string };
 type DownloadCall = { kind: "download"; arg: unknown; path: string };
-type LinkCall = { kind: "link"; url: string; body: unknown; path: string };
+type LinkCall = { kind: "link"; url: string; body: unknown; path: string; shared?: boolean };
 type DropboxCall = RpcCall | UploadCall | DownloadCall | LinkCall;
 
 type CachedToken = { accessToken: string; expiresAt: number };
@@ -86,6 +87,10 @@ export async function runDropbox(
         tokenCache.delete(secrets.refreshToken);
         pathRoots.delete(access);
       }
+    }
+    if (built.call.kind === "link" && built.call.shared) {
+      const shared = await resolveSharedLink(built.call, response, access, secrets, tokens, fetchImpl);
+      return seal(shared.result, shared.tokens);
     }
     let result = await readResult(built.call, response);
     if (built.call.kind === "rpc" && built.call.collectAll && !result.error) {
@@ -190,6 +195,24 @@ function buildCall(args: Record<string, unknown>): { call: DropboxCall } | { err
   if (operation === "download") return { call: { kind: "download", arg: { path }, path } };
   if (operation === "temporary_link") {
     return { call: { kind: "link", url: `${RPC}/2/files/get_temporary_link`, body: { path }, path } };
+  }
+  if (operation === "create_shared_link") {
+    return {
+      call: {
+        kind: "link",
+        url: `${RPC}/2/sharing/create_shared_link_with_settings`,
+        body: {
+          path,
+          settings: {
+            audience: { ".tag": "public" },
+            access: { ".tag": "viewer" },
+            allow_download: true,
+          },
+        },
+        path,
+        shared: true,
+      },
+    };
   }
   const endpoint = operation === "create_folder" ? "create_folder_v2" : operation === "delete" ? "delete_v2" : "get_metadata";
   return { call: { kind: "rpc", url: `${RPC}/2/files/${endpoint}`, body: { path } } };
@@ -299,6 +322,122 @@ function pathRootHeader(body: unknown): string | null {
   const homeId = textField(info, "home_namespace_id");
   if (!rootId || rootId === homeId) return null;
   return dropboxArg({ ".tag": "root", root: rootId });
+}
+
+async function resolveSharedLink(
+  call: LinkCall,
+  response: Response,
+  startAccess: string,
+  secrets: DropboxSecrets,
+  tokens: string[],
+  fetchImpl: typeof fetch,
+): Promise<{ result: Record<string, unknown>; tokens: string[] }> {
+  if (response.ok) {
+    return { result: sharedLinkResult(await readJson(response), call.path), tokens };
+  }
+  if (response.status === 429) return { result: { error: "Dropbox is rate limiting this call." }, tokens };
+  if (response.status === 401) return { result: { error: "Dropbox refused the access token." }, tokens };
+  const body = await readJson(response);
+  if (sharedLinkAlreadyExists(body)) {
+    const existing = sharedLinkResult(sharedLinkErrorMetadata(body), call.path);
+    if (typeof existing.link === "string") return { result: existing, tokens };
+    return listExistingSharedLink(call.path, startAccess, secrets, tokens, fetchImpl);
+  }
+  return { result: { error: errorFromBody(body, response.status) }, tokens };
+}
+
+async function listExistingSharedLink(
+  path: string,
+  startAccess: string,
+  secrets: DropboxSecrets,
+  tokens: string[],
+  fetchImpl: typeof fetch,
+): Promise<{ result: Record<string, unknown>; tokens: string[] }> {
+  const call: RpcCall = {
+    kind: "rpc",
+    url: `${RPC}/2/sharing/list_shared_links`,
+    body: { path, direct_only: true },
+  };
+  let access = startAccess;
+  let hidden = tokens;
+  let response = await send(call, access, fetchImpl);
+  if (response.status === 401) {
+    await response.body?.cancel();
+    tokenCache.delete(secrets.refreshToken);
+    pathRoots.delete(access);
+    const again = await accessToken(secrets, fetchImpl, true);
+    if ("error" in again) return { result: { error: again.error }, tokens: hidden };
+    access = again.accessToken;
+    hidden = [...hidden, access];
+    response = await send(call, access, fetchImpl);
+    if (response.status === 401) {
+      tokenCache.delete(secrets.refreshToken);
+      pathRoots.delete(access);
+    }
+  }
+  if (!response.ok) return { result: { error: await readError(response) }, tokens: hidden };
+  const body = await readJson(response);
+  const links = body && typeof body === "object" && Array.isArray((body as { links?: unknown }).links)
+    ? (body as { links: unknown[] }).links
+    : [];
+  for (const entry of links) {
+    const result = sharedLinkResult(entry, path);
+    if (typeof result.link === "string") return { result, tokens: hidden };
+  }
+  return { result: { error: "Dropbox already has a shared link for that path, but did not return it." }, tokens: hidden };
+}
+
+function sharedLinkAlreadyExists(body: unknown): boolean {
+  if (!body || typeof body !== "object") return false;
+  const summary = textField(body, "error_summary");
+  if (summary.startsWith("shared_link_already_exists")) return true;
+  const error = (body as { error?: unknown }).error;
+  return !!error && typeof error === "object" && (error as { ".tag"?: unknown })[".tag"] === "shared_link_already_exists";
+}
+
+function sharedLinkErrorMetadata(body: unknown): unknown {
+  if (!body || typeof body !== "object") return null;
+  const error = (body as { error?: unknown }).error;
+  if (!error || typeof error !== "object") return null;
+  return (error as { metadata?: unknown }).metadata ?? null;
+}
+
+function sharedLinkResult(body: unknown, fallbackPath: string): Record<string, unknown> {
+  if (!body || typeof body !== "object") return { error: "Dropbox did not return a link." };
+  const record = body as Record<string, unknown>;
+  const link = downloadableSharedLink(httpsLink(record.url) ?? httpsLink(record.link));
+  if (!link) return { error: "Dropbox did not return a link." };
+  const name = typeof record.name === "string" ? record.name : "";
+  const pathLower = typeof record.path_lower === "string" ? record.path_lower : "";
+  const id = typeof record.id === "string" ? record.id : "";
+  const result: Record<string, unknown> = {
+    name,
+    path: pathLower || fallbackPath,
+    link,
+  };
+  if (pathLower) result.pathLower = pathLower;
+  if (id) result.id = id;
+  return result;
+}
+
+function downloadableSharedLink(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    url.searchParams.set("dl", "1");
+    url.searchParams.delete("raw");
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function errorFromBody(body: unknown, status: number): string {
+  if (status === 429) return "Dropbox is rate limiting this call.";
+  if (status === 401) return "Dropbox refused the access token.";
+  const summary = textField(body, "error_summary");
+  if (summary) return summary.replace(/\s+/g, " ").trim().slice(0, 200);
+  return `Dropbox returned ${status}.`;
 }
 
 async function readResult(call: DropboxCall, response: Response): Promise<Record<string, unknown>> {
