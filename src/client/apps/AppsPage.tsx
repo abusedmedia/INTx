@@ -706,7 +706,7 @@ export function AppsPage({
                   hint={
                     editingLocked
                       ? "Editing is locked. Agents stay as they are until you turn Editing locked off in Settings."
-                      : "Open an agent and choose each way to call it. Plain language uses intx.callAgent. Each database call uses intx.callAgentDb on its own."
+                      : "Open an agent and choose each way to call it. Plain language uses intx.callAgent and returns plain text. Turn on that agent's API with a JSON reply schema when the page needs structured JSON. Each database call uses intx.callAgentDb on its own."
                   }
                   empty="No agents are open to you."
                   disabled={editingLocked}

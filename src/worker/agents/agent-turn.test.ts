@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveTurnInput, turnCallUserId, turnInputMessageId, turnVisitError } from "./turn-input.ts";
+import {
+  replyForTrigger,
+  resolveTurnInput,
+  turnCallUserId,
+  turnInputMessageId,
+  turnVisitError,
+} from "./turn-input.ts";
 import { emptyTriggerSettings } from "../triggers/triggers.ts";
 
 test("a disabled schedule does not start a turn", () => {
@@ -50,6 +56,38 @@ test("an MCP call does not require the API or function switch", () => {
     input: "Check the queue.",
   });
   assert.deepEqual(resolveTurnInput("mcp", emptyTriggerSettings(), " "), { input: "Run now." });
+});
+
+test("an app call without API returns plain text", () => {
+  assert.deepEqual(replyForTrigger("app", emptyTriggerSettings()), {
+    replyMode: "text",
+    jsonSchema: null,
+  });
+});
+
+test("an app call with API on uses the JSON reply schema", () => {
+  const settings = {
+    ...emptyTriggerSettings(),
+    apiEnabled: true,
+    apiResponseSchema: JSON.stringify({
+      type: "object",
+      properties: { answer: { type: "string" } },
+      required: ["answer"],
+      additionalProperties: false,
+    }),
+  };
+  const reply = replyForTrigger("app", settings);
+  assert.equal("error" in reply, false);
+  if ("error" in reply) return;
+  assert.equal(reply.replyMode, "json");
+  assert.ok(reply.jsonSchema);
+});
+
+test("an app call with API on and no schema is refused", () => {
+  const settings = { ...emptyTriggerSettings(), apiEnabled: true, apiResponseSchema: "" };
+  assert.deepEqual(replyForTrigger("app", settings), {
+    error: "This agent API has no JSON reply schema.",
+  });
 });
 
 test("a function call stays inside the call chain", () => {

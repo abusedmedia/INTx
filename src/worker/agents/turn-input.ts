@@ -1,8 +1,30 @@
+import { parseApiResponseSchema, type ResponseSchema } from "../../response-model.ts";
+import type { AgentReplyMode } from "../chat/chat-prompt.ts";
 import { MAX_TRIGGER_INPUT, type TriggerSettings } from "../triggers/triggers.ts";
 
 const MAX_CALLS = 4;
 
 export type TurnTrigger = "chat" | "schedule" | "api" | "function" | "app" | "mcp";
+
+/** Reply shape for a trigger. App plain-language calls need no API; API on adds the JSON schema. */
+export function replyForTrigger(
+  trigger: string,
+  triggers: TriggerSettings,
+): { replyMode: AgentReplyMode; jsonSchema: ResponseSchema | null } | { error: string } {
+  if (trigger === "app") {
+    if (!triggers.apiEnabled) return { replyMode: "text", jsonSchema: null };
+    const schema = parseApiResponseSchema(triggers.apiResponseSchema);
+    if (!schema) return { error: "This agent API has no JSON reply schema." };
+    return { replyMode: "json", jsonSchema: schema };
+  }
+  if (trigger === "api") {
+    const schema = parseApiResponseSchema(triggers.apiResponseSchema);
+    if (!schema) return { error: "This agent API has no JSON reply schema." };
+    return { replyMode: "json", jsonSchema: schema };
+  }
+  if (trigger === "mcp") return { replyMode: "text", jsonSchema: null };
+  return { replyMode: "widget", jsonSchema: null };
+}
 
 export function turnInputMessageId(runId: string): string {
   return `${runId}:input`;

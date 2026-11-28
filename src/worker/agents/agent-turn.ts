@@ -1,4 +1,4 @@
-import { parseApiResponseSchema, ResponseModelError, type ResponseSchema } from "../../response-model.ts";
+import { ResponseModelError } from "../../response-model.ts";
 import { getAgentById } from "./agents-db";
 import { storeUserForRun } from "./agent-sharing.ts";
 import { runTurn, deliverWebhook, type AgentRunTrigger } from "./agent-run";
@@ -6,13 +6,13 @@ import { insertDocuments, type DocumentDraft } from "./agent-documents.ts";
 import type { StoreSql } from "./agent-store";
 import { appendChatMessage, listChatMessages, modelMessages } from "../chat/chat";
 import { writeChatRow } from "../chat/chat-store";
-import type { AgentReplyMode } from "../chat/chat-prompt";
 import { createProgressWriter } from "../activities/run-progress";
 import { finishRun, insertRun, readRun, writeRunProgress, type RunEconomics } from "../activities/runs-db";
 import { readTriggers } from "../triggers/triggers-db";
-import { MAX_TRIGGER_INPUT, type TriggerSettings } from "../triggers/triggers";
+import { MAX_TRIGGER_INPUT } from "../triggers/triggers";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "../chat/chat-steps";
 import {
+  replyForTrigger,
   resolveTurnInput,
   turnCallUserId,
   turnInputMessageId,
@@ -279,27 +279,4 @@ function storedLauncherId(value: string | undefined): string {
 
 function isWebhookTrigger(trigger: string): trigger is AgentRunTrigger {
   return trigger === "chat" || trigger === "schedule" || trigger === "api" || trigger === "function";
-}
-
-function replyForTrigger(
-  trigger: string,
-  triggers: TriggerSettings,
-): { replyMode: AgentReplyMode; jsonSchema: ResponseSchema | null } | { error: string } {
-  if (trigger === "api" || trigger === "app") {
-    if (trigger === "app" && !triggers.apiEnabled) {
-      return { error: "Turn on the API and set a JSON reply schema before an app can call this agent." };
-    }
-    const schema = parseApiResponseSchema(triggers.apiResponseSchema);
-    if (!schema) {
-      return {
-        error:
-          trigger === "app"
-            ? "Turn on the API and set a JSON reply schema before an app can call this agent."
-            : "This agent API has no JSON reply schema.",
-      };
-    }
-    return { replyMode: "json", jsonSchema: schema };
-  }
-  if (trigger === "mcp") return { replyMode: "text", jsonSchema: null };
-  return { replyMode: "widget", jsonSchema: null };
 }

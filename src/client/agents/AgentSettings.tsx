@@ -523,7 +523,7 @@ export function AgentTriggers({
 
             <Switch
               label="API"
-              description="External callers use a bearer token. Apps call the same agent by id with this JSON reply, without a token."
+              description="External callers use a bearer token. When this is on, an app that calls the agent also gets JSON matching the reply schema, without a token. With it off, a plain-language app call still runs and returns plain text."
               checked={triggers.apiEnabled}
               disabled={saving}
               onChange={(event) => {
@@ -540,8 +540,8 @@ export function AgentTriggers({
                 <Text size="xs" c="dimmed">
                   Header Authorization: Bearer &lt;token&gt;. Body {`{"input":"..."}`}. The response is the run id,
                   and the turn finishes if the caller disconnects. Read it with GET /api/agents/{agentId}/runs/&lt;runId&gt;
-                  and the same token. An app with this agent checked calls it the same way without a token. The run
-                  output is JSON matching this schema.
+                  and the same token. An app with Plain language checked on this agent calls it without a token. With
+                  API on, that run output is JSON matching this schema.
                 </Text>
                 <Textarea
                   label="JSON reply"

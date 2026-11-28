@@ -252,7 +252,8 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /The next message is the label of each chosen option/);
   assert.match(prompt, /one input fence/);
   assert.match(prompt, /Leave the fence out to keep the current model/);
-  assert.match(prompt, /agent's API reply schema/);
+  assert.match(prompt, /API on with a JSON reply schema/);
+  assert.match(prompt, /Otherwise it is plain text/);
   assert.match(prompt, /Persist only by calling a tool from the list below/);
   assert.match(prompt, /they have not said who can read it/);
   assert.match(prompt, /the reply is a selection widget and no component/);
