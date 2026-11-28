@@ -44,8 +44,15 @@ test("list_folder refreshes once and hides the credentials", async () => {
     if (url.endsWith("/oauth2/token")) return tokenResponse();
     return jsonResponse({
       entries: [
-        { ".tag": "file", name: "notes.txt", path_display: "/notes.txt", size: 12, id: "id:abc" },
-        { ".tag": "folder", name: "Docs", path_display: "/Docs" },
+        {
+          ".tag": "file",
+          name: "notes.txt",
+          path_display: "/Notes.txt",
+          path_lower: "/notes.txt",
+          size: 12,
+          id: "id:abc",
+        },
+        { ".tag": "folder", name: "Docs", path_display: "/Docs", path_lower: "/docs", id: "id:folder" },
       ],
       cursor: "cursor-1",
       has_more: true,
@@ -62,8 +69,8 @@ test("list_folder refreshes once and hides the credentials", async () => {
   assert.deepEqual(first, {
     path: "/",
     entries: [
-      { tag: "file", name: "notes.txt", path: "/notes.txt", size: 12 },
-      { tag: "folder", name: "Docs", path: "/Docs" },
+      { tag: "file", name: "notes.txt", path: "/Notes.txt", pathLower: "/notes.txt", id: "id:abc", size: 12 },
+      { tag: "folder", name: "Docs", path: "/Docs", pathLower: "/docs", id: "id:folder" },
     ],
     hasMore: true,
     cursor: "cursor-1",

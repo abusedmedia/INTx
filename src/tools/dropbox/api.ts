@@ -38,6 +38,8 @@ type Item = {
   tag: string;
   name: string;
   path: string;
+  pathLower?: string;
+  id?: string;
   size?: number;
 };
 
@@ -478,9 +480,13 @@ function itemFrom(value: unknown): Item | null {
   const record = value as Record<string, unknown>;
   const tag = typeof record[".tag"] === "string" ? record[".tag"] : "";
   const name = typeof record.name === "string" ? record.name : "";
-  const path = typeof record.path_display === "string" ? record.path_display : typeof record.path_lower === "string" ? record.path_lower : "";
-  if (!tag && !name && !path) return null;
+  const pathLower = typeof record.path_lower === "string" ? record.path_lower : "";
+  const path = typeof record.path_display === "string" ? record.path_display : pathLower;
+  const id = typeof record.id === "string" ? record.id : "";
+  if (!tag && !name && !path && !id) return null;
   const item: Item = { tag, name, path };
+  if (pathLower) item.pathLower = pathLower;
+  if (id) item.id = id;
   if (typeof record.size === "number" && Number.isFinite(record.size)) item.size = record.size;
   return item;
 }
