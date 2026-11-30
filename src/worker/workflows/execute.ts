@@ -1,11 +1,21 @@
 import { mcpCallTool } from "../../tools/mcp/client.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { isToolEnabled } from "../../tools/select.ts";
+import { selectAgentDbCall } from "../agents/agent-db-call.ts";
+import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
+import { runAgentDbContract } from "../agents/agent-db-run.ts";
+import { getAgentForOwner } from "../agents/agents-db.ts";
 import { cronMatches, scheduleMinute } from "../triggers/cron.ts";
 import { readMcpCall, readArgumentsObject } from "../tools/tool-triggers.ts";
 import { finishService, loadToolCatalog, runPlugin } from "../tools/tools.ts";
 import { runMcpCall } from "../tools/mcp-client-oauth.ts";
-import { inputObjectError, jsonText, mapTemplate, type StepContext, type WorkflowStepDef } from "./steps.ts";
+import {
+  inputObjectError,
+  jsonText,
+  mapTemplate,
+  type StepContext,
+  type WorkflowStepDef,
+} from "./steps.ts";
 import {
   finishJobRecord,
   insertJob,
@@ -83,18 +93,65 @@ export async function runDueWorkflowSchedules(env: Env, when: Date): Promise<voi
   }
 }
 
+export type LoopContext = { item: unknown; index: number };
+
+/** Mark a top-level for-each step as running. */
+export async function beginForeachStep(
+  env: Env,
+  job: WorkflowJobRecord,
+  stepId: string,
+): Promise<JobStepState[]> {
+  const steps = mark(job.steps, stepId, {
+    status: "running",
+    startedAt: new Date().toISOString(),
+    error: null,
+    input: null,
+    output: null,
+  });
+  await writeJobSteps(env, job.id, steps);
+  return steps;
+}
+
+/** Finish a top-level for-each with the collected per-item results. */
+export async function finishForeachStep(
+  env: Env,
+  jobId: string,
+  stepId: string,
+  outcome: { ok: true; output: unknown } | { ok: false; error: string; output?: unknown },
+): Promise<JobStepState[]> {
+  const job = await readJob(env, jobId);
+  if (!job) return [];
+  const steps = mark(job.steps, stepId, {
+    status: outcome.ok ? "done" : "error",
+    output: outcome.ok ? outcome.output : (outcome.output ?? null),
+    error: outcome.ok ? null : outcome.error,
+    finishedAt: new Date().toISOString(),
+  });
+  await writeJobSteps(env, jobId, steps);
+  return steps;
+}
+
 export async function executeWorkflowStep(
   env: Env,
   job: WorkflowJobRecord,
   step: WorkflowStepDef,
   prior: Record<string, unknown>,
+  loop?: LoopContext,
 ): Promise<{ ok: true; output: unknown; steps: JobStepState[] } | { ok: false; error: string; steps: JobStepState[] }> {
-  const running = mark(job.steps, step.id, { status: "running", startedAt: new Date().toISOString(), error: null });
-  await writeJobSteps(env, job.id, running);
-  const context: StepContext = { input: job.input, steps: prior };
+  const trackTopLevel = !loop;
+  const running = trackTopLevel
+    ? mark(job.steps, step.id, { status: "running", startedAt: new Date().toISOString(), error: null })
+    : job.steps;
+  if (trackTopLevel) await writeJobSteps(env, job.id, running);
+  const context: StepContext = {
+    input: job.input,
+    steps: prior,
+    ...(loop ? { item: loop.item, index: loop.index } : {}),
+  };
   const mapped = mapTemplate(step.args, context);
   const args = readArgumentsObject(mapped);
   if ("error" in args) {
+    if (!trackTopLevel) return { ok: false, error: args.error, steps: running };
     const steps = mark(running, step.id, {
       status: "error",
       error: args.error,
@@ -105,6 +162,7 @@ export async function executeWorkflowStep(
   }
   const storedInput = jsonText(args.arguments);
   if (typeof storedInput !== "string") {
+    if (!trackTopLevel) return { ok: false, error: storedInput.error, steps: running };
     const steps = mark(running, step.id, {
       status: "error",
       error: storedInput.error,
@@ -114,8 +172,11 @@ export async function executeWorkflowStep(
     return { ok: false, error: storedInput.error, steps };
   }
   try {
-    const text = await callStepTool(env, step.toolKey, args.arguments, job.userId);
+    const text = step.agentId
+      ? await callStepDatabase(env, step, args.arguments, job)
+      : await callStepTool(env, step.toolKey, args.arguments, job.userId);
     const output = parseToolOutput(text);
+    if (!trackTopLevel) return { ok: true, output, steps: running };
     const steps = mark(running, step.id, {
       status: "done",
       input: args.arguments,
@@ -128,6 +189,7 @@ export async function executeWorkflowStep(
   } catch (error) {
     if (error instanceof PermanentStepError) {
       const message = error.message.slice(0, 500);
+      if (!trackTopLevel) return { ok: false, error: message, steps: running };
       const steps = mark(running, step.id, {
         status: "error",
         input: args.arguments,
@@ -175,6 +237,23 @@ async function callStepTool(env: Env, toolKey: string, args: Record<string, unkn
     return finishService(env, toolKey, called);
   }
   return runPlugin(plugin, args, env, { userId });
+}
+
+async function callStepDatabase(
+  env: Env,
+  step: WorkflowStepDef,
+  args: Record<string, unknown>,
+  job: WorkflowJobRecord,
+): Promise<string> {
+  const agentId = step.agentId ?? "";
+  const agent = await getAgentForOwner(env, job.ownerId, agentId);
+  if (!agent) throw new PermanentStepError("Each database step needs an agent you own.");
+  const contract = selectAgentDbCall(await readAgentDbCalls(env, agentId), step.callName ?? "");
+  if ("error" in contract) throw new PermanentStepError(contract.error);
+  const personId = job.userId || job.ownerId;
+  const ran = await runAgentDbContract(env, job.ownerId, agentId, contract, args, personId);
+  if ("error" in ran) throw new PermanentStepError(ran.error);
+  return ran.result;
 }
 
 export class PermanentStepError extends Error {}

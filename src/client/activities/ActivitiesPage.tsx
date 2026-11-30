@@ -146,7 +146,16 @@ type WorkflowActivityItem = {
   lastAt: string;
 };
 type WorkflowCatalog = { owners: ActivityOwner[]; workflows: WorkflowActivityItem[] };
-type WorkflowJobStep = { id: string; name: string; toolKey: string; status: string; error: string | null; output: unknown };
+type WorkflowJobStep = {
+  id: string;
+  name: string;
+  toolKey: string;
+  agentId?: string;
+  callName?: string;
+  status: string;
+  error: string | null;
+  output: unknown;
+};
 type WorkflowJob = {
   id: string;
   trigger: string;

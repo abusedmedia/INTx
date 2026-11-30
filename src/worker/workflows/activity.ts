@@ -116,6 +116,10 @@ function activityJob(job: WorkflowJobRecord) {
       id: step.id,
       name: step.name,
       toolKey: step.toolKey,
+      ...(step.agentId ? { agentId: step.agentId, callName: step.callName ?? "" } : {}),
+      ...(typeof step.foreachItems === "string"
+        ? { foreachItems: step.foreachItems, foreachSteps: step.foreachSteps ?? [] }
+        : {}),
       status: step.status,
       input: step.input,
       output: step.output,

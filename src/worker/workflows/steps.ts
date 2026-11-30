@@ -1,6 +1,8 @@
 import type { FunctionParameters } from "../triggers/triggers.ts";
 
 export const MAX_WORKFLOW_STEPS = 20;
+export const MAX_FOREACH_STEPS = 8;
+export const MAX_FOREACH_ITEMS = 40;
 export const MAX_WORKFLOW_NAME = 80;
 export const MAX_WORKFLOW_DESCRIPTION = 2000;
 export const MAX_STEP_JSON = 8000;
@@ -8,16 +10,32 @@ export const MAX_JOB_JSON = 100_000;
 export const MAX_STEP_RETRIES = 5;
 
 const STEP_ID = /^s_[a-z0-9]{8}$/;
-const REF = /\{\{\s*(input|steps)\.([A-Za-z0-9_.-]+)\s*\}\}/g;
-const EXACT_REF = /^\{\{\s*(input|steps)\.([A-Za-z0-9_.-]+)\s*\}\}$/;
+const REF = /\{\{\s*(?:(input|steps|item)(?:\.([A-Za-z0-9_.-]+))?|(index))\s*\}\}/g;
+const EXACT_REF = /^\{\{\s*(?:(input|steps|item)(?:\.([A-Za-z0-9_.-]+))?|(index))\s*\}\}$/;
 
 export type WorkflowStepDef = {
   id: string;
   name: string;
+  /** Enabled tool key. Empty when the step is a database call or a for-each. */
   toolKey: string;
+  /** Agent this person owns. Set with callName for a database-call step. */
+  agentId?: string;
+  /** Enabled database call on that agent. Empty when that agent has one unnamed call. */
+  callName?: string;
+  /**
+   * Template that resolves to an array. When set, this step is a for-each:
+   * foreachSteps run once per item. Child args may use {{item}}, {{item.path}}, and {{index}}.
+   */
+  foreachItems?: string;
+  /** Leaf steps inside a for-each. Not nested further. */
+  foreachSteps?: WorkflowStepDef[];
   args: unknown;
   retries: number;
 };
+
+const TOOL_KEY = /^[a-z][a-z0-9_]{0,63}$/;
+const AGENT_ID = /^[A-Za-z0-9-]{1,80}$/;
+const CALL_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export type WorkflowDefinition = {
   name: string;
@@ -30,6 +48,8 @@ export type WorkflowDefinition = {
 export type StepContext = {
   input: unknown;
   steps: Record<string, unknown>;
+  item?: unknown;
+  index?: number;
 };
 
 export function newStepId(): string {
@@ -37,6 +57,10 @@ export function newStepId(): string {
   crypto.getRandomValues(bytes);
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return `s_${hex}`;
+}
+
+export function isForeachStep(step: Pick<WorkflowStepDef, "foreachItems">): boolean {
+  return typeof step.foreachItems === "string";
 }
 
 export function readWorkflowDefinition(value: {
@@ -77,20 +101,7 @@ export function readWorkflowDefinition(value: {
 }
 
 export function readSteps(value: unknown): WorkflowStepDef[] | { error: string } {
-  if (!Array.isArray(value)) return { error: "Send the steps as a list." };
-  if (value.length > MAX_WORKFLOW_STEPS) {
-    return { error: `Use at most ${MAX_WORKFLOW_STEPS} steps.` };
-  }
-  const steps: WorkflowStepDef[] = [];
-  const seen = new Set<string>();
-  for (const item of value) {
-    const step = readStep(item);
-    if ("error" in step) return step;
-    if (seen.has(step.id)) return { error: "Each step needs its own id." };
-    seen.add(step.id);
-    steps.push(step);
-  }
-  return steps;
+  return readStepList(value, { allowForeach: true, max: MAX_WORKFLOW_STEPS, seen: new Set() });
 }
 
 export function inputObjectError(schemaText: string, input: unknown): string | null {
@@ -134,7 +145,7 @@ export function parametersFromSchema(schemaText: string): FunctionParameters {
   };
 }
 
-/** Replace {{input.path}} and {{steps.stepId.path}}. A string that is only a reference keeps the value's type. */
+/** Replace {{input.path}}, {{steps.stepId.path}}, {{item.path}}, and {{index}}. A string that is only a reference keeps the value's type. */
 export function mapTemplate(value: unknown, context: StepContext): unknown {
   if (typeof value === "string") return mapString(value, context);
   if (Array.isArray(value)) return value.map((item) => mapTemplate(item, context));
@@ -144,6 +155,21 @@ export function mapTemplate(value: unknown, context: StepContext): unknown {
     return next;
   }
   return value;
+}
+
+/** Resolve a for-each items template to an array, or an error. */
+export function resolveForeachItems(
+  itemsTemplate: string,
+  context: StepContext,
+): { items: unknown[] } | { error: string } {
+  const mapped = mapTemplate(itemsTemplate, context);
+  if (!Array.isArray(mapped)) return { error: "For each needs an array. Use {{steps.stepId}} or {{input.field}} that is a list." };
+  if (mapped.length > MAX_FOREACH_ITEMS) {
+    return { error: `For each can run at most ${MAX_FOREACH_ITEMS} items.` };
+  }
+  const encoded = jsonText(mapped);
+  if (typeof encoded !== "string") return { error: encoded.error };
+  return { items: mapped };
 }
 
 export function jsonText(value: unknown, limit = MAX_JOB_JSON): string | { error: string } {
@@ -157,14 +183,74 @@ export function jsonText(value: unknown, limit = MAX_JOB_JSON): string | { error
   return text;
 }
 
-function readStep(value: unknown): WorkflowStepDef | { error: string } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "Each step needs a tool." };
+/** Select value for a tool step or an agent database-call step. */
+export function stepTargetValue(step: Pick<WorkflowStepDef, "toolKey" | "agentId" | "callName">): string {
+  if (step.agentId) return `agentdb:${step.agentId}:${step.callName ?? ""}`;
+  return step.toolKey;
+}
+
+export function readStepTarget(
+  value: string,
+): { toolKey: string } | { agentId: string; callName: string } | { error: string } {
+  if (value.startsWith("agentdb:")) {
+    const rest = value.slice("agentdb:".length);
+    const split = rest.indexOf(":");
+    if (split < 0) return { error: "Each database step needs an agent you own." };
+    const agentId = rest.slice(0, split);
+    const callName = rest.slice(split + 1);
+    if (!AGENT_ID.test(agentId)) return { error: "Each database step needs an agent you own." };
+    if (callName && !CALL_NAME.test(callName)) {
+      return { error: "Name each database call with letters, numbers, and underscores." };
+    }
+    return { agentId, callName };
+  }
+  if (!TOOL_KEY.test(value)) return { error: "Each step needs an enabled tool or a database call." };
+  return { toolKey: value };
+}
+
+function readStepList(
+  value: unknown,
+  options: { allowForeach: boolean; max: number; seen: Set<string> },
+): WorkflowStepDef[] | { error: string } {
+  if (!Array.isArray(value)) return { error: "Send the steps as a list." };
+  if (value.length > options.max) {
+    return {
+      error: options.allowForeach
+        ? `Use at most ${options.max} steps.`
+        : `Use at most ${options.max} steps inside for each.`,
+    };
+  }
+  const steps: WorkflowStepDef[] = [];
+  for (const item of value) {
+    const step = readStep(item, options.allowForeach, options.seen);
+    if ("error" in step) return step;
+    steps.push(step);
+  }
+  return steps;
+}
+
+function readStep(
+  value: unknown,
+  allowForeach: boolean,
+  seen: Set<string>,
+): WorkflowStepDef | { error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { error: "Each step needs an enabled tool, a database call, or a for each." };
+  }
   const body = value as Record<string, unknown>;
   const id = typeof body.id === "string" && STEP_ID.test(body.id) ? body.id : newStepId();
+  if (seen.has(id)) return { error: "Each step needs its own id." };
+  seen.add(id);
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name || name.length > MAX_WORKFLOW_NAME) return { error: "Name each step." };
-  const toolKey = typeof body.toolKey === "string" ? body.toolKey.trim() : "";
-  if (!/^[a-z][a-z0-9_]{0,63}$/.test(toolKey)) return { error: "Each step needs an enabled tool." };
+
+  const hasForeach =
+    body.foreachItems !== undefined || (Array.isArray(body.foreachSteps) && body.foreachSteps.length > 0);
+  if (hasForeach) {
+    if (!allowForeach) return { error: "For each cannot nest another for each." };
+    return readForeachStep(body, id, name, seen);
+  }
+
   if (body.args === undefined) return { error: "Each step needs an arguments object." };
   const argsText = jsonText(body.args, MAX_STEP_JSON);
   if (typeof argsText !== "string") return { error: "Each step's arguments must be JSON." };
@@ -172,7 +258,57 @@ function readStep(value: unknown): WorkflowStepDef | { error: string } {
   if (typeof retries !== "number" || !Number.isInteger(retries) || retries < 0 || retries > MAX_STEP_RETRIES) {
     return { error: `Retries are a whole number from 0 to ${MAX_STEP_RETRIES}.` };
   }
+  const toolKey = typeof body.toolKey === "string" ? body.toolKey.trim() : "";
+  const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
+  const callName = typeof body.callName === "string" ? body.callName.trim() : "";
+  if (agentId) {
+    if (!AGENT_ID.test(agentId)) return { error: "Each database step needs an agent you own." };
+    if (callName && !CALL_NAME.test(callName)) {
+      return { error: "Name each database call with letters, numbers, and underscores." };
+    }
+    if (toolKey) return { error: "A database step does not name a tool." };
+    return { id, name, toolKey: "", agentId, callName, args: body.args, retries };
+  }
+  if (!TOOL_KEY.test(toolKey)) {
+    return { error: "Each step needs an enabled tool, a database call, or a for each." };
+  }
+  if (callName) return { error: "A tool step does not name a database call." };
   return { id, name, toolKey, args: body.args, retries };
+}
+
+function readForeachStep(
+  body: Record<string, unknown>,
+  id: string,
+  name: string,
+  seen: Set<string>,
+): WorkflowStepDef | { error: string } {
+  const foreachItems = typeof body.foreachItems === "string" ? body.foreachItems.trim() : "";
+  if (!foreachItems) {
+    return { error: "For each needs an items expression, for example {{steps.list}}." };
+  }
+  if (foreachItems.length > MAX_STEP_JSON) return { error: "The for each items expression is too long." };
+  const children = readStepList(body.foreachSteps ?? [], {
+    allowForeach: false,
+    max: MAX_FOREACH_STEPS,
+    seen,
+  });
+  if ("error" in children) return children;
+  if (children.length === 0) return { error: "For each needs at least one step inside it." };
+  if (typeof body.toolKey === "string" && body.toolKey.trim()) {
+    return { error: "A for each step does not name a tool." };
+  }
+  if (typeof body.agentId === "string" && body.agentId.trim()) {
+    return { error: "A for each step does not name a database call." };
+  }
+  return {
+    id,
+    name,
+    toolKey: "",
+    foreachItems,
+    foreachSteps: children,
+    args: {},
+    retries: 0,
+  };
 }
 
 function inputSchemaError(text: string): string | null {
@@ -235,10 +371,16 @@ function valueMatches(value: unknown, type: string): boolean {
 
 function mapString(text: string, context: StepContext): unknown {
   const exact = EXACT_REF.exec(text);
-  if (exact) return lookup(exact[1] ?? "", exact[2] ?? "", context);
+  if (exact) {
+    if (exact[3] === "index") return context.index;
+    return lookup(exact[1] ?? "", exact[2] ?? "", context);
+  }
   if (!text.includes("{{")) return text;
-  return text.replace(REF, (_full, root: string, path: string) => {
-    const value = lookup(root, path, context);
+  return text.replace(REF, (_full, root: string | undefined, path: string | undefined, indexToken: string | undefined) => {
+    if (indexToken === "index") {
+      return context.index === undefined ? "" : String(context.index);
+    }
+    const value = lookup(root ?? "", path ?? "", context);
     if (value === undefined || value === null) return "";
     if (typeof value === "string") return value;
     try {
@@ -250,14 +392,24 @@ function mapString(text: string, context: StepContext): unknown {
 }
 
 function lookup(root: string, path: string, context: StepContext): unknown {
-  const base = root === "input" ? context.input : context.steps;
+  if (root === "index") return context.index;
+  const base = root === "input" ? context.input : root === "item" ? context.item : context.steps;
+  if (!path) return base;
   return dig(base, path.split(".").filter(Boolean));
 }
 
 function dig(value: unknown, path: string[]): unknown {
   let current = value;
   for (const key of path) {
-    if (!current || typeof current !== "object" || Array.isArray(current)) return undefined;
+    if (Array.isArray(current)) {
+      const index = Number(key);
+      if (!Number.isInteger(index) || String(index) !== key || index < 0 || index >= current.length) {
+        return undefined;
+      }
+      current = current[index];
+      continue;
+    }
+    if (!current || typeof current !== "object") return undefined;
     current = (current as Record<string, unknown>)[key];
   }
   return current;

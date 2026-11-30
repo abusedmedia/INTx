@@ -335,7 +335,14 @@ function parseJobSteps(text: string): JobStepState[] {
 function isStepDef(value: unknown): value is WorkflowStepDef {
   if (!value || typeof value !== "object") return false;
   const step = value as Partial<WorkflowStepDef>;
-  return typeof step.id === "string" && typeof step.name === "string" && typeof step.toolKey === "string";
+  if (typeof step.id !== "string" || typeof step.name !== "string") return false;
+  if (typeof step.foreachItems === "string") {
+    return Array.isArray(step.foreachSteps);
+  }
+  if (typeof step.agentId === "string" && step.agentId) {
+    return typeof step.toolKey === "string" && (step.callName === undefined || typeof step.callName === "string");
+  }
+  return typeof step.toolKey === "string" && step.toolKey.length > 0;
 }
 
 function isJobStep(value: unknown): value is JobStepState {

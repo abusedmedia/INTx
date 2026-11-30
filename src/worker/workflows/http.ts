@@ -13,6 +13,7 @@ import {
   saveAgentWorkflowChoices,
   saveAppWorkflowChoices,
 } from "./grants.ts";
+import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
 import { inputObjectError, readWorkflowDefinition } from "./steps.ts";
 import {
   deleteWorkflow,
@@ -37,7 +38,11 @@ import {
 
 export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
   app.get("/api/workflows/tools", async (c) => {
-    return c.json({ tools: await listCallableTools(c.env) });
+    const user = c.get("user");
+    return c.json({
+      tools: await listCallableTools(c.env),
+      databaseCalls: await listWorkflowDatabaseCalls(c.env, user.id),
+    });
   });
 
   app.get("/api/workflows", async (c) => {
@@ -84,8 +89,8 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     if ("error" in definition) return c.json({ error: definition.error }, 400);
     if (body.steps !== undefined) {
       const allowed = await callableToolKeys(c.env);
-      const missing = definition.steps.find((step) => !allowed.has(step.toolKey));
-      if (missing) return c.json({ error: "Each step needs an enabled tool." }, 400);
+      const invalid = await workflowStepsError(c.env, user.id, definition.steps, allowed);
+      if (invalid) return c.json({ error: invalid }, 400);
     }
     const enabled = body.enabled === undefined ? undefined : body.enabled === true;
     if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
@@ -276,6 +281,10 @@ function jobView(job: WorkflowJobRecord) {
       id: step.id,
       name: step.name,
       toolKey: step.toolKey,
+      ...(step.agentId ? { agentId: step.agentId, callName: step.callName ?? "" } : {}),
+      ...(typeof step.foreachItems === "string"
+        ? { foreachItems: step.foreachItems, foreachSteps: step.foreachSteps ?? [] }
+        : {}),
       status: step.status,
       input: step.input,
       output: step.output,
