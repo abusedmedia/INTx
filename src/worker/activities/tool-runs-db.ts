@@ -1,7 +1,10 @@
 import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
-import { ACTIVITY_LIST_MAX } from "./activity-args.ts";
+import { ACTIVITY_LIST_DEFAULT } from "./activity-args.ts";
 
 export type ToolRunTrigger = "test" | "schedule" | "api" | "agent" | "app" | "mcp";
+
+/** Same ceiling as tool call results and workflow step payloads. */
+export const MAX_TOOL_RUN_PAYLOAD = 100_000;
 
 export type ToolActivityItem = {
   key: string;
@@ -20,7 +23,10 @@ export type ToolRunRow = {
   trigger: string;
   status: string;
   error: string | null;
+  input: string;
+  output: string;
   createdAt: string;
+  finishedAt: string | null;
 };
 
 export type ToolTriggerTotal = {
@@ -33,6 +39,19 @@ export type ToolActivityDetail = {
   tool: { key: string; name: string };
   totals: { calls: number; errors: number; byTrigger: ToolTriggerTotal[] };
   runs: ToolRunRow[];
+};
+
+export type ToolRunRecord = {
+  toolKey: string;
+  userId: string;
+  caller?: string;
+  trigger: ToolRunTrigger;
+  status: "done" | "error";
+  error: string | null;
+  input?: unknown;
+  output?: string;
+  /** ISO start time. Defaults to finish time when omitted. */
+  startedAt?: string;
 };
 
 type ToolListRow = {
@@ -51,7 +70,10 @@ type RunRow = {
   trigger: string;
   status: string;
   error: string | null;
+  input: string;
+  output: string;
   created_at: string;
+  finished_at: string | null;
 };
 
 const TRIGGERS = new Set<ToolRunTrigger>(["test", "schedule", "api", "agent", "app", "mcp"]);
@@ -60,19 +82,26 @@ export function isToolRunTrigger(value: string): value is ToolRunTrigger {
   return TRIGGERS.has(value as ToolRunTrigger);
 }
 
-export async function recordToolRun(
-  env: Env,
-  input: {
-    toolKey: string;
-    userId: string;
-    caller?: string;
-    trigger: ToolRunTrigger;
-    status: "done" | "error";
-    error: string | null;
-  },
-): Promise<void> {
+/** JSON or plain text for Activities, clipped so a large Test payload does not fill D1. */
+export function clipToolRunPayload(value: unknown): string {
+  let text: string;
+  try {
+    text = typeof value === "string" ? value : JSON.stringify(value ?? null);
+  } catch {
+    return "";
+  }
+  if (text.length <= MAX_TOOL_RUN_PAYLOAD) return text;
+  return `${text.slice(0, MAX_TOOL_RUN_PAYLOAD)}…`;
+}
+
+export async function recordToolRun(env: Env, input: ToolRunRecord): Promise<void> {
+  const finishedAt = new Date().toISOString();
+  const started = (input.startedAt ?? "").trim();
+  const createdAt = started && !Number.isNaN(Date.parse(started)) ? started : finishedAt;
   await env.DB.prepare(
-    `INSERT INTO tool_runs (id, tool_key, user_id, caller, trigger, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tool_runs (
+       id, tool_key, user_id, caller, trigger, status, error, input, output, created_at, finished_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       crypto.randomUUID(),
@@ -82,23 +111,16 @@ export async function recordToolRun(
       input.trigger,
       input.status,
       input.error ? input.error.slice(0, 500) : null,
-      new Date().toISOString(),
+      clipToolRunPayload(input.input ?? ""),
+      clipToolRunPayload(input.output ?? ""),
+      createdAt,
+      finishedAt,
     )
     .run();
 }
 
 /** A failed activity write does not change the tool result. */
-export async function rememberToolRun(
-  env: Env,
-  input: {
-    toolKey: string;
-    userId: string;
-    caller?: string;
-    trigger: ToolRunTrigger;
-    status: "done" | "error";
-    error: string | null;
-  },
-): Promise<void> {
+export async function rememberToolRun(env: Env, input: ToolRunRecord): Promise<void> {
   try {
     await recordToolRun(env, input);
   } catch {
@@ -150,7 +172,7 @@ export async function listToolActivity(env: Env): Promise<ToolActivityItem[]> {
 export async function readToolActivity(
   env: Env,
   toolKey: string,
-  limit = ACTIVITY_LIST_MAX,
+  limit = ACTIVITY_LIST_DEFAULT,
   since = "",
 ): Promise<ToolActivityDetail | null> {
   const exists = await env.DB.prepare("SELECT 1 AS ok FROM tool_runs WHERE tool_key = ? LIMIT 1")
@@ -189,7 +211,10 @@ export async function readToolActivity(
        r.trigger AS trigger,
        r.status AS status,
        r.error AS error,
-       r.created_at AS created_at
+       COALESCE(r.input, '') AS input,
+       COALESCE(r.output, '') AS output,
+       r.created_at AS created_at,
+       r.finished_at AS finished_at
      FROM tool_runs r
      LEFT JOIN users u ON u.id = r.user_id
      WHERE r.tool_key = ? ${since ? "AND r.created_at >= ?" : ""}
@@ -211,7 +236,10 @@ export async function readToolActivity(
       trigger: row.trigger,
       status: row.status,
       error: row.error,
+      input: row.input ?? "",
+      output: row.output ?? "",
       createdAt: row.created_at,
+      finishedAt: row.finished_at,
     })),
   };
 }

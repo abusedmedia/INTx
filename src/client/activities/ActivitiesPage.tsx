@@ -125,7 +125,10 @@ type ToolRun = {
   trigger: string;
   status: string;
   error: string | null;
+  input: string;
+  output: string;
   createdAt: string;
+  finishedAt: string | null;
 };
 type ToolDetail = {
   tool: { key: string; name: string };
@@ -191,19 +194,15 @@ function activityQuery(ownerId: string, launcherId: string): string {
 }
 
 function PlatformActivity({
-  kind,
   loaded,
   error,
   selected,
   app,
-  tool,
 }: {
-  kind: "apps" | "tools";
   loaded: boolean;
   error: string | null;
   selected: boolean;
   app: AppDetail | null;
-  tool: ToolDetail | null;
 }) {
   return (
     <Box className={selected ? "intx-page intx-page--interface" : "intx-page intx-page--empty"}>
@@ -212,56 +211,227 @@ function PlatformActivity({
           {error}
         </Alert>
       ) : null}
-      {!selected || (kind === "apps" ? !app : !tool) ? (
+      {!selected || !app ? (
         <EmptyBody
           picture="agent"
           sentence={
             !loaded || selected
               ? "Loading activity."
-              : kind === "apps"
-                ? "An app open shows up here when someone opens the page, including a public link."
-                : "A tool call shows up here after Test, a schedule, an API call, an agent, an app, or MCP."
+              : "An app open shows up here when someone opens the page, including a public link."
           }
         />
       ) : (
         <Box className="intx-interface-stage intx-activity-stage">
           <ScrollArea type="auto" offsetScrollbars>
-            {kind === "apps" && app ? (
-              <ActivityFeed
-                title={app.app.name}
-                subtitle={app.app.ownerEmail}
-                totals={[
-                  { label: "Opens", value: String(app.totals.opens) },
-                  { label: "People", value: String(app.totals.people) },
-                  { label: "Public", value: String(app.totals.publicOpens) },
-                ]}
-                rows={app.accesses.map((row) => ({
-                  id: row.id,
-                  primary: personLabel(row.name, row.email),
-                  secondary: `${accessLabel(row.source, row.event ?? "")} · ${absoluteTime(row.createdAt)}`,
-                }))}
-                empty="No opens in this list."
-              />
-            ) : tool ? (
-              <ActivityFeed
-                title={tool.tool.name}
-                subtitle={tool.totals.byTrigger.map((item) => `${item.trigger} ${item.calls}`).join(" · ")}
-                totals={[
-                  { label: "Calls", value: String(tool.totals.calls) },
-                  { label: "Failed", value: String(tool.totals.errors) },
-                ]}
-                rows={tool.runs.map((row) => ({
-                  id: row.id,
-                  primary: `${toolRunnerLabel(row)} · ${row.trigger} · ${statusLabel(row.status)}`,
-                  secondary: [absoluteTime(row.createdAt), row.error ?? ""].filter(Boolean).join(" · "),
-                }))}
-                empty="No calls in this list."
-              />
-            ) : null}
+            <ActivityFeed
+              title={app.app.name}
+              subtitle={app.app.ownerEmail}
+              totals={[
+                { label: "Opens", value: String(app.totals.opens) },
+                { label: "People", value: String(app.totals.people) },
+                { label: "Public", value: String(app.totals.publicOpens) },
+              ]}
+              rows={app.accesses.map((row) => ({
+                id: row.id,
+                primary: personLabel(row.name, row.email),
+                secondary: `${accessLabel(row.source, row.event ?? "")} · ${absoluteTime(row.createdAt)}`,
+              }))}
+              empty="No opens in this list."
+            />
           </ScrollArea>
         </Box>
       )}
     </Box>
+  );
+}
+
+function ToolActivity({
+  loaded,
+  error,
+  tool,
+  selectedRunId,
+  onSelectRun,
+  asideOpen,
+  onAsideOpen,
+  now,
+}: {
+  loaded: boolean;
+  error: string | null;
+  tool: ToolDetail | null;
+  selectedRunId: string | null;
+  onSelectRun: (id: string | null) => void;
+  asideOpen: boolean;
+  onAsideOpen: (open: boolean) => void;
+  now: number;
+}) {
+  const selectedRun = tool?.runs.find((run) => run.id === selectedRunId) ?? null;
+  return (
+    <Box className={tool ? "intx-page intx-page--interface" : "intx-page intx-page--empty"}>
+      {error ? (
+        <Alert color="red" title="Something went wrong" m="sm">
+          {error}
+        </Alert>
+      ) : null}
+      {!tool ? (
+        <EmptyBody
+          picture="agent"
+          sentence={
+            !loaded
+              ? "Loading activity."
+              : "A tool call shows up here after Test, a schedule, an API call, an agent, an app, or MCP."
+          }
+        />
+      ) : (
+        <InterfaceWorkspace
+          asideOpen={asideOpen}
+          aside={
+            <Tabs value="details" className="intx-interface-tabs">
+              <div className="intx-interface-aside-bar">
+                <Tabs.List>
+                  <Tabs.Tab value="details">Details</Tabs.Tab>
+                </Tabs.List>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="sm"
+                  aria-label={asideOpen ? "Close sidebar" : "Open sidebar"}
+                  aria-expanded={asideOpen}
+                  onClick={() => onAsideOpen(!asideOpen)}
+                >
+                  {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
+                </ActionIcon>
+              </div>
+              <Tabs.Panel value="details" className="intx-interface-tab">
+                <ScrollArea type="auto" offsetScrollbars p="sm">
+                  {selectedRun ? (
+                    <ToolRunDetails run={selectedRun} name={tool.tool.name} now={now} />
+                  ) : (
+                    <ToolSummary tool={tool} />
+                  )}
+                </ScrollArea>
+              </Tabs.Panel>
+            </Tabs>
+          }
+        >
+          <Box className="intx-interface-stage intx-activity-stage">
+            <div className="intx-activity-head">
+              <Text fw={600}>{tool.tool.name}</Text>
+              <Text size="xs" c="dimmed">
+                {tool.totals.byTrigger.map((item) => `${item.trigger} ${item.calls}`).join(" · ") || "No calls yet"}
+              </Text>
+            </div>
+            <ScrollArea flex={1} type="auto" offsetScrollbars>
+              <Stack gap={2} className="intx-activity-runs">
+                {tool.runs.map((run) => (
+                  <UnstyledButton
+                    key={run.id}
+                    className={`intx-activity-run${run.id === selectedRunId ? " intx-activity-run--active" : ""}`}
+                    aria-pressed={run.id === selectedRunId}
+                    onClick={() => {
+                      onSelectRun(run.id === selectedRunId ? null : run.id);
+                      onAsideOpen(true);
+                    }}
+                  >
+                    <Group justify="space-between" wrap="nowrap" gap="xs">
+                      <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+                        <Badge size="xs" variant="light" color={statusColor(run.status)}>
+                          {statusLabel(run.status)}
+                        </Badge>
+                        <Badge size="xs" variant="outline" color="gray">
+                          {run.trigger}
+                        </Badge>
+                        <Text size="sm" truncate>
+                          {toolRunnerLabel(run)}
+                        </Text>
+                      </Group>
+                      <Text size="xs" c="dimmed" style={{ flex: "none" }}>
+                        {relativeTime(run.createdAt, now)}
+                      </Text>
+                    </Group>
+                    <Text size="xs" c="dimmed" truncate mt={4}>
+                      {preview(run.input)}
+                    </Text>
+                  </UnstyledButton>
+                ))}
+                {tool.runs.length === 0 ? (
+                  <Text size="xs" c="dimmed" px="xs" py={6}>
+                    No calls in this list.
+                  </Text>
+                ) : null}
+                {tool.runs.length === 50 ? (
+                  <Text size="xs" c="dimmed" px="xs" py={6}>
+                    The latest 50 calls.
+                  </Text>
+                ) : null}
+              </Stack>
+            </ScrollArea>
+          </Box>
+        </InterfaceWorkspace>
+      )}
+    </Box>
+  );
+}
+
+function ToolSummary({ tool }: { tool: ToolDetail }) {
+  const latest = tool.runs[0] ?? null;
+  return (
+    <Stack gap="sm">
+      <Stack gap={2}>
+        <Text fw={600}>{tool.tool.name}</Text>
+        <Text size="xs" c="dimmed">
+          {tool.totals.byTrigger.map((item) => `${item.trigger} ${item.calls}`).join(" · ") || "No triggers yet"}
+        </Text>
+      </Stack>
+      <Field label="Calls">{String(tool.totals.calls)}</Field>
+      <Field label="Failed">{String(tool.totals.errors)}</Field>
+      <Field label="Last call">{latest ? absoluteTime(latest.createdAt) : "None"}</Field>
+      {latest ? <Field label="Last started by">{toolRunnerLabel(latest)}</Field> : null}
+      <Field label="Listed">{tool.runs.length === 50 ? "The latest 50" : String(tool.runs.length)}</Field>
+    </Stack>
+  );
+}
+
+function ToolRunDetails({ run, name, now }: { run: ToolRun; name: string; now: number }) {
+  return (
+    <Stack gap="sm">
+      <Stack gap={2}>
+        <Text fw={600}>{name}</Text>
+        <Text size="xs" c="dimmed">
+          {toolRunnerLabel(run)}
+        </Text>
+      </Stack>
+      <Group gap="xs">
+        <Badge size="sm" variant="light" color={statusColor(run.status)}>
+          {statusLabel(run.status)}
+        </Badge>
+        <Badge size="sm" variant="outline" color="gray">
+          {run.trigger}
+        </Badge>
+      </Group>
+      <Field label="How it started">{toolRunnerLabel(run)}</Field>
+      <Field label="Started">{absoluteTime(run.createdAt)}</Field>
+      <Field label="Finished">{run.finishedAt ? absoluteTime(run.finishedAt) : "Not recorded"}</Field>
+      <Field label="Duration">
+        {run.finishedAt ? formatDuration(run.createdAt, run.finishedAt, now) || "Not recorded" : "Not recorded"}
+      </Field>
+      <Field label="Input">
+        <Code block className="intx-activity-block">
+          {run.input || "Not recorded"}
+        </Code>
+      </Field>
+      {run.status === "error" ? (
+        <Field label="Error">
+          <Text size="sm" c="red">
+            {run.error || "The tool call failed."}
+          </Text>
+        </Field>
+      ) : null}
+      <Field label="Output">
+        <Code block className="intx-activity-block">
+          {run.output || (run.status === "error" ? "No output" : "Not recorded")}
+        </Code>
+      </Field>
+    </Stack>
   );
 }
 
@@ -496,6 +666,7 @@ export function ActivitiesPage({
   const [toolCatalog, setToolCatalog] = useState<ToolCatalog | null>(null);
   const [selectedToolKey, setSelectedToolKey] = useState<string | null>(null);
   const [toolDetail, setToolDetail] = useState<ToolDetail | null>(null);
+  const [selectedToolRunId, setSelectedToolRunId] = useState<string | null>(null);
   const [loadedTools, setLoadedTools] = useState(false);
   const [workflowCatalog, setWorkflowCatalog] = useState<WorkflowCatalog | null>(null);
   const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
@@ -688,17 +859,23 @@ export function ActivitiesPage({
   useEffect(() => {
     if (kind !== "tools" || !selectedToolKey) {
       setToolDetail(null);
+      setSelectedToolRunId(null);
       return;
     }
     let cancel = false;
     const toolKey = selectedToolKey;
     api<ToolDetail>(`/api/activities/tools/${encodeURIComponent(toolKey)}`)
       .then((body) => {
-        if (!cancel) setToolDetail(body);
+        if (cancel) return;
+        setToolDetail(body);
+        setSelectedToolRunId((current) =>
+          current && body.runs.some((run) => run.id === current) ? current : null,
+        );
       })
       .catch((err: unknown) => {
         if (cancel) return;
         setToolDetail(null);
+        setSelectedToolRunId(null);
         if (messageOf(err) !== "Tool not found.") setError(messageOf(err));
       });
     return () => {
@@ -866,8 +1043,10 @@ export function ActivitiesPage({
       selectedAgentId={selectedId}
       onSelectAgent={(id) => {
         if (kind === "apps") setSelectedAppId(id);
-        else if (kind === "tools") setSelectedToolKey(id);
-        else if (kind === "workflows") setSelectedWorkflowId(id);
+        else if (kind === "tools") {
+          setSelectedToolKey(id);
+          setSelectedToolRunId(null);
+        } else if (kind === "workflows") setSelectedWorkflowId(id);
         else setSelectedAgentId(id);
         setSelectedRunId(null);
         setAsideOpen(true);
@@ -881,14 +1060,23 @@ export function ActivitiesPage({
           selectedJobId={selectedJobId}
           onSelectJob={setSelectedJobId}
         />
-      ) : kind === "apps" || kind === "tools" ? (
+      ) : kind === "tools" ? (
+        <ToolActivity
+          loaded={listLoaded}
+          error={error}
+          tool={toolDetail?.tool.key === selectedToolKey ? toolDetail : null}
+          selectedRunId={selectedToolRunId}
+          onSelectRun={setSelectedToolRunId}
+          asideOpen={asideOpen}
+          onAsideOpen={setAsideOpen}
+          now={now}
+        />
+      ) : kind === "apps" ? (
         <PlatformActivity
-          kind={kind}
           loaded={listLoaded}
           error={error}
           selected={Boolean(selectedId)}
           app={appDetail?.app.id === selectedAppId ? appDetail : null}
-          tool={toolDetail?.tool.key === selectedToolKey ? toolDetail : null}
         />
       ) : (
       <Box className={selectedAgentId ? "intx-page intx-page--interface" : "intx-page intx-page--empty"}>

@@ -108,6 +108,7 @@ export async function runTriggeredTool(
   const body = readApiBody(text, mcpServer);
   if ("error" in body) return { error: body.error, status: 400 };
   const runCaller = trigger === "api" ? caller : "";
+  const startedAt = new Date().toISOString();
 
   let input: unknown = body.value;
   try {
@@ -126,6 +127,8 @@ export async function runTriggeredTool(
           trigger,
           status: "error",
           error: called.error,
+          input,
+          startedAt,
         });
         return { error: called.error, status: 400 };
       }
@@ -144,6 +147,8 @@ export async function runTriggeredTool(
           trigger,
           status: "error",
           error: "This plugin is no longer installed.",
+          input,
+          startedAt,
         });
         return { error: "This plugin is no longer installed.", status: 400 };
       }
@@ -158,16 +163,37 @@ export async function runTriggeredTool(
         trigger,
         status: "error",
         error: "The result is too long.",
+        input,
+        startedAt,
       });
       return { error: "The result is too long.", status: 500 };
     }
     await deliverToolWebhook(env, key, { trigger, input, output, status: "done", error: null });
-    await rememberToolRun(env, { toolKey: key, userId: "", caller: runCaller, trigger, status: "done", error: null });
+    await rememberToolRun(env, {
+      toolKey: key,
+      userId: "",
+      caller: runCaller,
+      trigger,
+      status: "done",
+      error: null,
+      input,
+      output,
+      startedAt,
+    });
     return { output };
   } catch (error) {
     const message = (error instanceof Error ? error.message : "The tool call failed.").slice(0, 500);
     await deliverToolWebhook(env, key, failed(trigger, input, message));
-    await rememberToolRun(env, { toolKey: key, userId: "", caller: runCaller, trigger, status: "error", error: message });
+    await rememberToolRun(env, {
+      toolKey: key,
+      userId: "",
+      caller: runCaller,
+      trigger,
+      status: "error",
+      error: message,
+      input,
+      startedAt,
+    });
     return { error: message, status: 500 };
   }
 }
@@ -181,17 +207,18 @@ export async function noteToolResult(
   userId = "",
 ): Promise<string> {
   const closed = toolMcpClosed(toolKey);
+  const startedAt = new Date().toISOString();
   try {
     const output = await run();
     if (!closed) {
       await deliverToolWebhook(env, toolKey, { trigger, input, output, status: "done", error: null });
     }
-    await rememberToolRun(env, { toolKey, userId, trigger, status: "done", error: null });
+    await rememberToolRun(env, { toolKey, userId, trigger, status: "done", error: null, input, output, startedAt });
     return output;
   } catch (error) {
     const message = (error instanceof Error ? error.message : "The tool call failed.").slice(0, 500);
     if (!closed) await deliverToolWebhook(env, toolKey, failed(trigger, input, message));
-    await rememberToolRun(env, { toolKey, userId, trigger, status: "error", error: message });
+    await rememberToolRun(env, { toolKey, userId, trigger, status: "error", error: message, input, startedAt });
     throw error;
   }
 }

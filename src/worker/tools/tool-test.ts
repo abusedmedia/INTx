@@ -25,25 +25,60 @@ export async function testTool(
     return { error: "That tool is not on this deployment." };
   }
   const meta = catalog.instances.get(key);
+  const startedAt = new Date().toISOString();
   if (meta?.pluginKey === MCP_PLUGIN_KEY) {
     const remote = remoteToolName(name);
     if (!remote) return { error: "Choose a tool." };
+    const input = { name: remote, arguments: args };
     try {
       const called = await runMcpCall(env, key, meta.settings, (auth) => mcpCallTool(auth, remote, args));
       if (typeof called !== "string") {
-        await rememberToolRun(env, { toolKey: key, userId, trigger: "test", status: "error", error: called.error });
+        await rememberToolRun(env, {
+          toolKey: key,
+          userId,
+          trigger: "test",
+          status: "error",
+          error: called.error,
+          input,
+          startedAt,
+        });
         return called;
       }
       const output = await finishService(env, key, called);
       if (output.length > MAX_TEST_OUTPUT) {
-        await rememberToolRun(env, { toolKey: key, userId, trigger: "test", status: "error", error: "The result is too long." });
+        await rememberToolRun(env, {
+          toolKey: key,
+          userId,
+          trigger: "test",
+          status: "error",
+          error: "The result is too long.",
+          input,
+          startedAt,
+        });
         return { output: JSON.stringify({ error: "The result is too long." }) };
       }
-      await rememberToolRun(env, { toolKey: key, userId, trigger: "test", status: "done", error: null });
+      await rememberToolRun(env, {
+        toolKey: key,
+        userId,
+        trigger: "test",
+        status: "done",
+        error: null,
+        input,
+        output,
+        startedAt,
+      });
       return { output };
     } catch (error) {
       const message = error instanceof Error ? error.message : "The tool call failed.";
-      await rememberToolRun(env, { toolKey: key, userId, trigger: "test", status: "error", error: message.slice(0, 500) });
+      await rememberToolRun(env, {
+        toolKey: key,
+        userId,
+        trigger: "test",
+        status: "error",
+        error: message.slice(0, 500),
+        input,
+        startedAt,
+      });
       return { output: JSON.stringify({ error: message.slice(0, 500) }) };
     }
   }
@@ -54,14 +89,39 @@ export async function testTool(
         : await runPlugin(plugin, args, env, { userId });
     const output = plugin.key === AGENTS_KEY ? await finishService(env, AGENTS_KEY, service) : service;
     if (output.length > MAX_TEST_OUTPUT) {
-      await rememberToolRun(env, { toolKey: key, userId, trigger: "test", status: "error", error: "The result is too long." });
+      await rememberToolRun(env, {
+        toolKey: key,
+        userId,
+        trigger: "test",
+        status: "error",
+        error: "The result is too long.",
+        input: args,
+        startedAt,
+      });
       return { output: JSON.stringify({ error: "The result is too long." }) };
     }
-    await rememberToolRun(env, { toolKey: key, userId, trigger: "test", status: "done", error: null });
+    await rememberToolRun(env, {
+      toolKey: key,
+      userId,
+      trigger: "test",
+      status: "done",
+      error: null,
+      input: args,
+      output,
+      startedAt,
+    });
     return { output };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The tool call failed.";
-    await rememberToolRun(env, { toolKey: key, userId, trigger: "test", status: "error", error: message.slice(0, 500) });
+    await rememberToolRun(env, {
+      toolKey: key,
+      userId,
+      trigger: "test",
+      status: "error",
+      error: message.slice(0, 500),
+      input: args,
+      startedAt,
+    });
     return { output: JSON.stringify({ error: message.slice(0, 500) }) };
   }
 }
