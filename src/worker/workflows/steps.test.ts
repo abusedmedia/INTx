@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  findWorkflowStep,
   inputObjectError,
   mapTemplate,
   readStepTarget,
@@ -47,6 +48,21 @@ test("a step can name an agent database call", () => {
     agentId: "11111111-1111-1111-1111-111111111111",
     callName: "list_sheets",
   });
+});
+
+test("a nested step is found by id", () => {
+  const steps = readSteps([
+    {
+      id: "s_abcd1234",
+      name: "Each sheet",
+      foreachItems: "{{input.rows}}",
+      foreachSteps: [{ id: "s_abcd1235", name: "Fetch", toolKey: "sheets_read", args: {}, retries: 0 }],
+    },
+  ]);
+  assert.equal("error" in steps, false);
+  if ("error" in steps) return;
+  assert.equal(findWorkflowStep(steps, "s_abcd1235")?.name, "Fetch");
+  assert.equal(findWorkflowStep(steps, "s_missing00"), null);
 });
 
 test("a for each step runs child templates with item and index", () => {

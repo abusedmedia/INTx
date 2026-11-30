@@ -11,6 +11,7 @@ import { finishService, loadToolCatalog, runPlugin } from "../tools/tools.ts";
 import { runMcpCall } from "../tools/mcp-client-oauth.ts";
 import {
   inputObjectError,
+  isForeachStep,
   jsonText,
   mapTemplate,
   type StepContext,
@@ -173,7 +174,7 @@ export async function executeWorkflowStep(
   }
   try {
     const text = step.agentId
-      ? await callStepDatabase(env, step, args.arguments, job)
+      ? await callStepDatabase(env, step, args.arguments, { ownerId: job.ownerId, userId: job.userId })
       : await callStepTool(env, step.toolKey, args.arguments, job.userId);
     const output = parseToolOutput(text);
     if (!trackTopLevel) return { ok: true, output, steps: running };
@@ -201,6 +202,28 @@ export async function executeWorkflowStep(
     }
     const message = (error instanceof Error ? error.message : "The tool call failed.").slice(0, 500);
     throw new Error(message);
+  }
+}
+
+/** Run one saved step with the given input. Does not start a job. */
+export async function previewWorkflowStep(
+  env: Env,
+  userId: string,
+  step: WorkflowStepDef,
+  context: StepContext,
+): Promise<{ input: unknown; output: unknown } | { error: string }> {
+  if (isForeachStep(step)) return { error: "Run the workflow to test a for each." };
+  const mapped = mapTemplate(step.args, context);
+  const args = readArgumentsObject(mapped);
+  if ("error" in args) return args;
+  try {
+    const text = step.agentId
+      ? await callStepDatabase(env, step, args.arguments, { ownerId: userId, userId })
+      : await callStepTool(env, step.toolKey, args.arguments, userId);
+    return { input: args.arguments, output: parseToolOutput(text) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The step failed.";
+    return { error: message.slice(0, 500) };
   }
 }
 
@@ -243,15 +266,15 @@ async function callStepDatabase(
   env: Env,
   step: WorkflowStepDef,
   args: Record<string, unknown>,
-  job: WorkflowJobRecord,
+  who: { ownerId: string; userId: string },
 ): Promise<string> {
   const agentId = step.agentId ?? "";
-  const agent = await getAgentForOwner(env, job.ownerId, agentId);
+  const agent = await getAgentForOwner(env, who.ownerId, agentId);
   if (!agent) throw new PermanentStepError("Each database step needs an agent you own.");
   const contract = selectAgentDbCall(await readAgentDbCalls(env, agentId), step.callName ?? "");
   if ("error" in contract) throw new PermanentStepError(contract.error);
-  const personId = job.userId || job.ownerId;
-  const ran = await runAgentDbContract(env, job.ownerId, agentId, contract, args, personId);
+  const personId = who.userId || who.ownerId;
+  const ran = await runAgentDbContract(env, who.ownerId, agentId, contract, args, personId);
   if ("error" in ran) throw new PermanentStepError(ran.error);
   return ran.result;
 }

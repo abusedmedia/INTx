@@ -63,6 +63,15 @@ export function isForeachStep(step: Pick<WorkflowStepDef, "foreachItems">): bool
   return typeof step.foreachItems === "string";
 }
 
+export function findWorkflowStep(steps: readonly WorkflowStepDef[], id: string): WorkflowStepDef | null {
+  for (const step of steps) {
+    if (step.id === id) return step;
+    const nested = step.foreachSteps ? findWorkflowStep(step.foreachSteps, id) : null;
+    if (nested) return nested;
+  }
+  return null;
+}
+
 export function readWorkflowDefinition(value: {
   name: unknown;
   description: unknown;

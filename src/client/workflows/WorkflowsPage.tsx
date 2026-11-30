@@ -4,8 +4,10 @@ import {
   Badge,
   Box,
   Button,
+  Collapse,
   Group,
   NumberInput,
+  Paper,
   ScrollArea,
   Select,
   Stack,
@@ -14,6 +16,7 @@ import {
   Text,
   Textarea,
   TextInput,
+  UnstyledButton,
 } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
@@ -94,6 +97,64 @@ type JobRecord = {
 
 type ToolChoice = { key: string; name: string; description: string };
 type DatabaseChoice = { agentId: string; agentName: string; callName: string; label: string };
+type StepRun = { status: string; output: unknown; error: string | null };
+
+function jsonBlock(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function parseJsonObject(text: string, emptyMessage: string): unknown {
+  try {
+    return JSON.parse(text || "{}") as unknown;
+  } catch {
+    throw new Error(emptyMessage);
+  }
+}
+
+function priorFromJob(job: JobRecord | null): Record<string, unknown> {
+  const prior: Record<string, unknown> = {};
+  if (!job) return prior;
+  for (const step of job.steps) {
+    if (step.status === "done") prior[step.id] = step.output;
+  }
+  return prior;
+}
+
+function runForStep(job: JobRecord | null, stepId: string): StepRun | null {
+  if (!job) return null;
+  const direct = job.steps.find((step) => step.id === stepId);
+  if (direct) return { status: direct.status, output: direct.output, error: direct.error };
+  for (const step of job.steps) {
+    const output = step.output;
+    if (!output || typeof output !== "object" || Array.isArray(output) || !("items" in output)) continue;
+    const items = (output as { items?: unknown }).items;
+    if (!Array.isArray(items)) continue;
+    const found: { index: number; output: unknown }[] = [];
+    for (const item of items) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const row = item as { index?: unknown; steps?: unknown };
+      if (!row.steps || typeof row.steps !== "object" || Array.isArray(row.steps)) continue;
+      const steps = row.steps as Record<string, unknown>;
+      if (!(stepId in steps)) continue;
+      found.push({ index: typeof row.index === "number" ? row.index : found.length, output: steps[stepId] });
+    }
+    if (found.length === 1) return { status: "done", output: found[0]?.output ?? null, error: null };
+    if (found.length > 1) return { status: "done", output: found, error: null };
+  }
+  return null;
+}
+
+function stepsPayload(drafts: StepDraft[]): { steps: Record<string, unknown>[] } | { error: string } {
+  try {
+    return { steps: drafts.map(payloadFromDraft) };
+  } catch {
+    return { error: "Each step's arguments must be JSON." };
+  }
+}
 
 function newStepId(): string {
   const bytes = new Uint8Array(4);
@@ -231,6 +292,9 @@ export function WorkflowsPage({
   const [testInput, setTestInput] = useState("{\n}\n");
   const [job, setJob] = useState<JobRecord | null>(null);
   const [running, setRunning] = useState(false);
+  const [previews, setPreviews] = useState<Record<string, StepRun>>({});
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [freshId, setFreshId] = useState<string | null>(null);
 
   const selected = workflows.find((workflow) => workflow.id === selectedId) ?? null;
 
@@ -263,6 +327,8 @@ export function WorkflowsPage({
     if (!selected) return;
     setSteps(draftsFrom(selected));
     setJob(null);
+    setPreviews({});
+    setFreshId(null);
     updateAppSearch("/workflows", (url) => {
       url.searchParams.set("w", selected.id);
     });
@@ -300,19 +366,25 @@ export function WorkflowsPage({
     }
   }
 
-  async function saveSteps() {
-    if (!selected || !editing) return;
+  async function saveSteps(): Promise<boolean> {
+    if (!selected || !editing) return false;
+    const payload = stepsPayload(steps);
+    if ("error" in payload) {
+      setError(payload.error);
+      return false;
+    }
     setSaving(true);
     setError(null);
     try {
-      const parsed = steps.map(payloadFromDraft);
       const body = await api<{ workflow: WorkflowRecord }>(`/api/workflows/${selected.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ steps: parsed }),
+        body: JSON.stringify({ steps: payload.steps }),
       });
       setWorkflows((current) => current.map((workflow) => (workflow.id === body.workflow.id ? body.workflow : workflow)));
+      return true;
     } catch (err) {
       setError(messageOf(err));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -341,8 +413,13 @@ export function WorkflowsPage({
     if (!selected) return;
     setRunning(true);
     setError(null);
+    setPreviews({});
     try {
-      const input = JSON.parse(testInput || "{}") as unknown;
+      if (editing) {
+        const saved = await saveSteps();
+        if (!saved) return;
+      }
+      const input = parseJsonObject(testInput, "Send the input as a JSON object.");
       const started = await api<{ jobId: string }>(`/api/workflows/${selected.id}/jobs`, {
         method: "POST",
         body: JSON.stringify({ input }),
@@ -354,6 +431,41 @@ export function WorkflowsPage({
     } finally {
       setRunning(false);
     }
+  }
+
+  async function testStep(step: StepDraft, loop?: { item: string; index: number }) {
+    if (!selected) return;
+    setTestingId(step.id);
+    setError(null);
+    try {
+      if (editing) {
+        const saved = await saveSteps();
+        if (!saved) return;
+      }
+      const input = parseJsonObject(testInput, "Send the input as a JSON object.");
+      const item = loop ? parseJsonObject(loop.item, "Send the item as JSON.") : undefined;
+      const body = await api<{ input: unknown; output: unknown }>(`/api/workflows/${selected.id}/steps/test`, {
+        method: "POST",
+        body: JSON.stringify({
+          stepId: step.id,
+          input,
+          prior: priorFromJob(job),
+          ...(loop ? { item, index: loop.index } : {}),
+        }),
+      });
+      setPreviews((current) => ({ ...current, [step.id]: { status: "done", output: body.output, error: null } }));
+    } catch (err) {
+      setPreviews((current) => ({
+        ...current,
+        [step.id]: { status: "error", output: null, error: messageOf(err) },
+      }));
+    } finally {
+      setTestingId(null);
+    }
+  }
+
+  function runFor(id: string): StepRun | null {
+    return previews[id] ?? runForStep(job, id);
   }
 
   const folders = sidebarFolderNames(workflows);
@@ -399,11 +511,9 @@ export function WorkflowsPage({
         <InterfaceWorkspace
           asideOpen={asideOpen}
           aside={
-            <Tabs defaultValue="steps" className="intx-interface-tabs">
+            <Tabs defaultValue="triggers" className="intx-interface-tabs">
               <div className="intx-interface-aside-bar">
                 <Tabs.List>
-                  <Tabs.Tab value="steps">Steps</Tabs.Tab>
-                  <Tabs.Tab value="test">Test</Tabs.Tab>
                   <Tabs.Tab value="triggers">Triggers</Tabs.Tab>
                   <Tabs.Tab value="settings">Settings</Tabs.Tab>
                 </Tabs.List>
@@ -417,90 +527,6 @@ export function WorkflowsPage({
                   {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
                 </ActionIcon>
               </div>
-              <Tabs.Panel value="steps" className="intx-interface-tab">
-                <ScrollArea type="auto" offsetScrollbars p="sm">
-                  <Stack gap="sm">
-                    <Text size="sm" c="dimmed">
-                      Each step is a tool, a database call, or a for each over a list. Arguments can use {"{{input.field}}"} and{" "}
-                      {"{{steps.stepId.field}}"}. Inside for each, use {"{{item}}"}, {"{{item.field}}"}, and {"{{index}}"}.
-                    </Text>
-                    {steps.map((step, index) => (
-                      <StepEditor
-                        key={step.id}
-                        step={step}
-                        index={index}
-                        editing={editing}
-                        tools={tools}
-                        databaseCalls={databaseCalls}
-                        onChange={(next) =>
-                          setSteps((current) => current.map((item) => (item.id === step.id ? next : item)))
-                        }
-                        onRemove={() => setSteps((current) => current.filter((item) => item.id !== step.id))}
-                      />
-                    ))}
-                    {editing ? (
-                      <Group>
-                        <Button
-                          variant="default"
-                          leftSection={<IconPlus size={16} />}
-                          onClick={() =>
-                            setSteps((current) => [
-                              ...current,
-                              emptyCallDraft(`Step ${current.length + 1}`, tools, databaseCalls),
-                            ])
-                          }
-                        >
-                          Add step
-                        </Button>
-                        <Button
-                          variant="default"
-                          leftSection={<IconPlus size={16} />}
-                          onClick={() =>
-                            setSteps((current) => [
-                              ...current,
-                              {
-                                id: newStepId(),
-                                name: `For each ${current.length + 1}`,
-                                kind: "foreach",
-                                toolKey: "",
-                                agentId: "",
-                                callName: "",
-                                args: "{}",
-                                retries: 0,
-                                foreachItems: "{{steps.list}}",
-                                foreachSteps: [emptyCallDraft("Step 1", tools, databaseCalls)],
-                              },
-                            ])
-                          }
-                        >
-                          Add for each
-                        </Button>
-                        <Button loading={saving} onClick={() => void saveSteps()}>
-                          Save steps
-                        </Button>
-                      </Group>
-                    ) : null}
-                  </Stack>
-                </ScrollArea>
-              </Tabs.Panel>
-              <Tabs.Panel value="test" className="intx-interface-tab">
-                <ScrollArea type="auto" offsetScrollbars p="sm">
-                  <Stack gap="sm">
-                    <Textarea
-                      label="Input"
-                      autosize
-                      minRows={4}
-                      value={testInput}
-                      onChange={(event) => setTestInput(event.currentTarget.value)}
-                      styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-                    />
-                    <Button loading={running} onClick={() => void runTest()}>
-                      Run
-                    </Button>
-                    {job ? <JobView job={job} /> : null}
-                  </Stack>
-                </ScrollArea>
-              </Tabs.Panel>
               <Tabs.Panel value="triggers" className="intx-interface-tab">
                 <WorkflowTriggers workflowId={selected.id} editing={editing} />
               </Tabs.Panel>
@@ -524,19 +550,112 @@ export function WorkflowsPage({
               </Alert>
             ) : null}
             <ScrollArea type="auto" offsetScrollbars p="md">
-              <Stack gap="xs">
-                <Text fw={600}>{selected.name}</Text>
-                <Text size="sm" c="dimmed">
-                  {selected.description ||
-                    "Steps run in order (tools, database calls, or for each). A failed step stops the job and keeps the earlier results."}
-                </Text>
-                {selected.steps.length === 0 ? <Text size="sm">No steps yet.</Text> : null}
-                {selected.steps.map((step, index) => (
-                  <Text key={step.id} size="sm">
-                    {index + 1}. {step.name} · {stepLabel(step, tools, databaseCalls)}
+              <Stack gap="sm">
+                <div>
+                  <Text fw={600}>{selected.name}</Text>
+                  <Text size="sm" c="dimmed">
+                    {selected.description ||
+                      "Steps run in order. A failed step stops the job and keeps the earlier results."}
                   </Text>
+                </div>
+                <Textarea
+                  label="Input"
+                  autosize
+                  minRows={3}
+                  value={testInput}
+                  onChange={(event) => setTestInput(event.currentTarget.value)}
+                  styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                />
+                <Group>
+                  <Button loading={running} onClick={() => void runTest()}>
+                    Run
+                  </Button>
+                  {job ? (
+                    <Badge color={job.status === "error" ? "red" : job.status === "done" ? "green" : "blue"}>
+                      {job.status}
+                    </Badge>
+                  ) : null}
+                  {editing ? (
+                    <Button variant="default" loading={saving} onClick={() => void saveSteps()}>
+                      Save steps
+                    </Button>
+                  ) : null}
+                </Group>
+                {job?.error ? (
+                  <Text size="sm" c="red">
+                    {job.error}
+                  </Text>
+                ) : null}
+                <Text size="sm" c="dimmed">
+                  Each step is a tool, a database call, or a for each. Arguments can use {"{{input.field}}"} and{" "}
+                  {"{{steps.stepId.field}}"}. Inside for each, use {"{{item}}"}, {"{{item.field}}"}, and {"{{index}}"}.
+                </Text>
+                {steps.length === 0 ? <Text size="sm">No steps yet.</Text> : null}
+                {steps.map((step, index) => (
+                  <StepEditor
+                    key={step.id}
+                    step={step}
+                    index={index}
+                    editing={editing}
+                    tools={tools}
+                    databaseCalls={databaseCalls}
+                    startOpen={freshId === step.id}
+                    testing={testingId === step.id}
+                    run={runFor(step.id)}
+                    runFor={runFor}
+                    testingId={testingId}
+                    onTest={(next, loop) => void testStep(next, loop)}
+                    onChange={(next) => setSteps((current) => current.map((item) => (item.id === step.id ? next : item)))}
+                    onRemove={() => setSteps((current) => current.filter((item) => item.id !== step.id))}
+                  />
                 ))}
-                {job ? <JobView job={job} /> : null}
+                {editing ? (
+                  <Group>
+                    <Button
+                      variant="default"
+                      leftSection={<IconPlus size={16} />}
+                      onClick={() => {
+                        const draft = emptyCallDraft(`Step ${steps.length + 1}`, tools, databaseCalls);
+                        setFreshId(draft.id);
+                        setSteps((current) => [...current, draft]);
+                      }}
+                    >
+                      Add step
+                    </Button>
+                    <Button
+                      variant="default"
+                      leftSection={<IconPlus size={16} />}
+                      onClick={() => {
+                        const draft: StepDraft = {
+                          id: newStepId(),
+                          name: `For each ${steps.length + 1}`,
+                          kind: "foreach",
+                          toolKey: "",
+                          agentId: "",
+                          callName: "",
+                          args: "{}",
+                          retries: 0,
+                          foreachItems: "{{steps.list}}",
+                          foreachSteps: [emptyCallDraft("Step 1", tools, databaseCalls)],
+                        };
+                        setFreshId(draft.id);
+                        setSteps((current) => [...current, draft]);
+                      }}
+                    >
+                      Add for each
+                    </Button>
+                  </Group>
+                ) : null}
+                {job?.status === "done" ? (
+                  <Stack gap={4}>
+                    <Text size="sm" fw={600}>
+                      Output
+                    </Text>
+                    <Text size="xs" style={{ whiteSpace: "pre-wrap" }}>
+                      {jsonBlock(job.output)}
+                    </Text>
+                  </Stack>
+                ) : null}
               </Stack>
             </ScrollArea>
           </Box>
@@ -553,6 +672,12 @@ function StepEditor({
   editing,
   tools,
   databaseCalls,
+  startOpen = false,
+  testing = false,
+  run = null,
+  runFor,
+  testingId,
+  onTest,
   onChange,
   onRemove,
   nested = false,
@@ -562,164 +687,225 @@ function StepEditor({
   editing: boolean;
   tools: ToolChoice[];
   databaseCalls: DatabaseChoice[];
+  startOpen?: boolean;
+  testing?: boolean;
+  run?: StepRun | null;
+  runFor: (id: string) => StepRun | null;
+  testingId: string | null;
+  onTest: (step: StepDraft, loop?: { item: string; index: number }) => void;
   onChange: (next: StepDraft) => void;
   onRemove: () => void;
   nested?: boolean;
 }) {
-  const title = step.kind === "foreach" ? `${index + 1}. ${step.name || "For each"}` : `${index + 1}. ${step.name || "Step"}`;
+  const [open, setOpen] = useState(startOpen);
+  const [itemText, setItemText] = useState("{\n}\n");
+  const [itemIndex, setItemIndex] = useState(0);
+  useEffect(() => {
+    if (testing || run?.status === "error") setOpen(true);
+  }, [testing, run?.status]);
+  const title = step.name.trim() || (step.kind === "foreach" ? "For each" : "Step");
+  const statusColor = run?.status === "error" ? "red" : run?.status === "done" ? "green" : run?.status === "running" ? "blue" : "gray";
   return (
-    <Stack gap="xs" pl={nested ? "sm" : 0} style={nested ? { borderLeft: "2px solid var(--mantine-color-gray-3)" } : undefined}>
-      <Group justify="space-between">
-        <Text size="sm" fw={600}>
-          {title}
-        </Text>
-        {editing ? (
-          <ActionIcon variant="subtle" color="red" aria-label="Remove step" onClick={onRemove}>
-            <IconTrash size={16} stroke={1.5} />
-          </ActionIcon>
-        ) : null}
-      </Group>
-      <TextInput
-        label="Name"
-        value={step.name}
-        disabled={!editing}
-        onChange={(event) => onChange({ ...step, name: event.currentTarget.value })}
-      />
-      {step.kind === "foreach" ? (
-        <>
-          <TextInput
-            label="Items"
-            description="Expression that resolves to an array, for example {{steps.list}}"
-            value={step.foreachItems}
-            disabled={!editing}
-            onChange={(event) => onChange({ ...step, foreachItems: event.currentTarget.value })}
-            styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-          />
-          <Text size="xs" c="dimmed">
-            Steps inside run once per item. Step id {step.id}
-          </Text>
-          {step.foreachSteps.map((child, childIndex) => (
-            <StepEditor
-              key={child.id}
-              step={child}
-              index={childIndex}
-              editing={editing}
-              tools={tools}
-              databaseCalls={databaseCalls}
-              nested
-              onChange={(next) =>
-                onChange({
-                  ...step,
-                  foreachSteps: step.foreachSteps.map((item) => (item.id === child.id ? next : item)),
-                })
-              }
-              onRemove={() =>
-                onChange({
-                  ...step,
-                  foreachSteps: step.foreachSteps.filter((item) => item.id !== child.id),
-                })
-              }
+    <Paper withBorder radius="md" p="xs" ml={nested ? "sm" : 0}>
+      <UnstyledButton onClick={() => setOpen((current) => !current)} aria-expanded={open} w="100%">
+        <Group justify="space-between" wrap="nowrap" gap="xs">
+          <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+            <IconChevronRight
+              size={14}
+              stroke={1.5}
+              aria-hidden
+              style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
             />
-          ))}
-          {editing ? (
-            <Button
-              variant="default"
-              size="xs"
-              leftSection={<IconPlus size={14} />}
-              onClick={() =>
-                onChange({
-                  ...step,
-                  foreachSteps: [
-                    ...step.foreachSteps,
-                    emptyCallDraft(`Step ${step.foreachSteps.length + 1}`, tools, databaseCalls),
-                  ],
-                })
-              }
-            >
-              Add step inside
-            </Button>
+            <Text size="sm" fw={600} truncate>
+              {index + 1}. {title}
+            </Text>
+            <Text size="xs" c="dimmed" truncate>
+              {stepLabel(step, tools, databaseCalls)}
+            </Text>
+          </Group>
+          {run ? (
+            <Badge size="sm" color={statusColor} variant="light">
+              {run.status}
+            </Badge>
           ) : null}
-        </>
-      ) : (
-        <>
-          <Select
-            label="Tool or database call"
-            data={[
-              {
-                group: "Tools",
-                items: tools.map((tool) => ({ value: tool.key, label: tool.name })),
-              },
-              {
-                group: "Database",
-                items: databaseCalls.map((call) => ({
-                  value: `agentdb:${call.agentId}:${call.callName}`,
-                  label: call.label,
-                })),
-              },
-            ].filter((group) => group.items.length > 0)}
-            value={stepTarget(step) || null}
+        </Group>
+      </UnstyledButton>
+      <Collapse expanded={open}>
+        <Stack gap="xs" pt="xs">
+          <TextInput
+            label="Name"
+            value={step.name}
             disabled={!editing}
-            searchable
-            onChange={(value) => onChange({ ...step, ...applyStepTarget(value) })}
+            onChange={(event) => onChange({ ...step, name: event.currentTarget.value })}
           />
-          <Textarea
-            label="Arguments"
-            description={
-              nested
-                ? `Step id ${step.id}. Use {{item}}, {{item.field}}, {{index}}, {{input}}, {{steps}}.`
-                : `Step id ${step.id}`
-            }
-            autosize
-            minRows={3}
-            value={step.args}
-            disabled={!editing}
-            onChange={(event) => onChange({ ...step, args: event.currentTarget.value })}
-            styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-          />
-          <NumberInput
-            label="Retries"
-            min={0}
-            max={5}
-            value={step.retries}
-            disabled={!editing}
-            onChange={(value) => onChange({ ...step, retries: typeof value === "number" ? value : 0 })}
-          />
-        </>
-      )}
-    </Stack>
+          {step.kind === "foreach" ? (
+            <>
+              <TextInput
+                label="Items"
+                description="Expression that resolves to an array, for example {{steps.list}}"
+                value={step.foreachItems}
+                disabled={!editing}
+                onChange={(event) => onChange({ ...step, foreachItems: event.currentTarget.value })}
+                styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+              />
+              <Text size="xs" c="dimmed">
+                Steps inside run once per item. Step id {step.id}
+              </Text>
+              {step.foreachSteps.map((child, childIndex) => (
+                <StepEditor
+                  key={child.id}
+                  step={child}
+                  index={childIndex}
+                  editing={editing}
+                  tools={tools}
+                  databaseCalls={databaseCalls}
+                  testing={testingId === child.id}
+                  run={runFor(child.id)}
+                  runFor={runFor}
+                  testingId={testingId}
+                  onTest={onTest}
+                  nested
+                  onChange={(next) =>
+                    onChange({
+                      ...step,
+                      foreachSteps: step.foreachSteps.map((item) => (item.id === child.id ? next : item)),
+                    })
+                  }
+                  onRemove={() =>
+                    onChange({
+                      ...step,
+                      foreachSteps: step.foreachSteps.filter((item) => item.id !== child.id),
+                    })
+                  }
+                />
+              ))}
+              {editing ? (
+                <Group justify="space-between">
+                  <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={onRemove}>
+                    Delete
+                  </Button>
+                  <Button
+                    variant="default"
+                    size="xs"
+                    leftSection={<IconPlus size={14} />}
+                    onClick={() =>
+                      onChange({
+                        ...step,
+                        foreachSteps: [
+                          ...step.foreachSteps,
+                          emptyCallDraft(`Step ${step.foreachSteps.length + 1}`, tools, databaseCalls),
+                        ],
+                      })
+                    }
+                  >
+                    Add step inside
+                  </Button>
+                </Group>
+              ) : null}
+              <StepResult run={run} />
+            </>
+          ) : (
+            <>
+              <Select
+                label="Tool or database call"
+                data={[
+                  {
+                    group: "Tools",
+                    items: tools.map((tool) => ({ value: tool.key, label: tool.name })),
+                  },
+                  {
+                    group: "Database",
+                    items: databaseCalls.map((call) => ({
+                      value: `agentdb:${call.agentId}:${call.callName}`,
+                      label: call.label,
+                    })),
+                  },
+                ].filter((group) => group.items.length > 0)}
+                value={stepTarget(step) || null}
+                disabled={!editing}
+                searchable
+                onChange={(value) => onChange({ ...step, ...applyStepTarget(value) })}
+              />
+              <Textarea
+                label="Arguments"
+                description={
+                  nested
+                    ? `Step id ${step.id}. Use {{item}}, {{item.field}}, {{index}}, {{input}}, and {{steps}}.`
+                    : `Step id ${step.id}. Use {{input}} and {{steps}}.`
+                }
+                autosize
+                minRows={3}
+                value={step.args}
+                disabled={!editing}
+                onChange={(event) => onChange({ ...step, args: event.currentTarget.value })}
+                styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+              />
+              <NumberInput
+                label="Retries"
+                min={0}
+                max={5}
+                value={step.retries}
+                disabled={!editing}
+                onChange={(value) => onChange({ ...step, retries: typeof value === "number" ? value : 0 })}
+              />
+              {nested ? (
+                <Group align="flex-end">
+                  <Textarea
+                    label="Item"
+                    description="JSON for {{item}} when testing this step."
+                    autosize
+                    minRows={2}
+                    value={itemText}
+                    onChange={(event) => setItemText(event.currentTarget.value)}
+                    styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                    style={{ flex: 1 }}
+                  />
+                  <NumberInput
+                    label="Index"
+                    min={0}
+                    value={itemIndex}
+                    onChange={(value) => setItemIndex(typeof value === "number" ? value : 0)}
+                    w={100}
+                  />
+                </Group>
+              ) : null}
+              <Group justify="space-between">
+                {editing ? (
+                  <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={onRemove}>
+                    Delete
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <Button
+                  variant="default"
+                  loading={testing}
+                  onClick={() => onTest(step, nested ? { item: itemText, index: itemIndex } : undefined)}
+                >
+                  Test step
+                </Button>
+              </Group>
+              <StepResult run={run} />
+            </>
+          )}
+        </Stack>
+      </Collapse>
+    </Paper>
   );
 }
 
-function JobView({ job }: { job: JobRecord }) {
+function StepResult({ run }: { run: StepRun | null }) {
+  if (!run) return null;
   return (
-    <Stack gap="xs">
-      <Group gap="xs">
-        <Badge color={job.status === "error" ? "red" : job.status === "done" ? "green" : "blue"}>{job.status}</Badge>
-        <Text size="xs" c="dimmed">
-          {job.trigger} · {job.id}
-        </Text>
-      </Group>
-      {job.error ? (
+    <Stack gap={4}>
+      {run.error ? (
         <Text size="sm" c="red">
-          {job.error}
+          {run.error}
         </Text>
       ) : null}
-      {job.steps.map((step) => (
-        <Stack key={step.id} gap={2}>
-          <Text size="sm">
-            {step.name} · {step.status}
-            {step.error ? ` · ${step.error}` : ""}
-          </Text>
-          {step.status === "done" ? (
-            <Text size="xs" c="dimmed" style={{ whiteSpace: "pre-wrap" }}>
-              {JSON.stringify(step.output, null, 2)}
-            </Text>
-          ) : null}
-        </Stack>
-      ))}
-      {job.status === "done" ? (
+      {run.status === "done" || run.output != null ? (
         <Text size="xs" style={{ whiteSpace: "pre-wrap" }}>
-          {JSON.stringify(job.output, null, 2)}
+          {jsonBlock(run.output)}
         </Text>
       ) : null}
     </Stack>

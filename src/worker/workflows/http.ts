@@ -6,7 +6,7 @@ import { bearerToken, tokenHashMatches } from "../triggers/triggers.ts";
 import { loadToolCatalog } from "../tools/tools.ts";
 import { readApp } from "../apps/apps-db.ts";
 import { getAgentForOwner } from "../agents/agents-db.ts";
-import { startWorkflowJob, waitForWorkflowJob } from "./execute.ts";
+import { previewWorkflowStep, startWorkflowJob, waitForWorkflowJob } from "./execute.ts";
 import {
   listAgentWorkflowChoices,
   listAppWorkflowChoices,
@@ -14,7 +14,7 @@ import {
   saveAppWorkflowChoices,
 } from "./grants.ts";
 import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
-import { inputObjectError, readWorkflowDefinition } from "./steps.ts";
+import { findWorkflowStep, inputObjectError, isForeachStep, jsonText, readWorkflowDefinition } from "./steps.ts";
 import {
   deleteWorkflow,
   insertWorkflow,
@@ -145,6 +145,42 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     return c.json({ jobs: jobs.map(jobView) });
   });
 
+  app.post("/api/workflows/:id/steps/test", async (c) => {
+    const user = c.get("user");
+    const workflow = await readOwnedWorkflow(c.env, user.id, c.req.param("id"));
+    if (!workflow) return c.json({ error: "Workflow not found." }, 404);
+    const body = await c.req
+      .json<{ stepId?: unknown; input?: unknown; prior?: unknown; item?: unknown; index?: unknown }>()
+      .catch(() => null);
+    if (!body || typeof body.stepId !== "string" || !body.stepId.trim()) {
+      return c.json({ error: "Name the step." }, 400);
+    }
+    const input = body.input === undefined ? {} : body.input;
+    const invalid = inputObjectError(workflow.inputSchema, input);
+    if (invalid) return c.json({ error: invalid }, 400);
+    const step = findWorkflowStep(workflow.steps, body.stepId.trim());
+    if (!step) return c.json({ error: "Save the step before testing it." }, 400);
+    if (isForeachStep(step)) return c.json({ error: "Run the workflow to test a for each." }, 400);
+    const refused = await workflowStepsError(c.env, user.id, [step], await callableToolKeys(c.env));
+    if (refused) return c.json({ error: refused }, 400);
+    const prior = readPrior(body.prior);
+    if ("error" in prior) return c.json({ error: prior.error }, 400);
+    if (
+      body.index !== undefined &&
+      (typeof body.index !== "number" || !Number.isInteger(body.index) || body.index < 0)
+    ) {
+      return c.json({ error: "Index is a whole number from zero." }, 400);
+    }
+    const result = await previewWorkflowStep(c.env, user.id, step, {
+      input,
+      steps: prior,
+      ...(body.item !== undefined ? { item: body.item } : {}),
+      ...(typeof body.index === "number" ? { index: body.index } : {}),
+    });
+    if ("error" in result) return c.json({ error: result.error }, 400);
+    return c.json(result);
+  });
+
   app.post("/api/workflows/:id/jobs", async (c) => {
     const workflow = await readOwnedWorkflow(c.env, c.get("user").id, c.req.param("id"));
     if (!workflow) return c.json({ error: "Workflow not found." }, 404);
@@ -266,6 +302,16 @@ function workflowView(workflow: WorkflowRecord) {
     createdAt: workflow.createdAt,
     updatedAt: workflow.updatedAt,
   };
+}
+
+function readPrior(value: unknown): Record<string, unknown> | { error: string } {
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { error: "Send earlier step results as an object." };
+  }
+  const text = jsonText(value);
+  if (typeof text !== "string") return text;
+  return value as Record<string, unknown>;
 }
 
 function jobView(job: WorkflowJobRecord) {
