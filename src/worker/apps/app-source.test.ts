@@ -162,7 +162,7 @@ test("builds a react frame that cannot open its own connection", () => {
   if (!doc) return;
   assert.match(doc, /connect-src 'none'/);
   assert.match(doc, /script-src 'unsafe-inline' http:\/\/localhost:5173/);
-  assert.match(doc, /src="http:\/\/localhost:5173\/app-runtime\/app-runtime.js\?pick=3"/);
+  assert.match(doc, /src="http:\/\/localhost:5173\/app-runtime\/app-runtime.js\?pick=4"/);
   assert.match(doc, /__INTX_SET_PICK__/);
   assert.match(doc, /intx\.pick/);
   assert.match(doc, /"accent":"red"/);
@@ -254,7 +254,7 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /Leave the fence out to keep the current model/);
   assert.match(prompt, /API on with a JSON reply schema/);
   assert.match(prompt, /Otherwise it is plain text/);
-  assert.match(prompt, /Persist only by calling a tool from the list below/);
+  assert.match(prompt, /Persist with intx\.setInput for shared page input/);
   assert.match(prompt, /they have not said who can read it/);
   assert.match(prompt, /the reply is a selection widget and no component/);
   assert.match(prompt, /option value is "user"/);
@@ -263,6 +263,7 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /scope "app"/);
   assert.match(prompt, /Do not send a user id/);
   assert.match(prompt, /Do not use browser storage/);
+  assert.match(prompt, /intx\.setInput\(values\)/);
   assert.match(prompt, /Tools this app may call/);
   assert.match(prompt, /Agents this app may call/);
   assert.match(prompt, /current_datetime \(Clock\)/);

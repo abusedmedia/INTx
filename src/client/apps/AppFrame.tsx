@@ -9,6 +9,7 @@ import {
   isInterfaceCallMessage,
   readAppFrameHeight,
   readPickedParts,
+  readSetInputMessage,
   type PickedPart,
 } from "../../app-runtime/messages";
 import {
@@ -70,6 +71,7 @@ export function AppFrame({
   picking = false,
   pickFocus = null,
   onPicked,
+  onSetInput,
 }: {
   appId: string;
   title: string;
@@ -84,6 +86,7 @@ export function AppFrame({
   picking?: boolean;
   pickFocus?: number | null;
   onPicked?: (parts: PickedPart[]) => void;
+  onSetInput?: (input: Record<string, string | number | boolean | null>) => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const appIdRef = useRef(appId);
@@ -94,6 +97,7 @@ export function AppFrame({
   const pickingRef = useRef(picking);
   const pickFocusRef = useRef(pickFocus);
   const onPickedRef = useRef(onPicked);
+  const onSetInputRef = useRef(onSetInput);
   const { accent } = useAccent();
   const [height, setHeight] = useState<number | null>(null);
   appIdRef.current = appId;
@@ -104,6 +108,7 @@ export function AppFrame({
   pickingRef.current = picking;
   pickFocusRef.current = pickFocus;
   onPickedRef.current = onPicked;
+  onSetInputRef.current = onSetInput;
 
   function postPick(frame: Window) {
     if (!enablePickRef.current) return;
@@ -134,6 +139,11 @@ export function AppFrame({
       const picked = readPickedParts(event.data);
       if (picked) {
         if (enablePickRef.current && pickingRef.current) onPickedRef.current?.(picked);
+        return;
+      }
+      const setInput = readSetInputMessage(event.data);
+      if (setInput) {
+        onSetInputRef.current?.(setInput.input);
         return;
       }
       if (fitRef.current) {

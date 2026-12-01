@@ -3,7 +3,11 @@ export const INTX_REPLY = "intx.reply";
 export const INTX_THEME = "intx.theme";
 export const INTX_FIT = "intx.fit";
 export const INTX_SIZE = "intx.size";
+export const INTX_SET_INPUT = "intx.set-input";
 export const MAX_INTERFACE_FRAME_HEIGHT = 8000;
+export const MAX_SET_INPUT_FIELDS = 16;
+export const MAX_SET_INPUT_KEY = 64;
+export const MAX_SET_INPUT_STRING = 500;
 export const INTX_CALL_TOOL = "tool";
 export const INTX_CALL_AGENT = "agent";
 export const INTX_CALL_AGENT_DB = "agent-db";
@@ -38,6 +42,12 @@ export type InterfaceThemeMessage = {
   accent: string;
 };
 
+/** Frame asks the parent shell to update shared page input / URL params. */
+export type InterfaceSetInputMessage = {
+  type: typeof INTX_SET_INPUT;
+  input: Record<string, string | number | boolean | null>;
+};
+
 export function isInterfaceCallMessage(value: unknown): value is InterfaceCallMessage {
   if (!value || typeof value !== "object") return false;
   const data = value as Partial<InterfaceCallMessage>;
@@ -64,6 +74,39 @@ export function isInterfaceThemeMessage(value: unknown): value is InterfaceTheme
   if (!value || typeof value !== "object") return false;
   const data = value as Partial<InterfaceThemeMessage>;
   return data.type === INTX_THEME && typeof data.accent === "string";
+}
+
+/** Parent URL / intx.input patch from a sandboxed frame, or null when the message is something else. */
+export function readSetInputMessage(value: unknown): InterfaceSetInputMessage | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as { type?: unknown; input?: unknown };
+  if (data.type !== INTX_SET_INPUT || !data.input || typeof data.input !== "object" || Array.isArray(data.input)) {
+    return null;
+  }
+  const input: Record<string, string | number | boolean | null> = {};
+  const entries = Object.entries(data.input as Record<string, unknown>);
+  if (entries.length > MAX_SET_INPUT_FIELDS) return null;
+  for (const [rawKey, rawValue] of entries) {
+    if (typeof rawKey !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(rawKey) || rawKey.length > MAX_SET_INPUT_KEY) {
+      return null;
+    }
+    if (rawValue === null) {
+      input[rawKey] = null;
+      continue;
+    }
+    if (typeof rawValue === "boolean" || typeof rawValue === "number") {
+      if (typeof rawValue === "number" && !Number.isFinite(rawValue)) return null;
+      input[rawKey] = rawValue;
+      continue;
+    }
+    if (typeof rawValue === "string") {
+      if (rawValue.length > MAX_SET_INPUT_STRING) return null;
+      input[rawKey] = rawValue;
+      continue;
+    }
+    return null;
+  }
+  return { type: INTX_SET_INPUT, input };
 }
 
 /** Pixel height posted by a frame that was asked to fit its content, or null. */

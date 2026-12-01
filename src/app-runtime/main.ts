@@ -20,6 +20,7 @@ import {
   INTX_CALL_AGENT_DB,
   INTX_CALL_TOOL,
   INTX_CALL_WORKFLOW,
+  INTX_SET_INPUT,
   isAppReplyMessage,
   isInterfaceThemeMessage,
   type InterfaceCallMessage,
@@ -46,6 +47,7 @@ type RuntimeGlobals = typeof globalThis & {
   ReactECharts: typeof ReactECharts;
   intx: {
     readonly input: Record<string, unknown> | null;
+    setInput: (values: Record<string, unknown>) => void;
     callTool: (name: string, args?: Record<string, unknown>) => Promise<string>;
     callAgent: (agentId: string, input: string) => Promise<string>;
     callAgentDb: (
@@ -148,9 +150,47 @@ function readInput(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
+function inputPatch(values: Record<string, unknown>): Record<string, string | number | boolean | null> {
+  const patch: Record<string, string | number | boolean | null> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key)) continue;
+    if (value === null || value === undefined || value === "") {
+      patch[key] = null;
+      continue;
+    }
+    if (typeof value === "boolean" || typeof value === "number") {
+      if (typeof value === "number" && !Number.isFinite(value)) continue;
+      patch[key] = value;
+      continue;
+    }
+    if (typeof value === "string") patch[key] = value;
+  }
+  return patch;
+}
+
+function applyLocalInput(patch: Record<string, string | number | boolean | null>): void {
+  const current = readInput(runtime.__INTX_INPUT__) ?? {};
+  const next: Record<string, unknown> = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null || value === "") delete next[key];
+    else next[key] = value;
+  }
+  runtime.__INTX_INPUT__ = Object.keys(next).length ? next : null;
+}
+
 runtime.intx = {
   get input() {
     return readInput(runtime.__INTX_INPUT__);
+  },
+  setInput(values) {
+    if (!values || typeof values !== "object" || Array.isArray(values)) return;
+    const patch = inputPatch(values);
+    applyLocalInput(patch);
+    try {
+      window.parent.postMessage({ type: INTX_SET_INPUT, input: patch }, "*");
+    } catch {
+      // The sandbox may be detached; local intx.input still updated.
+    }
   },
   callTool(name, args) {
     return callParent({ kind: INTX_CALL_TOOL, name, args: args ?? {} });

@@ -70,11 +70,12 @@ export function interfaceSystemPrompt(catalog: InterfacePromptCatalog = { tools:
     "Call an agent's database with intx.callAgentDb(agentId, name, payload). name is that database call. payload is an object matching that call's input. The promise resolves to a string of JSON matching that call's output. Call JSON.parse before reading a field. Do not use a property on the string itself. Use it only when that agent lists that database call. The call does not start a model turn. When an agent lists one database call and no name, call intx.callAgentDb(agentId, payload).",
     "Call a workflow from the list below with intx.callWorkflow(id, input). input is an object. The promise resolves to a string of JSON with jobId, status, output, and error. When status is running, keep the jobId. Call JSON.parse before reading a field.",
     "intx.input is the object sent with this page, or null. Read it when the page should start from those values. Each field name is a property.",
+    "intx.setInput(values) tells the parent shell to keep those fields on the Apps page URL. values is an object of input-model field names. Use null or an empty string to clear a field. The parent only writes names that exist on this app's input model. Another app that shares those field names reads them from the URL into intx.input when it opens. Call it when the person asked to keep filters or other input across apps. Do not call window.parent or change location yourself.",
     "intx.activity(name) records one activity for this visit, in the same list as opening the page. name is a short label, such as the tab the person opened. Call it only when the person asked to track that action. Opening the page is already recorded. The promise resolves to the string ok.",
     choiceWidgetPrompt(),
     "Use that widget reply only when the person must choose. Any other reply is the component described above.",
     'When the person asks for an input model, or to change or remove one, add one input fence outside the component. The fence is a JSON list of up to 16 fields. Each field has name, type, and description. type is "string", "number", or "boolean". A name uses letters, numbers, and underscores. An empty list removes the model. Leave the fence out to keep the current model.',
-    "Do not import anything else. Do not use browser storage, cookies, or the parent page, and do not open a network request. Persist only by calling a tool from the list below.",
+    "Do not import anything else. Do not use browser storage, cookies, or the parent page directly, and do not open a network request. Persist with intx.setInput for shared page input, or by calling a tool from the list below.",
     "intx_store is always available on this app. It is not listed in Tools for the owner to check. It keeps one JSON value.",
     [
       "When the person wants a collection of records, a list, or to add and edit rows, and the Agents list below has no agent with a database call yet, the reply is a database proposal and no component. Do not call intx_store for that.",
@@ -229,7 +230,7 @@ body { background: var(--mantine-color-body); }
 </head>
 <body>
 <div id="root"></div>
-<script src="${origin}/app-runtime/app-runtime.js?pick=3"></script>
+<script src="${origin}/app-runtime/app-runtime.js?pick=4"></script>
 <script>globalThis.__INTX_THEME__=${theme};globalThis.__INTX_INPUT__=${payload};</script>
 <script>${script}<\/script>
 ${interfacePickBridge()}

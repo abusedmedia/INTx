@@ -1,6 +1,6 @@
 import { ActionIcon, Alert, Box, Button, Center, Loader, SegmentedControl, Tabs, Text } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconPointer } from "@tabler/icons-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { focusParts, pickedLabel, pickedPrompt, type PickedPart } from "../../app-runtime/pick";
 import { MAX_INTERFACE_PROMPT } from "../../worker/apps/app-source";
 import { api, messageOf, wasAborted } from "../api";
@@ -8,6 +8,7 @@ import { readAppLocation, updateAppSearch } from "../extension-context";
 import { useExtension } from "../extension";
 import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
 import { AppFrame, interfaceFrameDoc } from "./AppFrame";
+import { applyInputToSearch, inputFromSearch } from "./app-input-url";
 import { AgentGrantList, type AgentGrant, type AgentGrantSave } from "./AgentGrantList";
 import { AppPickList, type AppPick } from "./AppPickList";
 import { AppSettings } from "./AppSettings";
@@ -283,6 +284,16 @@ export function AppsPage({
     if (!selectedId || !runningById[selectedId]) return;
     setPicking(false);
   }, [selectedId, runningById]);
+
+  const selectedInputSchema = selectedId ? recordsById[selectedId]?.inputSchema : undefined;
+  const selectedUpdatedAt = selectedId ? recordsById[selectedId]?.updatedAt : undefined;
+  // Read the parent URL during render when the selected app changes. A lagged
+  // useEffect left the previous input on the first paint, and the new frame's
+  // setInput effect wrote that stale value back over the URL.
+  const frameInput = useMemo(() => {
+    if (!selectedId || selectedInputSchema === undefined) return null;
+    return inputFromSearch(readAppLocation().search, selectedInputSchema);
+  }, [selectedId, selectedInputSchema, selectedUpdatedAt]);
 
   useEffect(() => {
     if (!picking) return;
@@ -586,7 +597,7 @@ export function AppsPage({
   const currentVersion = versions.find((version) => version.current);
   const headIsLatest = !currentVersion || currentVersion.id === versions[versions.length - 1]?.id;
   const origin = extension.origin ?? window.location.origin;
-  const frame = record ? interfaceFrameDoc(record, origin, accent) : null;
+  const frame = record ? interfaceFrameDoc(record, origin, accent, frameInput) : null;
   const publicHref = record?.publicId ? `${origin}/pub/${record.publicId}` : "";
   const showSource = canEditSource && stageView === "source";
 
@@ -824,6 +835,10 @@ export function AppsPage({
                 onPicked={(parts) => {
                   const source = recordsRef.current[record.id]?.source ?? "";
                   setPagePick({ ...focusParts(parts, source), index: 0 });
+                }}
+                onSetInput={(patch) => {
+                  const schema = recordsRef.current[selectedIdRef.current ?? ""]?.inputSchema ?? "";
+                  updateAppSearch("/apps", (url) => applyInputToSearch(url, schema, patch));
                 }}
               />
             ) : (
