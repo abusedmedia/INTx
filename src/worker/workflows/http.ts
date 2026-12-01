@@ -93,7 +93,7 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     if ("error" in definition) return c.json({ error: definition.error }, 400);
     if (body.steps !== undefined) {
       const allowed = await callableToolKeys(c.env);
-      const invalid = await workflowStepsError(c.env, user.id, definition.steps, allowed);
+      const invalid = await workflowStepsError(c.env, user.id, definition.steps, allowed, current.id);
       if (invalid) return c.json({ error: invalid }, 400);
     }
     const enabled = body.enabled === undefined ? undefined : body.enabled === true;
@@ -200,7 +200,7 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     const step = findWorkflowStep(workflow.steps, body.stepId.trim());
     if (!step) return c.json({ error: "Save the step before testing it." }, 400);
     if (isForeachStep(step)) return c.json({ error: "Run the workflow to test a for each." }, 400);
-    const refused = await workflowStepsError(c.env, user.id, [step], await callableToolKeys(c.env));
+    const refused = await workflowStepsError(c.env, user.id, [step], await callableToolKeys(c.env), workflow.id);
     if (refused) return c.json({ error: refused }, 400);
     const prior = readPrior(body.prior);
     if ("error" in prior) return c.json({ error: prior.error }, 400);
@@ -367,6 +367,7 @@ function jobView(job: WorkflowJobRecord) {
       name: step.name,
       toolKey: step.toolKey,
       ...(step.agentId ? { agentId: step.agentId, callName: step.callName ?? "" } : {}),
+      ...(step.workflowId ? { workflowId: step.workflowId } : {}),
       ...(typeof step.foreachItems === "string"
         ? { foreachItems: step.foreachItems, foreachSteps: step.foreachSteps ?? [] }
         : {}),

@@ -75,7 +75,7 @@ export async function saveOwnedWorkflow(
   if (!current) return { error: "Workflow not found." };
   const plan = workflowSavePlan(current, args);
   if ("error" in plan) return plan;
-  const invalid = await stepsError(env, userId, plan);
+  const invalid = await stepsError(env, userId, current.id, plan);
   if (invalid) return { error: invalid };
   const saved = await updateWorkflow(env, userId, current.id, {
     ...plan.definition,
@@ -93,7 +93,7 @@ async function createOwnedWorkflow(
 ): Promise<{ workflow: ReturnType<typeof workflowBuilderView>; created: boolean } | { error: string }> {
   const plan = workflowSavePlan(null, args);
   if ("error" in plan) return plan;
-  const invalid = await stepsError(env, userId, plan);
+  const invalid = await stepsError(env, userId, null, plan);
   if (invalid) return { error: invalid };
   const created = await insertWorkflow(env, userId, plan.definition);
   if (plan.enabled !== false) return { workflow: workflowBuilderView(created), created: true };
@@ -127,10 +127,11 @@ async function workflowBuilderCatalog(env: Env, ownerId: string): Promise<{
 async function stepsError(
   env: Env,
   userId: string,
+  workflowId: string | null,
   plan: { definition: WorkflowDefinition; stepsSent: boolean },
 ): Promise<string | null> {
   if (!plan.stepsSent) return null;
-  return workflowStepsError(env, userId, plan.definition.steps, await callableToolKeys(env));
+  return workflowStepsError(env, userId, plan.definition.steps, await callableToolKeys(env), workflowId);
 }
 
 async function callableToolKeys(env: Env): Promise<Set<string>> {

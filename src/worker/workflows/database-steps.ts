@@ -1,7 +1,8 @@
 import { selectAgentDbCall } from "../agents/agent-db-call.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { getAgentForOwner, listAgentsForOwner } from "../agents/agents-db.ts";
-import type { WorkflowStepDef } from "./steps.ts";
+import { listWorkflowsForOwner } from "./store.ts";
+import { workflowCallIds, workflowNestError, type WorkflowNestNode, type WorkflowStepDef } from "./steps.ts";
 
 export type WorkflowDatabaseChoice = {
   agentId: string;
@@ -30,8 +31,28 @@ export async function listWorkflowDatabaseCalls(env: Env, ownerId: string): Prom
   return choices;
 }
 
-/** Refuse steps that name a tool or database call this owner cannot use. */
+/** Refuse steps that name a tool, database call, or workflow this owner cannot use. */
 export async function workflowStepsError(
+  env: Env,
+  ownerId: string,
+  steps: readonly WorkflowStepDef[],
+  allowedTools: Set<string>,
+  workflowId: string | null = null,
+): Promise<string | null> {
+  const invalid = await rejectUnusableSteps(env, ownerId, steps, allowedTools);
+  if (invalid) return invalid;
+  if (workflowCallIds(steps).length === 0) return null;
+  const owned = await listWorkflowsForOwner(env, ownerId);
+  const nodes = new Map<string, WorkflowNestNode>();
+  for (const workflow of owned) {
+    nodes.set(workflow.id, { steps: workflow.steps, ownerId: workflow.ownerId, enabled: workflow.enabled });
+  }
+  const rootId = workflowId ?? `new:${ownerId}`;
+  nodes.set(rootId, { steps, ownerId, enabled: true });
+  return workflowNestError(rootId, ownerId, nodes);
+}
+
+async function rejectUnusableSteps(
   env: Env,
   ownerId: string,
   steps: readonly WorkflowStepDef[],
@@ -41,10 +62,11 @@ export async function workflowStepsError(
   const dbKeys = new Set(dbAllowed.map((item) => `${item.agentId}:${item.callName}`));
   for (const step of steps) {
     if (typeof step.foreachItems === "string") {
-      const nested = await workflowStepsError(env, ownerId, step.foreachSteps ?? [], allowedTools);
+      const nested = await rejectUnusableSteps(env, ownerId, step.foreachSteps ?? [], allowedTools);
       if (nested) return nested;
       continue;
     }
+    if (step.workflowId) continue;
     if (step.agentId) {
       const key = `${step.agentId}:${step.callName ?? ""}`;
       if (!dbKeys.has(key)) {

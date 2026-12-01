@@ -9,6 +9,9 @@ import {
   readWorkflowDefinition,
   resolveForeachItems,
   stepTargetValue,
+  workflowNestError,
+  type WorkflowNestNode,
+  type WorkflowStepDef,
 } from "./steps.ts";
 
 test("a step list is linear and maps earlier results", () => {
@@ -145,6 +148,111 @@ test("input required fields are checked", () => {
   assert.equal(inputObjectError(schema, {}), "The input needs city.");
   assert.equal(inputObjectError(schema, { city: "Ada" }), null);
   assert.equal(inputObjectError(schema, { city: 1 }), "city must be string.");
+});
+
+const CHILD = "22222222-2222-2222-2222-222222222222";
+const OTHER = "33333333-3333-3333-3333-333333333333";
+const DEEP = "44444444-4444-4444-4444-444444444444";
+
+function node(steps: WorkflowStepDef[], enabled = true): WorkflowNestNode {
+  return { steps, ownerId: "owner", enabled };
+}
+
+function callStep(id: string, workflowId: string): WorkflowStepDef {
+  return { id, name: "Call", toolKey: "", workflowId, args: {}, retries: 0 };
+}
+
+test("a step can name a workflow", () => {
+  const steps = readSteps([
+    {
+      name: "Sync one",
+      workflowId: CHILD,
+      args: { spreadsheetId: "{{item.id}}" },
+      retries: 1,
+    },
+  ]);
+  assert.equal("error" in steps, false);
+  if ("error" in steps) return;
+  assert.equal(steps[0]?.workflowId, CHILD);
+  assert.equal(steps[0]?.toolKey, "");
+  assert.equal(stepTargetValue(steps[0]!), `workflow:${CHILD}`);
+  assert.deepEqual(readStepTarget(`workflow:${CHILD}`), { workflowId: CHILD });
+});
+
+test("a workflow step cannot also name a tool or a database call", () => {
+  const withTool = readSteps([{ name: "Sync", workflowId: CHILD, toolKey: "sheets_read", args: {}, retries: 0 }]);
+  assert.equal("error" in withTool, true);
+  const withDb = readSteps([
+    { name: "Sync", workflowId: CHILD, agentId: "11111111-1111-1111-1111-111111111111", callName: "list", args: {}, retries: 0 },
+  ]);
+  assert.equal("error" in withDb, true);
+});
+
+test("for each can call a workflow and cannot itself be a workflow", () => {
+  const steps = readSteps([
+    {
+      id: "s_abcd1234",
+      name: "Each sheet",
+      foreachItems: "{{input.rows}}",
+      foreachSteps: [{ id: "s_abcd1235", name: "Sync", workflowId: CHILD, args: { spreadsheetId: "{{item}}" }, retries: 0 }],
+    },
+  ]);
+  assert.equal("error" in steps, false);
+  if ("error" in steps) return;
+  assert.equal(steps[0]?.foreachSteps?.[0]?.workflowId, CHILD);
+  const mixed = readSteps([
+    {
+      name: "Each",
+      foreachItems: "{{input.rows}}",
+      workflowId: CHILD,
+      foreachSteps: [{ name: "Sync", toolKey: "t1", args: {}, retries: 0 }],
+    },
+  ]);
+  assert.equal("error" in mixed, true);
+});
+
+test("a workflow call graph refuses a cycle and a fourth workflow", () => {
+  const self = workflowNestError(
+    "11111111-1111-1111-1111-111111111111",
+    "owner",
+    new Map([
+      ["11111111-1111-1111-1111-111111111111", node([callStep("s_abcd1234", "11111111-1111-1111-1111-111111111111")])],
+    ]),
+  );
+  assert.match(self ?? "", /cannot call itself/);
+
+  const cycle = workflowNestError(
+    "11111111-1111-1111-1111-111111111111",
+    "owner",
+    new Map([
+      ["11111111-1111-1111-1111-111111111111", node([callStep("s_abcd1234", CHILD)])],
+      [CHILD, node([callStep("s_abcd1235", "11111111-1111-1111-1111-111111111111")])],
+    ]),
+  );
+  assert.match(cycle ?? "", /cannot call itself/);
+
+  const deep = workflowNestError(
+    "11111111-1111-1111-1111-111111111111",
+    "owner",
+    new Map([
+      ["11111111-1111-1111-1111-111111111111", node([callStep("s_abcd1234", CHILD)])],
+      [CHILD, node([callStep("s_abcd1235", OTHER)])],
+      [OTHER, node([callStep("s_abcd1236", DEEP)])],
+      [DEEP, node([])],
+    ]),
+  );
+  assert.match(deep ?? "", /at most 3/);
+
+  const chain = workflowNestError(
+    "11111111-1111-1111-1111-111111111111",
+    "owner",
+    new Map([
+      ["11111111-1111-1111-1111-111111111111", node([callStep("s_abcd1234", CHILD)])],
+      [CHILD, node([callStep("s_abcd1235", OTHER)])],
+      [OTHER, node([])],
+    ]),
+  );
+  assert.equal(chain, null);
 });
 
 test("a definition rejects a step without a tool or database call", () => {

@@ -1,7 +1,7 @@
 import { applySidebarPlacement, EMPTY_SIDEBAR_PLACEMENT, type SidebarPlacement } from "../shell/sidebar-placement.ts";
 import type { WorkflowDefinition, WorkflowStepDef } from "./steps.ts";
 
-export type WorkflowTriggerName = "test" | "schedule" | "api" | "agent" | "app" | "mcp";
+export type WorkflowTriggerName = "test" | "schedule" | "api" | "agent" | "app" | "mcp" | "workflow";
 
 export type WorkflowRecord = WorkflowDefinition &
   SidebarPlacement & {
@@ -386,6 +386,7 @@ function isStepDef(value: unknown): value is WorkflowStepDef {
   if (typeof step.foreachItems === "string") {
     return Array.isArray(step.foreachSteps);
   }
+  if (typeof step.workflowId === "string" && step.workflowId) return true;
   if (typeof step.agentId === "string" && step.agentId) {
     return typeof step.toolKey === "string" && (step.callName === undefined || typeof step.callName === "string");
   }
@@ -405,5 +406,13 @@ function parseUnknown(text: string, fallback: unknown): unknown {
 }
 
 function isTrigger(value: string): value is WorkflowTriggerName {
-  return value === "test" || value === "schedule" || value === "api" || value === "agent" || value === "app" || value === "mcp";
+  return (
+    value === "test" ||
+    value === "schedule" ||
+    value === "api" ||
+    value === "agent" ||
+    value === "app" ||
+    value === "mcp" ||
+    value === "workflow"
+  );
 }

@@ -48,10 +48,17 @@ export type WorkflowChatCatalogCall = {
   label: string;
 };
 
+export type WorkflowChatCatalogWorkflow = {
+  id: string;
+  name: string;
+  description: string;
+};
+
 export function workflowChatPrompt(input: {
   workflow: Record<string, unknown>;
   tools: readonly WorkflowChatCatalogTool[];
   databaseCalls: readonly WorkflowChatCatalogCall[];
+  workflows: readonly WorkflowChatCatalogWorkflow[];
   test: WorkflowTestNote | null;
 }): string {
   return [
@@ -75,6 +82,15 @@ export function workflowChatPrompt(input: {
       input.databaseCalls.map((call) => `${call.agentId} ${call.callName} (${call.label})`),
       "No enabled database calls are available.",
       "More database calls are enabled. Use one of those agent ids and call names.",
+    ),
+    "Workflows a step may call:",
+    catalogLines(
+      input.workflows.map((workflow) => {
+        const text = workflow.description.replace(/\s+/g, " ").trim().slice(0, 240);
+        return `${workflow.id} (${workflow.name})${text ? `: ${text}` : ""}`;
+      }),
+      "No other enabled workflows are available.",
+      "More workflows are enabled. Use one of those ids.",
     ),
     testSection(input.test),
   ].join("\n");
@@ -204,7 +220,7 @@ export function workflowChatView(workflow: {
 
 function workflowChatInstructions(): string {
   return [
-    "You help the person write one INTx workflow. A workflow runs enabled tools and database calls in order. It does not call a model.",
+    "You help the person write one INTx workflow. A workflow runs enabled tools, database calls, and workflows in order. It does not call a model.",
     "Answer in plain sentences. Settings and Triggers are edited in the sidebar, and you cannot change them. Do not change enabled, folder, or preferred.",
     "Only when creating or changing the workflow, also return the whole workflow as one JSON object in a json fence.",
     "When you are only answering or guiding, do not return a json fence.",
@@ -214,12 +230,13 @@ function workflowChatInstructions(): string {
     'inputSchema is a JSON object schema with type "object", or that schema as text.',
     "outputMap is a JSON object of templates, that object as text, or an empty string to return the last step. An empty step list with an empty outputMap returns the input.",
     "steps is the full list, at most 20. Keep the id of a step you keep, so {{steps.stepId}} still points at it. A new step may omit id. When you set an id, use s_ and 8 hex characters.",
-    "A step is a tool, a database call, or a for each.",
+    "A step is a tool, a database call, a workflow, or a for each.",
     "Tool step: id, name, toolKey from the tools list, args object, retries as a whole number from 0 to 5.",
     "Database step: id, name, agentId, callName from the database calls list, args object, retries. callName is an empty string when that agent has one unnamed call. Do not set toolKey on a database step.",
-    "For each: id, name, foreachItems, foreachSteps. foreachItems is a template that resolves to an array, such as {{input.rows}} or {{steps.s_abcd1234}}. foreachSteps holds 1 to 8 tool or database steps. For each cannot nest another for each. At most 40 items.",
+    "Workflow step: id, name, workflowId from the workflows list, args object, retries. Do not set toolKey, agentId, or callName. The step starts that workflow and waits until it finishes. The step stops after 30 minutes, and a retry starts a new job. The output is an object with jobId, status, output, and error. A workflow cannot call itself, including through another workflow. A call chain can include at most 3 workflows.",
+    "For each: id, name, foreachItems, foreachSteps. foreachItems is a template that resolves to an array, such as {{input.rows}} or {{steps.s_abcd1234}}. foreachSteps holds 1 to 8 tool, database, or workflow steps. For each cannot nest another for each. For each runs one item at a time. At most 40 items.",
     "Templates: {{input.path}}, {{steps.stepId.path}}, and inside for each {{item}}, {{item.path}}, and {{index}}. A string that is only a reference keeps the value's type.",
-    "Each tool must be one of the tools listed below. Each database call must be one of the database calls listed below.",
+    "Each tool must be one of the tools listed below. Each database call must be one of the database calls listed below. Each workflow must be one of the workflows listed below.",
     'Example: {"name":"Sync","description":"Copies a row.","inputSchema":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]},"steps":[{"id":"s_abcd1234","name":"Fetch","toolKey":"sheets_read","args":{"q":"{{input.city}}"},"retries":1}],"outputMap":""}',
     "When the person must choose before you can continue, the reply is a widget and nothing else.",
     choiceWidgetPrompt(),

@@ -28,6 +28,7 @@ import {
   type WorkflowJobRecord,
   type WorkflowTriggerName,
 } from "./store.ts";
+import { runWorkflowCall } from "./nested-call.ts";
 import { parseToolOutput } from "./tool-output.ts";
 import { claimWorkflowSchedule, deliverWorkflowWebhook, listScheduledWorkflows } from "./triggers.ts";
 
@@ -38,7 +39,12 @@ export type StartJobResult = { jobId: string; status: "running" } | { error: str
 export async function startWorkflowJob(
   env: Env,
   workflowId: string,
-  options: { trigger: WorkflowTriggerName; input: unknown; userId: string },
+  options: {
+    trigger: WorkflowTriggerName;
+    input: unknown;
+    userId: string;
+    nest?: { depth: number; visited: string[] };
+  },
 ): Promise<StartJobResult> {
   const workflow = await readWorkflow(env, workflowId);
   if (!workflow) return { error: "Workflow not found.", status: 404 };
@@ -58,7 +64,13 @@ export async function startWorkflowJob(
     outputMap: workflow.outputMap,
   });
   try {
-    await env.WORKFLOW_JOB.create({ id: jobId, params: { jobId } });
+    await env.WORKFLOW_JOB.create({
+      id: jobId,
+      params: {
+        jobId,
+        ...(options.nest ? { depth: options.nest.depth, visited: options.nest.visited } : {}),
+      },
+    });
   } catch (error) {
     const message = (error instanceof Error ? error.message : "The job did not start.").slice(0, 500);
     await finishJobRecord(env, jobId, { status: "error", output: null, error: message, steps });
@@ -139,6 +151,7 @@ export async function executeWorkflowStep(
   step: WorkflowStepDef,
   prior: Record<string, unknown>,
   loop?: LoopContext,
+  nest?: { depth: number; visited: string[] },
 ): Promise<{ ok: true; output: unknown; steps: JobStepState[] } | { ok: false; error: string; steps: JobStepState[] }> {
   const trackTopLevel = !loop;
   const running = trackTopLevel
@@ -174,9 +187,11 @@ export async function executeWorkflowStep(
     return { ok: false, error: storedInput.error, steps };
   }
   try {
-    const text = step.agentId
-      ? await callStepDatabase(env, step, args.arguments, { ownerId: job.ownerId, userId: job.userId })
-      : await callStepTool(env, step.toolKey, args.arguments, job.userId);
+    const text = step.workflowId
+      ? await callStepWorkflow(env, step, args.arguments, job, nest)
+      : step.agentId
+        ? await callStepDatabase(env, step, args.arguments, { ownerId: job.ownerId, userId: job.userId })
+        : await callStepTool(env, step.toolKey, args.arguments, job.userId);
     const output = parseToolOutput(text);
     if (!trackTopLevel) return { ok: true, output, steps: running };
     const steps = mark(running, step.id, {
@@ -206,7 +221,7 @@ export async function executeWorkflowStep(
   }
 }
 
-/** Run one saved step with the given input. Does not start a job. */
+/** Run one saved step with the given input. A workflow step starts that workflow and waits a short time. */
 export async function previewWorkflowStep(
   env: Env,
   userId: string,
@@ -218,6 +233,30 @@ export async function previewWorkflowStep(
   const args = readArgumentsObject(mapped);
   if ("error" in args) return args;
   try {
+    if (step.workflowId) {
+      const child = await readWorkflow(env, step.workflowId);
+      if (!child || child.ownerId !== userId) return { error: "Each workflow step needs a workflow you own." };
+      if (!child.enabled) return { error: "Turn that workflow on before this step can use it." };
+      const started = await startWorkflowJob(env, step.workflowId, {
+        trigger: "test",
+        input: args.arguments,
+        userId,
+      });
+      if ("error" in started) return { error: started.error };
+      const childJob = await waitForWorkflowJob(env, started.jobId);
+      if (childJob?.status === "error") {
+        return { error: (childJob.error || "The workflow failed.").slice(0, 500) };
+      }
+      return {
+        input: args.arguments,
+        output: {
+          jobId: started.jobId,
+          status: childJob?.status ?? "running",
+          output: childJob?.output ?? null,
+          error: childJob?.error ?? null,
+        },
+      };
+    }
     const text = step.agentId
       ? await callStepDatabase(env, step, args.arguments, { ownerId: userId, userId })
       : await callStepTool(env, step.toolKey, args.arguments, userId);
@@ -244,6 +283,48 @@ export async function completeWorkflowJob(
     status: outcome.status,
     error: outcome.error,
   });
+}
+
+async function callStepWorkflow(
+  env: Env,
+  step: WorkflowStepDef,
+  args: Record<string, unknown>,
+  job: WorkflowJobRecord,
+  nest: { depth: number; visited: string[] } | undefined,
+): Promise<string> {
+  const workflowId = step.workflowId ?? "";
+  const child = await readWorkflow(env, workflowId);
+  if (!child || child.ownerId !== job.ownerId) {
+    throw new PermanentStepError("Each workflow step needs a workflow you own.");
+  }
+  if (!child.enabled) throw new PermanentStepError("Turn that workflow on before this step can use it.");
+  const depth = nest?.depth ?? 1;
+  const visited = nest?.visited?.length ? nest.visited : [job.workflowId];
+  const result = await runWorkflowCall({
+    workflowId,
+    depth,
+    visited,
+    start: async () => {
+      const started = await startWorkflowJob(env, workflowId, {
+        trigger: "workflow",
+        input: args,
+        userId: job.userId,
+        nest: { depth: depth + 1, visited: [...visited, workflowId] },
+      });
+      if ("error" in started) return { error: started.error };
+      return { jobId: started.jobId };
+    },
+    read: async (jobId) => {
+      const current = await readJob(env, jobId);
+      if (!current) return null;
+      return { status: current.status, output: current.output, error: current.error };
+    },
+  });
+  if (!result.ok) {
+    if (result.retry) throw new Error(result.error);
+    throw new PermanentStepError(result.error);
+  }
+  return JSON.stringify(result.output);
 }
 
 async function callStepTool(env: Env, toolKey: string, args: Record<string, unknown>, userId: string): Promise<string> {

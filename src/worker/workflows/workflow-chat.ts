@@ -19,6 +19,7 @@ import {
   commitWorkflowChat,
   listJobs,
   listWorkflowMessages,
+  listWorkflowsForOwner,
   readOwnedWorkflow,
   updateWorkflow,
   type WorkflowChatMessage,
@@ -54,6 +55,7 @@ export async function replyWorkflowChat(
     workflow: workflowChatView(current),
     tools: catalog.tools,
     databaseCalls: catalog.databaseCalls,
+    workflows: catalog.workflows.filter((workflow) => workflow.id !== workflowId),
     test,
   });
 
@@ -108,7 +110,7 @@ async function applyChatDraft(
     return { workflow: null, stepsChanged: false, note: `${plan.error} The previous workflow was kept.` };
   }
   if (plan.stepsSent) {
-    const invalid = await workflowStepsError(env, userId, plan.definition.steps, await callableToolKeys(env));
+    const invalid = await workflowStepsError(env, userId, plan.definition.steps, await callableToolKeys(env), current.id);
     if (invalid) return { workflow: null, stepsChanged: false, note: `${invalid} The previous workflow was kept.` };
   }
   const stepsChanged = JSON.stringify(current.steps) !== JSON.stringify(plan.definition.steps);
@@ -134,10 +136,12 @@ async function testForPrompt(env: Env, workflowId: string, testValue: unknown): 
 async function workflowChatCatalog(env: Env, ownerId: string): Promise<{
   tools: { key: string; name: string; description: string; parameters: string[] }[];
   databaseCalls: Awaited<ReturnType<typeof listWorkflowDatabaseCalls>>;
+  workflows: { id: string; name: string; description: string }[];
 }> {
-  const [catalog, databaseCalls] = await Promise.all([
+  const [catalog, databaseCalls, owned] = await Promise.all([
     loadToolCatalog(env),
     listWorkflowDatabaseCalls(env, ownerId),
+    listWorkflowsForOwner(env, ownerId),
   ]);
   const tools = catalog.tools
     .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
@@ -147,7 +151,10 @@ async function workflowChatCatalog(env: Env, ownerId: string): Promise<{
       description: plugin.description,
       parameters: Object.keys(plugin.parameters.properties).slice(0, 24),
     }));
-  return { tools, databaseCalls };
+  const workflows = owned
+    .filter((workflow) => workflow.enabled)
+    .map((workflow) => ({ id: workflow.id, name: workflow.name, description: workflow.description }));
+  return { tools, databaseCalls, workflows };
 }
 
 function draftArgs(draft: WorkflowChatDraft): Record<string, unknown> {

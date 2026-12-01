@@ -14,7 +14,7 @@ import {
 import { readJob, writeJobSteps, type JobStepState, type WorkflowJobRecord } from "./store.ts";
 import { packStepOutput } from "./tool-output.ts";
 
-export type JobPayload = { jobId: string };
+export type JobPayload = { jobId: string; depth?: number; visited?: string[] };
 
 type LoadedStep = WorkflowStepDef;
 
@@ -40,9 +40,10 @@ export class JobWorkflow extends WorkflowEntrypoint<Env, JobPayload> {
 
     const outputs: Record<string, unknown> = {};
     const defs = loaded.steps;
+    const nest = { depth: event.payload.depth ?? 1, visited: event.payload.visited ?? [] };
     for (const def of defs) {
       if (isForeachStep(def)) {
-        const foreachResult = await runForeach(this.env, step, loaded.jobId, def, outputs);
+        const foreachResult = await runForeach(this.env, step, loaded.jobId, def, outputs, nest);
         if (!foreachResult.ok) {
           await step.do(`fail-${def.id}`, async () => {
             const latest = await readJob(this.env, loaded.jobId);
@@ -62,10 +63,10 @@ export class JobWorkflow extends WorkflowEntrypoint<Env, JobPayload> {
 
       let packedResult = "";
       try {
-        packedResult = await step.do(`step-${def.id}`, stepConfig(def.retries), async () => {
+        packedResult = await step.do(`step-${def.id}`, stepConfig(def.retries, Boolean(def.workflowId)), async () => {
           const current = await readJob(this.env, loaded.jobId);
           if (!current) return JSON.stringify({ ok: false, error: "Job not found.", output: null });
-          const ran = await executeWorkflowStep(this.env, current, def, outputs);
+          const ran = await executeWorkflowStep(this.env, current, def, outputs, undefined, nest);
           if (!ran.ok) return JSON.stringify({ ok: false, error: ran.error, output: null });
           return packStepOutput(ran.output).body;
         });
@@ -133,6 +134,7 @@ async function runForeach(
   jobId: string,
   def: LoadedStep,
   prior: Record<string, unknown>,
+  nest: { depth: number; visited: string[] },
 ): Promise<{ ok: true; output: unknown } | { ok: false; error: string }> {
   const itemsPacked = await step.do(`foreach-${def.id}-items`, async () => {
     const current = await readJob(env, jobId);
@@ -156,15 +158,26 @@ async function runForeach(
     for (const child of children) {
       let packedResult = "";
       try {
-        packedResult = await step.do(`foreach-${def.id}-${index}-${child.id}`, stepConfig(child.retries), async () => {
-          const current = await readJob(env, jobId);
-          if (!current) return JSON.stringify({ ok: false, error: "Job not found.", output: null });
-          const ran = await executeWorkflowStep(env, current, child, { ...prior, ...childOutputs }, { item, index });
-          if (!ran.ok) return JSON.stringify({ ok: false, error: ran.error, output: null });
-          const packed = packStepOutput(ran.output);
-          if (packed.stored) await saveForeachChild(env, jobId, def.id, index, item, child.id, ran.output);
-          return packed.body;
-        });
+        packedResult = await step.do(
+          `foreach-${def.id}-${index}-${child.id}`,
+          stepConfig(child.retries, Boolean(child.workflowId)),
+          async () => {
+            const current = await readJob(env, jobId);
+            if (!current) return JSON.stringify({ ok: false, error: "Job not found.", output: null });
+            const ran = await executeWorkflowStep(
+              env,
+              current,
+              child,
+              { ...prior, ...childOutputs },
+              { item, index },
+              nest,
+            );
+            if (!ran.ok) return JSON.stringify({ ok: false, error: ran.error, output: null });
+            const packed = packStepOutput(ran.output);
+            if (packed.stored) await saveForeachChild(env, jobId, def.id, index, item, child.id, ran.output);
+            return packed.body;
+          },
+        );
       } catch (error) {
         const message = (error instanceof Error ? error.message : "The step failed.").slice(0, 500);
         await finishForeachStep(env, jobId, def.id, {
@@ -204,6 +217,7 @@ function packStep(item: JobStepState | LoadedStep): LoadedStep {
     name: item.name,
     toolKey: item.toolKey,
     ...(item.agentId ? { agentId: item.agentId, callName: item.callName ?? "" } : {}),
+    ...(item.workflowId ? { workflowId: item.workflowId } : {}),
     ...(typeof item.foreachItems === "string"
       ? { foreachItems: item.foreachItems, foreachSteps: item.foreachSteps ?? [] }
       : {}),
@@ -306,10 +320,11 @@ function stepStates(current: JobStepState[] | undefined, defs: LoadedStep[]): Jo
   }));
 }
 
-function stepConfig(retries: number) {
-  if (retries < 1) return { timeout: "5 minutes" as const };
+function stepConfig(retries: number, workflowCall = false) {
+  const timeout = workflowCall ? ("30 minutes" as const) : ("5 minutes" as const);
+  if (retries < 1) return { timeout };
   return {
-    timeout: "5 minutes" as const,
+    timeout,
     retries: { limit: Math.min(retries, 5), delay: "5 seconds" as const, backoff: "exponential" as const },
   };
 }

@@ -82,6 +82,7 @@ test("the workflow chat prompt includes the workflow and the test output", () =>
     workflow: workflowChatView(CURRENT),
     tools: [{ key: "sheets_read", name: "Sheets", description: "Reads a sheet.", parameters: ["q"] }],
     databaseCalls: [],
+    workflows: [],
     test: {
       status: "error",
       error: "The sheet was empty.",
@@ -103,10 +104,13 @@ test("a missing test is named in the workflow chat prompt", () => {
     workflow: workflowChatView(CURRENT),
     tools: [],
     databaseCalls: [],
+    workflows: [],
     test: null,
   });
   assert.match(prompt, /No test has been run/);
   assert.match(prompt, /No enabled tools are available/);
+  assert.match(prompt, /No other enabled workflows are available/);
+  assert.match(prompt, /workflowId from the workflows list/);
 });
 
 test("a test note keeps step output and drops a step with no id", () => {

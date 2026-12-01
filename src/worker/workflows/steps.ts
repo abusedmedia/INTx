@@ -8,20 +8,25 @@ export const MAX_WORKFLOW_DESCRIPTION = 2000;
 export const MAX_STEP_JSON = 8000;
 export const MAX_JOB_JSON = 100_000;
 export const MAX_STEP_RETRIES = 5;
+/** A call chain can include this many workflows, counting the one that is running. */
+export const MAX_WORKFLOW_NEST_DEPTH = 3;
 
 const STEP_ID = /^s_[a-z0-9]{8}$/;
+const WORKFLOW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REF = /\{\{\s*(?:(input|steps|item)(?:\.([A-Za-z0-9_.-]+))?|(index))\s*\}\}/g;
 const EXACT_REF = /^\{\{\s*(?:(input|steps|item)(?:\.([A-Za-z0-9_.-]+))?|(index))\s*\}\}$/;
 
 export type WorkflowStepDef = {
   id: string;
   name: string;
-  /** Enabled tool key. Empty when the step is a database call or a for-each. */
+  /** Enabled tool key. Empty when the step is a database call, a workflow call, or a for-each. */
   toolKey: string;
   /** Agent this person owns. Set with callName for a database-call step. */
   agentId?: string;
   /** Enabled database call on that agent. Empty when that agent has one unnamed call. */
   callName?: string;
+  /** Enabled workflow this person owns. The step starts that workflow and waits until it finishes. */
+  workflowId?: string;
   /**
    * Template that resolves to an array. When set, this step is a for-each:
    * foreachSteps run once per item. Child args may use {{item}}, {{item.path}}, and {{index}}.
@@ -192,15 +197,23 @@ export function jsonText(value: unknown, limit = MAX_JOB_JSON): string | { error
   return text;
 }
 
-/** Select value for a tool step or an agent database-call step. */
-export function stepTargetValue(step: Pick<WorkflowStepDef, "toolKey" | "agentId" | "callName">): string {
+/** Select value for a tool step, an agent database-call step, or a workflow step. */
+export function stepTargetValue(
+  step: Pick<WorkflowStepDef, "toolKey" | "agentId" | "callName" | "workflowId">,
+): string {
+  if (step.workflowId) return `workflow:${step.workflowId}`;
   if (step.agentId) return `agentdb:${step.agentId}:${step.callName ?? ""}`;
   return step.toolKey;
 }
 
 export function readStepTarget(
   value: string,
-): { toolKey: string } | { agentId: string; callName: string } | { error: string } {
+): { toolKey: string } | { agentId: string; callName: string } | { workflowId: string } | { error: string } {
+  if (value.startsWith("workflow:")) {
+    const workflowId = value.slice("workflow:".length);
+    if (!WORKFLOW_ID.test(workflowId)) return { error: "Each workflow step needs a workflow you own." };
+    return { workflowId };
+  }
   if (value.startsWith("agentdb:")) {
     const rest = value.slice("agentdb:".length);
     const split = rest.indexOf(":");
@@ -213,8 +226,54 @@ export function readStepTarget(
     }
     return { agentId, callName };
   }
-  if (!TOOL_KEY.test(value)) return { error: "Each step needs an enabled tool or a database call." };
+  if (!TOOL_KEY.test(value)) return { error: "Each step needs an enabled tool, a database call, or a workflow." };
   return { toolKey: value };
+}
+
+export type WorkflowNestNode = {
+  steps: readonly WorkflowStepDef[];
+  ownerId: string;
+  enabled: boolean;
+};
+
+/** Workflow ids named by these steps, including steps inside for each. */
+export function workflowCallIds(steps: readonly WorkflowStepDef[]): string[] {
+  const ids: string[] = [];
+  for (const step of steps) {
+    if (step.workflowId) ids.push(step.workflowId);
+    if (step.foreachSteps) ids.push(...workflowCallIds(step.foreachSteps));
+  }
+  return ids;
+}
+
+/**
+ * Refuse a self-call, a cycle, a call deeper than {@link MAX_WORKFLOW_NEST_DEPTH},
+ * or a call to a workflow this owner does not have turned on.
+ * `nodes` includes the workflow being saved, with the steps being saved.
+ */
+export function workflowNestError(
+  rootId: string,
+  ownerId: string,
+  nodes: ReadonlyMap<string, WorkflowNestNode>,
+): string | null {
+  const walk = (id: string, stack: string[], depth: number): string | null => {
+    if (depth > MAX_WORKFLOW_NEST_DEPTH) {
+      return `A workflow call can nest at most ${MAX_WORKFLOW_NEST_DEPTH} workflows.`;
+    }
+    const nextStack = [...stack, id];
+    for (const childId of workflowCallIds(nodes.get(id)?.steps ?? [])) {
+      if (nextStack.includes(childId)) {
+        return "A workflow cannot call itself, including through another workflow.";
+      }
+      const child = nodes.get(childId);
+      if (!child || child.ownerId !== ownerId) return "Each workflow step needs a workflow you own.";
+      if (!child.enabled) return "Turn that workflow on before this step can use it.";
+      const error = walk(childId, nextStack, depth + 1);
+      if (error) return error;
+    }
+    return null;
+  };
+  return walk(rootId, [], 1);
 }
 
 function readStepList(
@@ -244,7 +303,7 @@ function readStep(
   seen: Set<string>,
 ): WorkflowStepDef | { error: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return { error: "Each step needs an enabled tool, a database call, or a for each." };
+    return { error: "Each step needs an enabled tool, a database call, a workflow, or a for each." };
   }
   const body = value as Record<string, unknown>;
   const id = typeof body.id === "string" && STEP_ID.test(body.id) ? body.id : newStepId();
@@ -255,8 +314,10 @@ function readStep(
 
   const hasForeach =
     body.foreachItems !== undefined || (Array.isArray(body.foreachSteps) && body.foreachSteps.length > 0);
+  const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
   if (hasForeach) {
     if (!allowForeach) return { error: "For each cannot nest another for each." };
+    if (workflowId) return { error: "A for each step does not name a workflow." };
     return readForeachStep(body, id, name, seen);
   }
 
@@ -270,6 +331,12 @@ function readStep(
   const toolKey = typeof body.toolKey === "string" ? body.toolKey.trim() : "";
   const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
   const callName = typeof body.callName === "string" ? body.callName.trim() : "";
+  if (workflowId) {
+    if (!WORKFLOW_ID.test(workflowId)) return { error: "Each workflow step needs a workflow you own." };
+    if (toolKey) return { error: "A workflow step does not name a tool." };
+    if (agentId || callName) return { error: "A workflow step does not name a database call." };
+    return { id, name, toolKey: "", workflowId, args: body.args, retries };
+  }
   if (agentId) {
     if (!AGENT_ID.test(agentId)) return { error: "Each database step needs an agent you own." };
     if (callName && !CALL_NAME.test(callName)) {
@@ -279,7 +346,7 @@ function readStep(
     return { id, name, toolKey: "", agentId, callName, args: body.args, retries };
   }
   if (!TOOL_KEY.test(toolKey)) {
-    return { error: "Each step needs an enabled tool, a database call, or a for each." };
+    return { error: "Each step needs an enabled tool, a database call, a workflow, or a for each." };
   }
   if (callName) return { error: "A tool step does not name a database call." };
   return { id, name, toolKey, args: body.args, retries };
@@ -308,6 +375,9 @@ function readForeachStep(
   }
   if (typeof body.agentId === "string" && body.agentId.trim()) {
     return { error: "A for each step does not name a database call." };
+  }
+  if (typeof body.workflowId === "string" && body.workflowId.trim()) {
+    return { error: "A for each step does not name a workflow." };
   }
   return {
     id,
