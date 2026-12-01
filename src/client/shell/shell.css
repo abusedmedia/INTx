@@ -591,11 +591,6 @@
   border-bottom: 1px solid var(--mantine-color-gray-2);
 }
 
-.intx-tool-test-output {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .intx-code-tool {
   flex: 1;
   min-height: 0;

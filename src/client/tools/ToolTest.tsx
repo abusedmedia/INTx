@@ -1,6 +1,7 @@
-import { Button, Code, NativeSelect, ScrollArea, Stack, Switch, Text, Textarea } from "@mantine/core";
+import { Button, NativeSelect, ScrollArea, Stack, Switch, Text, Textarea } from "@mantine/core";
 import { useState, type ReactNode } from "react";
 import { api, messageOf } from "../api";
+import { CodeField } from "./CodeField";
 import { argsFromTestInput, prettyTestOutput, type TestParameters } from "./test-input";
 
 export function ToolTest({
@@ -121,22 +122,35 @@ export function ToolTest({
               );
             })
           )}
-          <Stack gap="xs">
-            <Text size="sm" fw={500}>
-              Output
-            </Text>
-            {output === null ? (
+          {output === null ? (
+            <Stack gap="xs">
+              <Text size="sm" fw={500}>
+                Output
+              </Text>
               <Text size="sm" c="dimmed">
                 Test the tool to see the output.
               </Text>
-            ) : (
-              <Code block className="intx-tool-test-output">
-                {output}
-              </Code>
-            )}
-          </Stack>
+            </Stack>
+          ) : (
+            <CodeField
+              label="Output"
+              path={`tool-test://${toolKey}/${callName ?? "run"}/output.json`}
+              language={outputLanguage(output)}
+              value={output}
+              readOnly
+              folding
+              lineNumbers="off"
+              minRows={12}
+              maxRows={32}
+            />
+          )}
         </Stack>
       </ScrollArea>
     </Stack>
   );
+}
+
+function outputLanguage(output: string): string {
+  const trimmed = output.trim();
+  return trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : "plaintext";
 }

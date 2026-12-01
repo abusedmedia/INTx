@@ -3,7 +3,7 @@ import { ACTIVITY_LIST_DEFAULT } from "./activity-args.ts";
 
 export type ToolRunTrigger = "test" | "schedule" | "api" | "agent" | "app" | "mcp";
 
-/** Same ceiling as tool call results and workflow step payloads. */
+/** Activities keeps this much of a tool input or output. The call still returns the full result. */
 export const MAX_TOOL_RUN_PAYLOAD = 100_000;
 
 export type ToolActivityItem = {

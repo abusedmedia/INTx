@@ -7,8 +7,6 @@ import { readTestArgs } from "./tool-test-input.ts";
 import { finishService, loadToolCatalog, runPlugin } from "./tools.ts";
 import { runMcpCall } from "./mcp-client-oauth.ts";
 
-const MAX_TEST_OUTPUT = 100_000;
-
 export { readTestArgs };
 
 export async function testTool(
@@ -45,18 +43,6 @@ export async function testTool(
         return called;
       }
       const output = await finishService(env, key, called);
-      if (output.length > MAX_TEST_OUTPUT) {
-        await rememberToolRun(env, {
-          toolKey: key,
-          userId,
-          trigger: "test",
-          status: "error",
-          error: "The result is too long.",
-          input,
-          startedAt,
-        });
-        return { output: JSON.stringify({ error: "The result is too long." }) };
-      }
       await rememberToolRun(env, {
         toolKey: key,
         userId,
@@ -88,18 +74,6 @@ export async function testTool(
         ? await runAgentsTool(env, userId, args)
         : await runPlugin(plugin, args, env, { userId });
     const output = plugin.key === AGENTS_KEY ? await finishService(env, AGENTS_KEY, service) : service;
-    if (output.length > MAX_TEST_OUTPUT) {
-      await rememberToolRun(env, {
-        toolKey: key,
-        userId,
-        trigger: "test",
-        status: "error",
-        error: "The result is too long.",
-        input: args,
-        startedAt,
-      });
-      return { output: JSON.stringify({ error: "The result is too long." }) };
-    }
     await rememberToolRun(env, {
       toolKey: key,
       userId,

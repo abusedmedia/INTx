@@ -30,8 +30,6 @@ import { rememberToolRun } from "../activities/tool-runs-db.ts";
 import { finishService, loadToolCatalog, runPlugin, setToolMcp } from "./tools.ts";
 import { runMcpCall } from "./mcp-client-oauth.ts";
 
-const MAX_CALL_OUTPUT = 100_000;
-
 export type ToolRunResult = { output: string } | { error: string; status: number };
 
 export async function shareableTool(env: Env, key: string): Promise<string | null> {
@@ -153,20 +151,6 @@ export async function runTriggeredTool(
         return { error: "This plugin is no longer installed.", status: 400 };
       }
       output = await runPlugin(plugin, args.arguments, env);
-    }
-    if (output.length > MAX_CALL_OUTPUT) {
-      await deliverToolWebhook(env, key, failed(trigger, input, "The result is too long."));
-      await rememberToolRun(env, {
-        toolKey: key,
-        userId: "",
-        caller: runCaller,
-        trigger,
-        status: "error",
-        error: "The result is too long.",
-        input,
-        startedAt,
-      });
-      return { error: "The result is too long.", status: 500 };
     }
     await deliverToolWebhook(env, key, { trigger, input, output, status: "done", error: null });
     await rememberToolRun(env, {
