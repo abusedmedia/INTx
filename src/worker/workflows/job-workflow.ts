@@ -11,7 +11,8 @@ import {
   resolveForeachItems,
   type WorkflowStepDef,
 } from "./steps.ts";
-import { readJob, type JobStepState } from "./store.ts";
+import { readJob, writeJobSteps, type JobStepState, type WorkflowJobRecord } from "./store.ts";
+import { packStepOutput } from "./tool-output.ts";
 
 export type JobPayload = { jobId: string };
 
@@ -65,9 +66,8 @@ export class JobWorkflow extends WorkflowEntrypoint<Env, JobPayload> {
           const current = await readJob(this.env, loaded.jobId);
           if (!current) return JSON.stringify({ ok: false, error: "Job not found.", output: null });
           const ran = await executeWorkflowStep(this.env, current, def, outputs);
-          return ran.ok
-            ? JSON.stringify({ ok: true, error: "", output: ran.output ?? null })
-            : JSON.stringify({ ok: false, error: ran.error, output: null });
+          if (!ran.ok) return JSON.stringify({ ok: false, error: ran.error, output: null });
+          return packStepOutput(ran.output).body;
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : "The step failed.";
@@ -102,7 +102,9 @@ export class JobWorkflow extends WorkflowEntrypoint<Env, JobPayload> {
         });
         return;
       }
-      outputs[def.id] = result.output;
+      outputs[def.id] = result.stored
+        ? ((await readJob(this.env, loaded.jobId))?.steps.find((item) => item.id === def.id)?.output ?? null)
+        : result.output;
     }
 
     await step.do("finish-job", async () => {
@@ -158,9 +160,10 @@ async function runForeach(
           const current = await readJob(env, jobId);
           if (!current) return JSON.stringify({ ok: false, error: "Job not found.", output: null });
           const ran = await executeWorkflowStep(env, current, child, { ...prior, ...childOutputs }, { item, index });
-          return ran.ok
-            ? JSON.stringify({ ok: true, error: "", output: ran.output ?? null })
-            : JSON.stringify({ ok: false, error: ran.error, output: null });
+          if (!ran.ok) return JSON.stringify({ ok: false, error: ran.error, output: null });
+          const packed = packStepOutput(ran.output);
+          if (packed.stored) await saveForeachChild(env, jobId, def.id, index, item, child.id, ran.output);
+          return packed.body;
         });
       } catch (error) {
         const message = (error instanceof Error ? error.message : "The step failed.").slice(0, 500);
@@ -180,7 +183,9 @@ async function runForeach(
         });
         return { ok: false, error: result.error };
       }
-      childOutputs[child.id] = result.output;
+      childOutputs[child.id] = result.stored
+        ? storedChildOutput(await readJob(env, jobId), def.id, index, child.id)
+        : result.output;
     }
     iterations.push({ index, item, steps: childOutputs });
   }
@@ -218,14 +223,61 @@ function unpackJob(packed: string): LoadedJob | null {
   }
 }
 
-function unpackStep(packed: string): { ok: true; output: unknown } | { ok: false; error: string } {
+function unpackStep(
+  packed: string,
+): { ok: true; output: unknown; stored: boolean } | { ok: false; error: string } {
   try {
-    const value = JSON.parse(packed) as { ok?: boolean; error?: string; output?: unknown };
-    if (value.ok) return { ok: true, output: value.output ?? null };
+    const value = JSON.parse(packed) as { ok?: boolean; error?: string; output?: unknown; stored?: boolean };
+    if (value.ok) return { ok: true, output: value.output ?? null, stored: value.stored === true };
     return { ok: false, error: typeof value.error === "string" && value.error ? value.error : "The step failed." };
   } catch {
     return { ok: false, error: "The step failed." };
   }
+}
+
+async function saveForeachChild(
+  env: Env,
+  jobId: string,
+  stepId: string,
+  index: number,
+  item: unknown,
+  childId: string,
+  output: unknown,
+): Promise<void> {
+  const job = await readJob(env, jobId);
+  if (!job) return;
+  const items = foreachItems(job, stepId);
+  const row = items[index];
+  const steps =
+    row && typeof row === "object" && !Array.isArray(row) && isRecord((row as { steps?: unknown }).steps)
+      ? { ...((row as { steps: Record<string, unknown> }).steps) }
+      : {};
+  steps[childId] = output ?? null;
+  items[index] = { index, item, steps };
+  await writeJobSteps(
+    env,
+    jobId,
+    job.steps.map((step) => (step.id === stepId ? { ...step, output: { items } } : step)),
+  );
+}
+
+function storedChildOutput(job: WorkflowJobRecord | null, stepId: string, index: number, childId: string): unknown {
+  const row = foreachItems(job, stepId)[index];
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const steps = (row as { steps?: unknown }).steps;
+  if (!isRecord(steps)) return null;
+  return steps[childId] ?? null;
+}
+
+function foreachItems(job: WorkflowJobRecord | null, stepId: string): unknown[] {
+  const output = job?.steps.find((step) => step.id === stepId)?.output;
+  if (!output || typeof output !== "object" || Array.isArray(output)) return [];
+  const items = (output as { items?: unknown }).items;
+  return Array.isArray(items) ? [...items] : [];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function unpackItems(packed: string): { ok: true; items: unknown[] } | { ok: false; error: string } {

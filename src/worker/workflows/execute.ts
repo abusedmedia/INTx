@@ -28,6 +28,7 @@ import {
   type WorkflowJobRecord,
   type WorkflowTriggerName,
 } from "./store.ts";
+import { parseToolOutput } from "./tool-output.ts";
 import { claimWorkflowSchedule, deliverWorkflowWebhook, listScheduledWorkflows } from "./triggers.ts";
 
 export const SYNC_WAIT_MS = 20_000;
@@ -280,15 +281,6 @@ async function callStepDatabase(
 }
 
 export class PermanentStepError extends Error {}
-
-function parseToolOutput(text: string): unknown {
-  const sliced = text.length > 100_000 ? text.slice(0, 100_000) : text;
-  try {
-    return JSON.parse(sliced) as unknown;
-  } catch {
-    return sliced;
-  }
-}
 
 function mark(steps: JobStepState[], id: string, patch: Partial<JobStepState>): JobStepState[] {
   return steps.map((step) => (step.id === id ? { ...step, ...patch } : step));
