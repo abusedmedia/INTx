@@ -413,8 +413,9 @@ export function GroupEditor({
           <Text fw={600}>MCP</Text>
           <Text size="sm" c="dimmed">
             When on, people in this group see App Builder tools on the external MCP server. Those tools create and
-            edit apps this person owns, and list, create, and edit workflows they own. Listing needs Workflows open.
-            Creating and editing need Editing on Workflows. An admin always has them.
+            edit apps this person owns, and list, create, and edit workflows and agents they own, including an agent's
+            database calls. Listing workflows needs Workflows open. Listing agents needs Agents open. Creating and
+            editing need Editing on that section. An admin always has them.
           </Text>
           <Checkbox
             label="App Builder exposed in MCP"

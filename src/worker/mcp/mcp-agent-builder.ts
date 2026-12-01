@@ -1,0 +1,162 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z, type ZodType } from "zod";
+import { userMayUseAppBuilderMcp } from "../access/groups-db.ts";
+import {
+  listOwnedAgents,
+  readOwnedAgentForBuilder,
+  saveOwnedAgent,
+  saveOwnedAgentCalls,
+} from "../agents/agent-builder-api.ts";
+import { AGENT_BUILDER_MCP_NAMES, agentsGuideText } from "../agents/agent-builder-names.ts";
+import type { FunctionParameters } from "../triggers/triggers.ts";
+import { zodParameters } from "./mcp-catalog.ts";
+
+type ToolDef = {
+  name: (typeof AGENT_BUILDER_MCP_NAMES)[number];
+  title: string;
+  description: string;
+  parameters: FunctionParameters;
+  schema?: ZodType;
+  run: (env: Env, userId: string, args: Record<string, unknown>) => Promise<unknown>;
+};
+
+const EMPTY: FunctionParameters = { type: "object", properties: {}, required: [] };
+
+const TOOLS: ToolDef[] = [
+  {
+    name: "agents_guide",
+    title: "Agents guide",
+    description: "Returns the contract for listing, creating, and editing an INTx agent and its database calls over MCP.",
+    parameters: EMPTY,
+    async run() {
+      return { guide: agentsGuideText() };
+    },
+  },
+  {
+    name: "agents_list",
+    title: "List agents",
+    description: "Lists agents this account owns, plus the models and tools a save may use.",
+    parameters: EMPTY,
+    async run(env, userId) {
+      return listOwnedAgents(env, userId);
+    },
+  },
+  {
+    name: "agent_read",
+    title: "Read agent",
+    description:
+      "Reads one owned agent: name, instructions, model, sharing, tools, database calls, and tables.",
+    parameters: {
+      type: "object",
+      properties: {
+        agentId: { type: "string", description: "The agent id from agents_list or agent_save." },
+      },
+      required: ["agentId"],
+    },
+    async run(env, userId, args) {
+      const agentId = typeof args.agentId === "string" ? args.agentId.trim() : "";
+      if (!agentId) throw new Error("Name the agent.");
+      return readOwnedAgentForBuilder(env, userId, agentId);
+    },
+  },
+  {
+    name: "agent_save",
+    title: "Save agent",
+    description:
+      "Creates or updates an agent this account owns. Omit agentId to create. Send tools to replace the selection. Call agents_guide for the contract.",
+    parameters: EMPTY,
+    schema: agentSaveSchema(),
+    async run(env, userId, args) {
+      return saveOwnedAgent(env, userId, args);
+    },
+  },
+  {
+    name: "agent_calls",
+    title: "Save agent calls",
+    description:
+      "Replaces the database calls on an agent this account owns. Send the full list. An empty list removes them. Call agents_guide for the call contract.",
+    parameters: EMPTY,
+    schema: agentCallsSchema(),
+    async run(env, userId, args) {
+      return saveOwnedAgentCalls(env, userId, args);
+    },
+  },
+];
+
+function agentSaveSchema() {
+  return z.object({
+    agentId: z.string().optional().describe("Omit to create. Pass the id from agents_list to update."),
+    name: z.string().optional().describe("Agent name, at most 80 characters. Required when creating."),
+    instructions: z
+      .string()
+      .optional()
+      .describe("Instructions, at most 8000 characters. Omit on create to use the prompt saved for a new agent."),
+    provider: z
+      .string()
+      .optional()
+      .describe("Model provider from models. Send with model, or omit both."),
+    model: z.string().optional().describe("Model id from models. Send with provider, or omit both."),
+    sharing: z.string().optional().describe("shared or personal. A new agent is shared when omitted."),
+    tools: z
+      .array(z.string())
+      .optional()
+      .describe("Tool keys from tools. Sending this replaces the selection. An empty list clears it. Omit to keep the current tools."),
+  });
+}
+
+function agentCallsSchema() {
+  return z.object({
+    agentId: z.string().describe("The agent id from agents_list or agent_save."),
+    calls: z
+      .array(
+        z.object({
+          name: z.string().optional().describe("Letters, numbers, and underscores. Empty only when this is the only call."),
+          enabled: z.boolean().describe("A call stays off until this is true."),
+          inputSchema: z
+            .union([z.string(), z.record(z.string(), z.unknown())])
+            .describe("JSON object schema, or that schema as text."),
+          outputSchema: z
+            .union([z.string(), z.record(z.string(), z.unknown())])
+            .describe("One object or a list of objects, or that schema as text."),
+          statement: z.string().describe("One SELECT, or one INSERT, UPDATE, or DELETE that uses RETURNING."),
+          params: z.array(z.string()).describe("Input field names, in the order of the ? placeholders."),
+        }),
+      )
+      .describe("Full call list. Replaces every database call on the agent. An empty list removes them."),
+  });
+}
+
+export async function registerAgentBuilderTools(server: McpServer, env: Env, userId: string): Promise<boolean> {
+  if (!(await userMayUseAppBuilderMcp(env, userId))) return false;
+  for (const tool of TOOLS) {
+    server.registerTool(
+      tool.name,
+      {
+        title: tool.title,
+        description: tool.description.slice(0, 500),
+        inputSchema: tool.schema ?? zodParameters(tool.parameters),
+      },
+      async (args) => {
+        try {
+          if (!(await userMayUseAppBuilderMcp(env, userId))) {
+            throw new Error("App Builder is not available on MCP for this account.");
+          }
+          const value = await tool.run(env, userId, argsRecord(args));
+          if (value && typeof value === "object" && "error" in value && typeof value.error === "string") {
+            throw new Error(value.error);
+          }
+          return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
+        } catch (error) {
+          const text = error instanceof Error ? error.message : "The call failed.";
+          return { isError: true, content: [{ type: "text" as const, text: text.slice(0, 2000) }] };
+        }
+      },
+    );
+  }
+  return true;
+}
+
+function argsRecord(args: unknown): Record<string, unknown> {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return {};
+  return args as Record<string, unknown>;
+}

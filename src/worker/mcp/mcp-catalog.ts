@@ -2,6 +2,7 @@ import { z, type ZodType } from "zod";
 import { withReplyShape } from "../../response-model.ts";
 import { toolMcpClosed } from "../../tools/select.ts";
 import type { ToolParameters } from "../../tools/types.ts";
+import { AGENT_BUILDER_MCP_NAMES } from "../agents/agent-builder-names.ts";
 import { APP_BUILDER_MCP_NAMES } from "../apps/app-builder-names.ts";
 import { WORKFLOW_BUILDER_MCP_NAMES } from "../workflows/workflow-builder-names.ts";
 import { DEFAULT_FUNCTION_PARAMETERS, type FunctionParameters } from "../triggers/triggers.ts";
@@ -53,7 +54,11 @@ export function buildMcpCatalog(
   agents: McpAgentSource[],
   workflows: McpWorkflowSource[] = [],
 ): McpToolView[] {
-  const taken = new Set<string>([...APP_BUILDER_MCP_NAMES, ...WORKFLOW_BUILDER_MCP_NAMES]);
+  const taken = new Set<string>([
+    ...APP_BUILDER_MCP_NAMES,
+    ...WORKFLOW_BUILDER_MCP_NAMES,
+    ...AGENT_BUILDER_MCP_NAMES,
+  ]);
   const views: McpToolView[] = [];
   const listed = tools
     .filter((tool) => tool.mcpEnabled && !toolMcpClosed(tool.key))
