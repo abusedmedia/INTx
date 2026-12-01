@@ -28,6 +28,7 @@ import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
 import { sidebarFolderNames } from "../shell/sidebar-list";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
+import { CodeField } from "../tools/CodeField";
 import { WorkflowTriggers } from "./WorkflowTriggers";
 
 type User = { email: string; name: string };
@@ -558,13 +559,14 @@ export function WorkflowsPage({
                       "Steps run in order. A failed step stops the job and keeps the earlier results."}
                   </Text>
                 </div>
-                <Textarea
+                <CodeField
                   label="Input"
-                  autosize
+                  path={`workflow://${selected.id}/test-input.json`}
+                  language="json"
                   minRows={3}
+                  maxRows={12}
                   value={testInput}
-                  onChange={(event) => setTestInput(event.currentTarget.value)}
-                  styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                  onChange={setTestInput}
                 />
                 <Group>
                   <Button loading={running} onClick={() => void runTest()}>
@@ -730,7 +732,7 @@ function StepEditor({
           ) : null}
         </Group>
       </UnstyledButton>
-      <Collapse expanded={open}>
+      <Collapse expanded={open} keepMounted={false}>
         <Stack gap="xs" pt="xs">
           <TextInput
             label="Name"
@@ -826,19 +828,20 @@ function StepEditor({
                 searchable
                 onChange={(value) => onChange({ ...step, ...applyStepTarget(value) })}
               />
-              <Textarea
+              <CodeField
                 label="Arguments"
                 description={
                   nested
                     ? `Step id ${step.id}. Use {{item}}, {{item.field}}, {{index}}, {{input}}, and {{steps}}.`
                     : `Step id ${step.id}. Use {{input}} and {{steps}}.`
                 }
-                autosize
+                path={`workflow-step://${step.id}/args.json`}
+                language="json"
                 minRows={3}
+                maxRows={12}
                 value={step.args}
                 disabled={!editing}
-                onChange={(event) => onChange({ ...step, args: event.currentTarget.value })}
-                styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                onChange={(args) => onChange({ ...step, args })}
               />
               <NumberInput
                 label="Retries"
@@ -849,17 +852,19 @@ function StepEditor({
                 onChange={(value) => onChange({ ...step, retries: typeof value === "number" ? value : 0 })}
               />
               {nested ? (
-                <Group align="flex-end">
-                  <Textarea
-                    label="Item"
-                    description="JSON for {{item}} when testing this step."
-                    autosize
-                    minRows={2}
-                    value={itemText}
-                    onChange={(event) => setItemText(event.currentTarget.value)}
-                    styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-                    style={{ flex: 1 }}
-                  />
+                <Group align="flex-end" wrap="nowrap">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <CodeField
+                      label="Item"
+                      description="JSON for {{item}} when testing this step."
+                      path={`workflow-step://${step.id}/item.json`}
+                      language="json"
+                      minRows={2}
+                      maxRows={8}
+                      value={itemText}
+                      onChange={setItemText}
+                    />
+                  </div>
                   <NumberInput
                     label="Index"
                     min={0}
@@ -961,25 +966,27 @@ function WorkflowSettings({
         <TextInput label="Name" value={name} disabled={!editing} onChange={(event) => setName(event.currentTarget.value)} />
         <Textarea label="Description" autosize minRows={2} value={description} disabled={!editing} onChange={(event) => setDescription(event.currentTarget.value)} />
         <Switch label="Enabled" checked={enabled} disabled={!editing} onChange={(event) => setEnabled(event.currentTarget.checked)} />
-        <Textarea
+        <CodeField
           label="Input schema"
           description="JSON Schema object. Required fields are checked when a job starts."
-          autosize
+          path={`workflow://${workflow.id}/input-schema.json`}
+          language="json"
           minRows={3}
+          maxRows={12}
           value={inputSchema}
           disabled={!editing}
-          onChange={(event) => setInputSchema(event.currentTarget.value)}
-          styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+          onChange={setInputSchema}
         />
-        <Textarea
+        <CodeField
           label="Output"
           description="Optional JSON. Leave empty to return the last step. References use the same {{input}} and {{steps}} form."
-          autosize
+          path={`workflow://${workflow.id}/output-map.json`}
+          language="json"
           minRows={2}
+          maxRows={10}
           value={outputMap}
           disabled={!editing}
-          onChange={(event) => setOutputMap(event.currentTarget.value)}
-          styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+          onChange={setOutputMap}
         />
           {editing ? (
           <SidebarPlacementFields

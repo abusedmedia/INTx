@@ -8,13 +8,13 @@ import {
   Stack,
   Switch,
   Text,
-  Textarea,
   TextInput,
   UnstyledButton,
 } from "@mantine/core";
 import { IconChevronRight } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { api, messageOf } from "../api";
+import { CodeField } from "../tools/CodeField";
 
 type DatabaseCall = {
   name: string;
@@ -119,6 +119,7 @@ export function AgentDatabase({ agentId, personal = false }: { agentId: string; 
   const [tables, setTables] = useState<OwnedTable[]>([]);
   const [tablesError, setTablesError] = useState<string | null>(null);
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
+  const [openTables, setOpenTables] = useState<Record<string, boolean>>({});
   const [tests, setTests] = useState<Record<string, TestState>>({});
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -128,6 +129,7 @@ export function AgentDatabase({ agentId, personal = false }: { agentId: string; 
     let cancelled = false;
     setReady(false);
     setOpenKeys({});
+    setOpenTables({});
     setTests({});
     setTables([]);
     setTablesError(null);
@@ -156,6 +158,10 @@ export function AgentDatabase({ agentId, personal = false }: { agentId: string; 
 
   function toggle(key: string) {
     setOpenKeys((current) => ({ ...current, [key]: !current[key] }));
+  }
+
+  function toggleTable(name: string) {
+    setOpenTables((current) => ({ ...current, [name]: !current[name] }));
   }
 
   function addCall() {
@@ -316,22 +322,41 @@ export function AgentDatabase({ agentId, personal = false }: { agentId: string; 
                 </Text>
               ) : (
                 <Stack gap={6}>
-                  {tables.map((table) => (
-                    <Paper key={table.name} px="xs" py={6} radius="md" withBorder bg="var(--mantine-color-gray-0)">
-                      <Text size="sm" fw={600} ff="monospace">
-                        {table.name}
-                      </Text>
-                      {table.columns.length === 0 ? (
-                        <Text size="xs" c="dimmed">
-                          No columns.
-                        </Text>
-                      ) : (
-                        <Text size="xs" c="dimmed" ff="monospace">
-                          {table.columns.map(columnLabel).join(", ")}
-                        </Text>
-                      )}
-                    </Paper>
-                  ))}
+                  {tables.map((table) => {
+                    const open = openTables[table.name] === true;
+                    return (
+                      <Paper key={table.name} px="xs" py={6} radius="md" withBorder bg="var(--mantine-color-gray-0)">
+                        <UnstyledButton onClick={() => toggleTable(table.name)} aria-expanded={open} w="100%">
+                          <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+                            <Text size="sm" fw={600} ff="monospace" truncate style={{ minWidth: 0 }}>
+                              {table.name}
+                            </Text>
+                            <IconChevronRight
+                              size={14}
+                              stroke={1.5}
+                              aria-hidden
+                              style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
+                            />
+                          </Group>
+                        </UnstyledButton>
+                        <Collapse expanded={open} keepMounted={false}>
+                          <Stack gap={4} pt={6}>
+                            {table.columns.length === 0 ? (
+                              <Text size="xs" c="dimmed">
+                                No columns.
+                              </Text>
+                            ) : (
+                              table.columns.map((column) => (
+                                <Text key={column.name} size="xs" c="dimmed" ff="monospace">
+                                  {columnLabel(column)}
+                                </Text>
+                              ))
+                            )}
+                          </Stack>
+                        </Collapse>
+                      </Paper>
+                    );
+                  })}
                 </Stack>
               )}
             </Stack>
@@ -370,7 +395,7 @@ export function AgentDatabase({ agentId, personal = false }: { agentId: string; 
                         />
                       </Group>
                     </UnstyledButton>
-                    <Collapse expanded={open}>
+                    <Collapse expanded={open} keepMounted={false}>
                       <Stack gap="xs" pt="xs">
                         <Group justify="space-between" align="flex-end">
                           <TextInput
@@ -392,69 +417,69 @@ export function AgentDatabase({ agentId, personal = false }: { agentId: string; 
                           disabled={saving}
                           onChange={(event) => update(index, { enabled: event.currentTarget.checked })}
                         />
-                        <Textarea
+                        <CodeField
                           label="Input"
                           description="A JSON object. Each field is text, a number, or yes or no. Leave a field out of required when it can be left out. An empty object means the call takes no input."
                           placeholder={INPUT_PLACEHOLDER}
-                          autosize
-                          minRows={6}
-                          maxRows={16}
+                          path={`agent-db://${agentId}/${call.key}/input.json`}
+                          language="json"
+                          lineNumbers="off"
+                          minRows={4}
                           value={call.inputSchema}
                           disabled={saving}
-                          onChange={(event) => update(index, { inputSchema: event.currentTarget.value })}
-                          styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                          onChange={(inputSchema) => update(index, { inputSchema })}
                         />
-                        <Textarea
+                        <CodeField
                           label="Query"
                           description="One SELECT, or one INSERT, UPDATE, or DELETE that uses RETURNING. Use ? for values."
                           placeholder="SELECT name, open FROM places WHERE city = ?"
-                          autosize
-                          minRows={3}
-                          maxRows={12}
+                          path={`agent-db://${agentId}/${call.key}/query.sql`}
+                          language="sql"
+                          lineNumbers="off"
+                          minRows={4}
                           value={call.statement}
                           disabled={saving}
-                          onChange={(event) => update(index, { statement: event.currentTarget.value })}
-                          styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                          onChange={(statement) => update(index, { statement })}
                         />
-                        <Textarea
+                        <CodeField
                           label="Values"
                           description="Input field names, in the order of the ? placeholders."
                           placeholder='["city"]'
-                          autosize
-                          minRows={1}
-                          maxRows={4}
+                          path={`agent-db://${agentId}/${call.key}/values.json`}
+                          language="json"
+                          lineNumbers="off"
+                          minRows={4}
                           value={call.paramsText}
                           disabled={saving}
-                          onChange={(event) => update(index, { paramsText: event.currentTarget.value })}
-                          styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                          onChange={(paramsText) => update(index, { paramsText })}
                         />
-                        <Textarea
+                        <CodeField
                           label="Output"
                           description="One object returns one row. A list returns every row. Each field is text, a number, or yes or no, and matches a column name."
                           placeholder={OUTPUT_PLACEHOLDER}
-                          autosize
-                          minRows={8}
-                          maxRows={18}
+                          path={`agent-db://${agentId}/${call.key}/output.json`}
+                          language="json"
+                          lineNumbers="off"
+                          minRows={4}
                           value={call.outputSchema}
                           disabled={saving}
-                          onChange={(event) => update(index, { outputSchema: event.currentTarget.value })}
-                          styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                          onChange={(outputSchema) => update(index, { outputSchema })}
                         />
                         <Stack gap="xs">
                           <Text size="sm" fw={500}>
                             Test
                           </Text>
-                          <Textarea
+                          <CodeField
                             label="Input JSON"
                             description="An object matching this call's input. Test runs the fields above, including unsaved changes."
                             placeholder="{}"
-                            autosize
-                            minRows={3}
-                            maxRows={10}
+                            path={`agent-db://${agentId}/${call.key}/test-input.json`}
+                            language="json"
+                            lineNumbers="off"
+                            minRows={4}
                             value={testState(call.key).input}
                             disabled={saving || testState(call.key).running}
-                            onChange={(event) => patchTest(call.key, { input: event.currentTarget.value })}
-                            styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                            onChange={(input) => patchTest(call.key, { input })}
                           />
                           <Button
                             loading={testState(call.key).running}

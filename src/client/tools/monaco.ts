@@ -42,6 +42,8 @@ import "monaco-editor/editor/standalone/browser/iPadShowKeyboard/iPadShowKeyboar
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess";
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess";
 import "monaco-editor/languages/definitions/javascript/register";
+import "monaco-editor/languages/definitions/sql/register";
+import "monaco-editor/languages/features/json/register";
 
 window.MonacoEnvironment = {
   getWorker() {

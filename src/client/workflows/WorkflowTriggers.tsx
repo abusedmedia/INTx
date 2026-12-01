@@ -1,5 +1,6 @@
-import { Alert, Button, Code, Group, Loader, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Button, Code, Group, Loader, ScrollArea, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
+import { CodeField } from "../tools/CodeField";
 import { CronField } from "../triggers/CronField";
 
 type Triggers = {
@@ -124,17 +125,17 @@ export function WorkflowTriggers({ workflowId, editing }: { workflowId: string; 
             {triggers.scheduleEnabled ? (
               <Stack gap="xs" pl="sm">
                 <CronField value={triggers.scheduleCron} disabled={saving || !editing} onChange={(scheduleCron) => patch({ scheduleCron })} />
-                <Textarea
+                <CodeField
                   label="Input"
                   description="Optional JSON object. An empty input is sent as {}."
                   placeholder="{}"
-                  autosize
+                  path={`workflow://${workflowId}/schedule-input.json`}
+                  language="json"
                   minRows={2}
                   maxRows={6}
                   value={triggers.scheduleInput}
                   disabled={saving || !editing}
-                  onChange={(event) => patch({ scheduleInput: event.currentTarget.value })}
-                  styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                  onChange={(scheduleInput) => patch({ scheduleInput })}
                 />
               </Stack>
             ) : null}
