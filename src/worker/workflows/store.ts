@@ -34,6 +34,13 @@ export type JobStepState = WorkflowStepDef & {
   finishedAt: string;
 };
 
+export type WorkflowChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+};
+
 export type WorkflowJobRecord = {
   id: string;
   workflowId: string;
@@ -176,6 +183,7 @@ export async function deleteWorkflow(env: Env, ownerId: string, id: string): Pro
   await env.DB.batch([
     env.DB.prepare("DELETE FROM agent_workflows WHERE workflow_id = ?").bind(id),
     env.DB.prepare("DELETE FROM app_workflows WHERE workflow_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM workflow_messages WHERE workflow_id = ?").bind(id),
     env.DB.prepare("DELETE FROM workflow_triggers WHERE workflow_id = ?").bind(id),
     env.DB.prepare("DELETE FROM workflow_jobs WHERE workflow_id = ?").bind(id),
     env.DB.prepare("DELETE FROM workflows WHERE id = ? AND owner_id = ?").bind(id, ownerId),
@@ -224,6 +232,45 @@ export async function readJob(env: Env, id: string): Promise<WorkflowJobRecord |
     .bind(id)
     .first<JobRow>();
   return row ? mapJob(row) : null;
+}
+
+export async function listWorkflowMessages(env: Env, workflowId: string): Promise<WorkflowChatMessage[]> {
+  const result = await env.DB.prepare(
+    `SELECT id, role, content, created_at
+     FROM workflow_messages
+     WHERE workflow_id = ?
+     ORDER BY created_at`,
+  )
+    .bind(workflowId)
+    .all<{ id: string; role: "user" | "assistant"; content: string; created_at: string }>();
+  return result.results.map((row) => ({
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    createdAt: row.created_at,
+  }));
+}
+
+export async function commitWorkflowChat(
+  env: Env,
+  workflowId: string,
+  input: { userContent: string; assistantContent: string; dropIds: readonly string[] },
+): Promise<void> {
+  const now = new Date().toISOString();
+  const assistantAt = new Date(Date.now() + 1).toISOString();
+  await env.DB.batch([
+    ...input.dropIds.map((id) =>
+      env.DB.prepare("DELETE FROM workflow_messages WHERE workflow_id = ? AND id = ?").bind(workflowId, id),
+    ),
+    env.DB.prepare(
+      `INSERT INTO workflow_messages (id, workflow_id, role, content, created_at)
+       VALUES (?, ?, 'user', ?, ?)`,
+    ).bind(crypto.randomUUID(), workflowId, input.userContent, now),
+    env.DB.prepare(
+      `INSERT INTO workflow_messages (id, workflow_id, role, content, created_at)
+       VALUES (?, ?, 'assistant', ?, ?)`,
+    ).bind(crypto.randomUUID(), workflowId, input.assistantContent, assistantAt),
+  ]);
 }
 
 export async function listJobs(env: Env, workflowId: string, limit = 20): Promise<WorkflowJobRecord[]> {

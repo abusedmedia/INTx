@@ -21,7 +21,7 @@ Delete every row of the named kinds from the intx D1 database.
   agents      Agents, their chats, runs, triggers, tool choices, and stored JSON
   apps        Apps, their chats, versions, choices, opens, and stored JSON
   tools       Tools written in Tools, their chats, triggers, calls, and choices that name them
-  workflows   Workflows, their triggers, jobs, and agent or app choices that name them
+  workflows   Workflows, their chats, triggers, jobs, and agent or app choices that name them
   tables      Stored JSON for apps and agents
   all         All five kinds
 
@@ -165,6 +165,7 @@ fi
 if has workflows; then
   add_sql "DELETE FROM agent_workflows;"
   add_sql "DELETE FROM app_workflows;"
+  add_sql "DELETE FROM workflow_messages;"
   add_sql "DELETE FROM workflow_jobs;"
   add_sql "DELETE FROM workflow_triggers;"
   add_sql "DELETE FROM workflows;"

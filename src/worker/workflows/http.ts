@@ -15,11 +15,15 @@ import {
 } from "./grants.ts";
 import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
 import { findWorkflowStep, inputObjectError, isForeachStep, jsonText, readWorkflowDefinition } from "./steps.ts";
+import { MAX_WORKFLOW_MESSAGE } from "./workflow-chat-prompt.ts";
+import { replyWorkflowChat } from "./workflow-chat.ts";
+import { editMessageId } from "../chat/edit-message.ts";
 import {
   deleteWorkflow,
   insertWorkflow,
   listJobs,
   listWorkflowsForOwner,
+  listWorkflowMessages,
   readJob,
   readOwnedWorkflow,
   readWorkflow,
@@ -105,6 +109,41 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     if (!saved) return c.json({ error: "Workflow not found." }, 404);
     if ("error" in saved) return c.json({ error: saved.error }, 400);
     return c.json({ workflow: workflowView(saved) });
+  });
+
+  app.get("/api/workflows/:id/messages", async (c) => {
+    const workflow = await readOwnedWorkflow(c.env, c.get("user").id, c.req.param("id"));
+    if (!workflow) return c.json({ error: "Workflow not found." }, 404);
+    return c.json({ messages: await listWorkflowMessages(c.env, workflow.id) });
+  });
+
+  app.post("/api/workflows/:id/messages", async (c) => {
+    const user = c.get("user");
+    const body = await c.req.json<{ content?: unknown; messageId?: unknown; test?: unknown }>().catch(() => null);
+    const content = body && typeof body.content === "string" ? body.content.trim() : "";
+    if (content.length < 1 || content.length > MAX_WORKFLOW_MESSAGE) {
+      return c.json({ error: `Write a message of ${MAX_WORKFLOW_MESSAGE} characters or fewer.` }, 400);
+    }
+    const edit = editMessageId(body?.messageId);
+    if (edit && typeof edit !== "string") return c.json({ error: edit.error }, 400);
+    const turned = await replyWorkflowChat(
+      c.env,
+      user.id,
+      c.req.param("id"),
+      content,
+      edit ?? undefined,
+      body?.test,
+      c.req.raw.signal,
+    );
+    if ("error" in turned) {
+      const status = turned.error === "Workflow not found." ? 404 : 400;
+      return c.json({ error: turned.error }, status);
+    }
+    return c.json({
+      workflow: workflowView(turned.workflow),
+      messages: turned.messages,
+      stepsChanged: turned.stepsChanged,
+    });
   });
 
   app.delete("/api/workflows/:id", async (c) => {

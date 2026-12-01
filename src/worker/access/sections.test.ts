@@ -119,6 +119,8 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("DELETE", "/api/workflows/abc"), "workflows");
   assert.equal(editSection("PUT", "/api/workflows/abc/triggers"), "workflows");
   assert.equal(editSection("POST", "/api/workflows/abc/api-token"), "workflows");
+  assert.equal(editSection("POST", "/api/workflows/abc/messages"), "workflows");
+  assert.equal(editSection("GET", "/api/workflows/abc/messages"), null);
   assert.equal(editSection("POST", "/api/workflows"), null);
   assert.equal(editSection("POST", "/api/workflows/abc/jobs"), null);
   assert.equal(editSection("POST", "/api/workflows/abc/steps/test"), null);

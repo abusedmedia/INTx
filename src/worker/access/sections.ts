@@ -91,6 +91,7 @@ export function editSection(method: string, path: string): MainSection | null {
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/workflows\/[^/]+$/.test(path)) return "workflows";
   if (method === "PUT" && /^\/api\/workflows\/[^/]+\/triggers$/.test(path)) return "workflows";
   if (method === "POST" && /^\/api\/workflows\/[^/]+\/api-token$/.test(path)) return "workflows";
+  if (method === "POST" && /^\/api\/workflows\/[^/]+\/messages$/.test(path)) return "workflows";
 
   if (method === "DELETE" && /^\/api\/tables\/[^/]+\/[^/]+$/.test(path)) return "settings";
   if (
