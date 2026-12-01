@@ -21,6 +21,7 @@ export function CodeField({
   minRows = 4,
   maxRows = 24,
   lineNumbers = "off",
+  folding = false,
   resizable = true,
   readOnly = false,
   disabled = false,
@@ -29,12 +30,13 @@ export function CodeField({
   label?: string;
   description?: ReactNode;
   value: string;
-  onChange: (value: string) => void;
+  onChange?: (value: string) => void;
   language?: string;
   path: string;
   minRows?: number;
   maxRows?: number;
   lineNumbers?: "on" | "off";
+  folding?: boolean;
   resizable?: boolean;
   readOnly?: boolean;
   disabled?: boolean;
@@ -76,7 +78,10 @@ export function CodeField({
 
   return (
     <Input.Wrapper label={label} description={description} className="intx-code-field">
-      <div className="intx-code-field-frame" style={{ height }}>
+      <div
+        className={`intx-code-field-frame${locked ? " intx-code-field-frame--readonly" : ""}`}
+        style={{ height }}
+      >
         <Editor
           height="100%"
           language={language}
@@ -89,7 +94,7 @@ export function CodeField({
             </Center>
           }
           onChange={(next) => {
-            if (locked) return;
+            if (locked || !onChange) return;
             onChange(next ?? "");
           }}
           options={{
@@ -105,7 +110,9 @@ export function CodeField({
             lineNumbers,
             lineNumbersMinChars: 2,
             glyphMargin: false,
-            folding: false,
+            folding,
+            showFoldingControls: folding ? "always" : "never",
+            foldingHighlight: folding,
             renderLineHighlight: locked ? "none" : "line",
             overviewRulerLanes: 0,
             hideCursorInOverviewRuler: true,

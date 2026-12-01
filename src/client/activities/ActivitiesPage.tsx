@@ -40,6 +40,7 @@ import { readTasksModel } from "../../widgets/tasks/model";
 import { TasksWidget } from "../../widgets/tasks/TasksWidget";
 import { TASKS_WIDGET } from "../../widgets/tasks/widget";
 import { TextWidget } from "../../widgets/text/TextWidget";
+import { CodeField } from "../tools/CodeField";
 
 type User = { email: string; name: string };
 
@@ -154,6 +155,7 @@ type WorkflowJobStep = {
   callName?: string;
   status: string;
   error: string | null;
+  input: unknown;
   output: unknown;
 };
 type WorkflowJob = {
@@ -161,6 +163,7 @@ type WorkflowJob = {
   trigger: string;
   status: string;
   error: string | null;
+  input: unknown;
   steps: WorkflowJobStep[];
   output: unknown;
   createdAt: string;
@@ -444,6 +447,142 @@ function ToolRunDetails({ run, name, now }: { run: ToolRun; name: string; now: n
   );
 }
 
+function workflowJson(value: unknown): string {
+  if (value === undefined) return "Not recorded";
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+function WorkflowJsonField({
+  label,
+  path,
+  value,
+}: {
+  label: string;
+  path: string;
+  value: unknown;
+}) {
+  return (
+    <CodeField
+      label={label}
+      path={path}
+      language="json"
+      value={workflowJson(value)}
+      readOnly
+      folding
+      resizable={false}
+      lineNumbers="off"
+      minRows={10}
+      maxRows={10}
+    />
+  );
+}
+
+function WorkflowJobDetails({ job, onBack }: { job: WorkflowJob; onBack: () => void }) {
+  const [openSteps, setOpenSteps] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setOpenSteps({});
+  }, [job.id]);
+
+  return (
+    <Stack gap="sm">
+      <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+        <Stack gap={2} style={{ minWidth: 0 }}>
+          <Text fw={600}>Job</Text>
+          <Text size="xs" c="dimmed">
+            {job.trigger} · {absoluteTime(job.createdAt)}
+          </Text>
+        </Stack>
+        <UnstyledButton onClick={onBack}>
+          <Text size="sm" c="dimmed">
+            Back
+          </Text>
+        </UnstyledButton>
+      </Group>
+      <Group gap="xs">
+        <Badge size="sm" variant="light" color={statusColor(job.status)}>
+          {statusLabel(job.status)}
+        </Badge>
+        <Badge size="sm" variant="outline" color="gray">
+          {job.trigger}
+        </Badge>
+      </Group>
+      {job.error ? (
+        <Field label="Error">
+          <Text size="sm" c="red">
+            {job.error}
+          </Text>
+        </Field>
+      ) : null}
+      <WorkflowJsonField label="Input" path={`activity-workflow://${job.id}/input.json`} value={job.input} />
+      <Stack gap={6}>
+        <Text size="xs" c="dimmed" fw={600}>
+          Steps
+        </Text>
+        {job.steps.length === 0 ? (
+          <Text size="sm" c="dimmed">
+            No steps recorded.
+          </Text>
+        ) : (
+          job.steps.map((step) => {
+            const open = openSteps[step.id] === true;
+            return (
+              <Paper key={step.id} px="xs" py={6} radius="md" withBorder bg="var(--mantine-color-gray-0)">
+                <UnstyledButton
+                  onClick={() => setOpenSteps((current) => ({ ...current, [step.id]: !current[step.id] }))}
+                  aria-expanded={open}
+                  w="100%"
+                >
+                  <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+                    <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+                      <Text size="sm" fw={600} truncate style={{ minWidth: 0 }}>
+                        {step.name}
+                      </Text>
+                      <Badge size="xs" variant="light" color={statusColor(step.status)}>
+                        {statusLabel(step.status)}
+                      </Badge>
+                    </Group>
+                    <IconChevronRight
+                      size={14}
+                      stroke={1.5}
+                      aria-hidden
+                      style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
+                    />
+                  </Group>
+                </UnstyledButton>
+                <Collapse expanded={open} keepMounted={false}>
+                  <Stack gap="xs" pt="xs">
+                    {step.error ? (
+                      <Text size="sm" c="red">
+                        {step.error}
+                      </Text>
+                    ) : null}
+                    <WorkflowJsonField
+                      label="Input"
+                      path={`activity-workflow://${job.id}/steps/${step.id}/input.json`}
+                      value={step.input}
+                    />
+                    <WorkflowJsonField
+                      label="Output"
+                      path={`activity-workflow://${job.id}/steps/${step.id}/output.json`}
+                      value={step.output}
+                    />
+                  </Stack>
+                </Collapse>
+              </Paper>
+            );
+          })
+        )}
+      </Stack>
+      <WorkflowJsonField label="Output" path={`activity-workflow://${job.id}/output.json`} value={job.output} />
+    </Stack>
+  );
+}
+
 function WorkflowActivity({
   loaded,
   error,
@@ -474,58 +613,28 @@ function WorkflowActivity({
         <InterfaceWorkspace
           aside={
             <ScrollArea type="auto" offsetScrollbars p="sm">
-              <Stack gap="xs">
-                <Text fw={600}>{detail.workflow.name}</Text>
-                <Text size="xs" c="dimmed">
-                  {detail.workflow.ownerEmail}
-                </Text>
-                {job ? (
-                  <Stack gap="xs">
-                    <Group gap="xs">
-                      <Badge color={statusColor(job.status)}>{statusLabel(job.status)}</Badge>
-                      <Text size="xs" c="dimmed">
-                        {job.trigger}
-                      </Text>
-                    </Group>
-                    {job.error ? (
-                      <Text size="sm" c="red">
-                        {job.error}
-                      </Text>
-                    ) : null}
-                    {job.steps.map((step) => (
-                      <Text key={step.id} size="sm">
-                        {step.name} · {statusLabel(step.status)}
-                        {step.error ? ` · ${step.error}` : ""}
-                      </Text>
-                    ))}
-                    {job.status === "done" ? (
-                      <Text size="xs" style={{ whiteSpace: "pre-wrap" }}>
-                        {JSON.stringify(job.output, null, 2)}
-                      </Text>
-                    ) : null}
-                    <UnstyledButton onClick={() => onSelectJob(null)}>
-                      <Text size="sm" c="dimmed">
-                        Back to jobs
+              {job ? (
+                <WorkflowJobDetails job={job} onBack={() => onSelectJob(null)} />
+              ) : (
+                <Stack gap="xs">
+                  <Text fw={600}>{detail.workflow.name}</Text>
+                  <Text size="xs" c="dimmed">
+                    {detail.workflow.ownerEmail}
+                  </Text>
+                  {detail.jobs.map((item) => (
+                    <UnstyledButton key={item.id} onClick={() => onSelectJob(item.id)}>
+                      <Text size="sm">
+                        {statusLabel(item.status)} · {item.trigger} · {absoluteTime(item.createdAt)}
                       </Text>
                     </UnstyledButton>
-                  </Stack>
-                ) : (
-                  <Stack gap="xs">
-                    {detail.jobs.map((item) => (
-                      <UnstyledButton key={item.id} onClick={() => onSelectJob(item.id)}>
-                        <Text size="sm">
-                          {statusLabel(item.status)} · {item.trigger} · {absoluteTime(item.createdAt)}
-                        </Text>
-                      </UnstyledButton>
-                    ))}
-                    {detail.jobs.length === 0 ? (
-                      <Text size="sm" c="dimmed">
-                        No jobs in this list.
-                      </Text>
-                    ) : null}
-                  </Stack>
-                )}
-              </Stack>
+                  ))}
+                  {detail.jobs.length === 0 ? (
+                    <Text size="sm" c="dimmed">
+                      No jobs in this list.
+                    </Text>
+                  ) : null}
+                </Stack>
+              )}
             </ScrollArea>
           }
         >

@@ -804,7 +804,7 @@ function StepEditor({
                   </Button>
                 </Group>
               ) : null}
-              <StepResult run={run} />
+              <StepResult run={run} path={`workflow-step://${step.id}/output.json`} />
             </>
           ) : (
             <>
@@ -890,7 +890,7 @@ function StepEditor({
                   Test step
                 </Button>
               </Group>
-              <StepResult run={run} />
+              <StepResult run={run} path={`workflow-step://${step.id}/output.json`} />
             </>
           )}
         </Stack>
@@ -899,8 +899,9 @@ function StepEditor({
   );
 }
 
-function StepResult({ run }: { run: StepRun | null }) {
+function StepResult({ run, path }: { run: StepRun | null; path: string }) {
   if (!run) return null;
+  const showOutput = run.status === "done" || run.output != null;
   return (
     <Stack gap={4}>
       {run.error ? (
@@ -908,10 +909,19 @@ function StepResult({ run }: { run: StepRun | null }) {
           {run.error}
         </Text>
       ) : null}
-      {run.status === "done" || run.output != null ? (
-        <Text size="xs" style={{ whiteSpace: "pre-wrap" }}>
-          {jsonBlock(run.output)}
-        </Text>
+      {showOutput ? (
+        <CodeField
+          label="Output"
+          path={path}
+          language="json"
+          value={jsonBlock(run.output)}
+          readOnly
+          resizable={false}
+          folding
+          lineNumbers="off"
+          minRows={8}
+          maxRows={8}
+        />
       ) : null}
     </Stack>
   );

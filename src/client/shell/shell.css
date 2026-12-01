@@ -657,6 +657,10 @@
   background: var(--mantine-color-white);
 }
 
+.intx-code-field-frame--readonly {
+  background: var(--mantine-color-gray-0);
+}
+
 .intx-code-field-frame > * {
   height: 100%;
   min-height: 0;
