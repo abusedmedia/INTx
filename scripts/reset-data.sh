@@ -19,10 +19,11 @@ Usage: scripts/reset-data.sh [--remote] [--yes] [--dry-run] <kind>...
 Delete every row of the named kinds from the intx D1 database.
 
   agents      Agents, their chats, runs, triggers, tool choices, and stored JSON
-  apps        Apps, their chats, versions, choices, and stored JSON
-  tools       Tools written in Tools, their chats and triggers, and choices that name them
+  apps        Apps, their chats, versions, choices, opens, and stored JSON
+  tools       Tools written in Tools, their chats, triggers, calls, and choices that name them
+  workflows   Workflows, their triggers, jobs, and agent or app choices that name them
   tables      Stored JSON for apps and agents
-  all         All four kinds
+  all         All five kinds
 
 People, groups, settings, sessions, and plugin tools stay.
 Plugin folders under src/tools are not removed.
@@ -34,6 +35,7 @@ The local database is used unless --remote is set.
   npm run db:reset -- agents apps
   npm run db:reset -- --dry-run tools tables
   npm run db:reset -- --remote --yes agents
+  npm run db:reset -- workflows
 EOF
 }
 
@@ -50,16 +52,17 @@ add_kind() {
       add_kind agents
       add_kind apps
       add_kind tools
+      add_kind workflows
       add_kind tables
       ;;
-    agents | apps | tools | tables)
+    agents | apps | tools | workflows | tables)
       if ! has "$1"; then
         selected+="$1 "
       fi
       ;;
     *)
       echo "Unknown kind: $1" >&2
-      echo "Use agents, apps, tools, tables, or all." >&2
+      echo "Use agents, apps, tools, workflows, tables, or all." >&2
       exit 1
       ;;
   esac
@@ -126,6 +129,7 @@ add_sql() {
 
 # Tool choices and triggers are removed while crafted_tools still lists the written tools.
 if has tools; then
+  add_sql "DELETE FROM tool_runs WHERE tool_key IN (SELECT key FROM crafted_tools);"
   add_sql "DELETE FROM agent_tools WHERE tool_key IN (SELECT key FROM crafted_tools);"
   add_sql "DELETE FROM app_tools WHERE tool_key IN (SELECT key FROM crafted_tools);"
   add_sql "DELETE FROM group_tools WHERE tool_key IN (SELECT key FROM crafted_tools);"
@@ -140,6 +144,7 @@ if has agents; then
   add_sql "DELETE FROM runs;"
   add_sql "DELETE FROM agent_triggers;"
   add_sql "DELETE FROM agent_tools;"
+  add_sql "DELETE FROM agent_workflows;"
   add_sql "DELETE FROM group_agents;"
   add_sql "DELETE FROM app_agents;"
   add_sql "DELETE FROM agent_records;"
@@ -147,12 +152,22 @@ if has agents; then
 fi
 
 if has apps; then
+  add_sql "DELETE FROM app_accesses;"
   add_sql "DELETE FROM app_records;"
   add_sql "DELETE FROM app_tools;"
   add_sql "DELETE FROM app_agents;"
+  add_sql "DELETE FROM app_workflows;"
   add_sql "DELETE FROM app_versions;"
   add_sql "DELETE FROM app_messages;"
   add_sql "DELETE FROM apps;"
+fi
+
+if has workflows; then
+  add_sql "DELETE FROM agent_workflows;"
+  add_sql "DELETE FROM app_workflows;"
+  add_sql "DELETE FROM workflow_jobs;"
+  add_sql "DELETE FROM workflow_triggers;"
+  add_sql "DELETE FROM workflows;"
 fi
 
 # Tables is the stored JSON only. Agents and apps above already remove
@@ -167,14 +182,22 @@ sep=""
 if has agents; then
   count_sql+="$sep (SELECT COUNT(*) FROM agents) AS agents"
   sep=","
+  count_sql+="$sep (SELECT COUNT(*) FROM runs) AS agent_runs"
 fi
 if has apps; then
   count_sql+="$sep (SELECT COUNT(*) FROM apps) AS apps"
   sep=","
+  count_sql+="$sep (SELECT COUNT(*) FROM app_accesses) AS app_accesses"
 fi
 if has tools; then
   count_sql+="$sep (SELECT COUNT(*) FROM crafted_tools) AS tools"
   sep=","
+  count_sql+="$sep (SELECT COUNT(*) FROM tool_runs WHERE tool_key IN (SELECT key FROM crafted_tools)) AS tool_runs"
+fi
+if has workflows; then
+  count_sql+="$sep (SELECT COUNT(*) FROM workflows) AS workflows"
+  sep=","
+  count_sql+="$sep (SELECT COUNT(*) FROM workflow_jobs) AS workflow_jobs"
 fi
 if has tables || has apps; then
   count_sql+="$sep (SELECT COUNT(*) FROM app_records) AS app_records"
@@ -229,13 +252,16 @@ records() {
 
 echo "$where intx"
 if has agents; then
-  echo "agents: $(field agents)"
+  echo "agents: $(field agents), runs: $(field agent_runs)"
 fi
 if has apps; then
-  echo "apps: $(field apps)"
+  echo "apps: $(field apps), opens: $(field app_accesses)"
 fi
 if has tools; then
-  echo "tools: $(field tools)"
+  echo "tools: $(field tools), calls: $(field tool_runs)"
+fi
+if has workflows; then
+  echo "workflows: $(field workflows), jobs: $(field workflow_jobs)"
 fi
 if has tables; then
   echo "tables: $(records "$(field app_records)" app), $(records "$(field agent_records)" agent)"
