@@ -166,6 +166,18 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
     env.DB.prepare(
       "DELETE FROM app_agents WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
     ).bind(userId),
+    env.DB.prepare(
+      "DELETE FROM app_workflows WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
+    ).bind(userId),
+    env.DB.prepare(
+      "DELETE FROM app_versions WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
+    ).bind(userId),
+    env.DB.prepare(
+      "DELETE FROM app_database_agents WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
+    ).bind(userId),
+    env.DB.prepare(
+      "DELETE FROM group_apps WHERE app_id IN (SELECT id FROM apps WHERE owner_id = ?)",
+    ).bind(userId),
     env.DB.prepare("DELETE FROM apps WHERE owner_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM agent_workflows WHERE workflow_id IN (SELECT id FROM workflows WHERE owner_id = ?)").bind(userId),
     env.DB.prepare("DELETE FROM app_workflows WHERE workflow_id IN (SELECT id FROM workflows WHERE owner_id = ?)").bind(userId),
@@ -178,7 +190,7 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
     env.DB.prepare("DELETE FROM mcp_grants WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM group_members WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM agent_audience WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM user_resources WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM sidebar_order WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
   );
   await env.DB.batch(statements);

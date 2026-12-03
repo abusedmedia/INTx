@@ -129,7 +129,7 @@ npx wrangler secret put ANTHROPIC_API_KEY
 
 `ADMIN_EMAILS` is a comma-separated list of Google account emails, such as `you@example.com,other@example.com`. Those accounts can open **Settings** and change system settings. Everyone else can still use their own agent.
 
-`ALLOW_SIGNUP` is a Worker var in `wrangler.jsonc`. It must be the string `true` to show Google sign-in on the home page. Set it to `false` (or omit a true value) to show a private-tool message there. `/auth/login` still starts Google sign-in. Deployment branding also lives in those vars: `ACCENT_COLOR` (a Mantine accent name), `LIVE_DICTATION` (`true` to offer Live Nova-3 dictation in chat), `COMPANY_NAME` (browser title and header text; empty falls back to INTx), and `COMPANY_LOGO` (optional URL or asset path; empty shows the company name only).
+The home page offers Google sign-in. A Google account is admitted only when **Settings → Users** already lists that email. Deployment branding lives in Worker vars: `ACCENT_COLOR` (a Mantine accent name), `LIVE_DICTATION` (`true` to offer Live Nova-3 dictation in chat), `COMPANY_NAME` (browser title and header text; empty falls back to INTx), and `COMPANY_LOGO` (optional URL or asset path; empty shows the company name only).
 
 Each `secret put` deploys a new version. Paste the value when prompted. Do not pass it as a shell argument.
 

@@ -1,5 +1,4 @@
-import { Alert, Button, Center, Container, Loader, Paper, Stack, Text, Title } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { Alert, Button, Center, Container, Paper, Stack, Text, Title } from "@mantine/core";
 import { useExtension } from "./extension";
 import { useBranding } from "./theme/AccentProvider";
 
@@ -8,57 +7,12 @@ export function SignIn() {
   const { companyName, companyLogo } = useBranding();
   const params = new URLSearchParams(window.location.search);
   const error = params.get("error");
-  const [allowSignup, setAllowSignup] = useState<boolean | undefined>(undefined);
-
-  useEffect(() => {
-    let cancel = false;
-    fetch("/api/theme")
-      .then(async (response) => {
-        if (cancel) return;
-        if (!response.ok) {
-          setAllowSignup(false);
-          return;
-        }
-        const body = (await response.json()) as { allowSignup?: unknown };
-        setAllowSignup(body.allowSignup === true);
-      })
-      .catch(() => {
-        if (!cancel) setAllowSignup(false);
-      });
-    return () => {
-      cancel = true;
-    };
-  }, []);
 
   const brand = companyLogo ? (
     <img className="intx-brand-logo" src={companyLogo} alt={companyName} />
   ) : (
     <Text className="intx-brand">{companyName}</Text>
   );
-
-  if (allowSignup === undefined) {
-    return (
-      <Center mih="100vh" className="intx-signin-page">
-        <Loader />
-      </Center>
-    );
-  }
-
-  if (!allowSignup) {
-    return (
-      <Center mih="100vh" p="md" className="intx-signin-page">
-        <Container size="sm">
-          <Paper p="xl" radius="md" withBorder shadow="xs">
-            <Stack gap="md">
-              {brand}
-              <Title order={1}>Private tool</Title>
-              <Text c="dimmed">This is a private tool. Sign-in is not open on this deployment.</Text>
-            </Stack>
-          </Paper>
-        </Container>
-      </Center>
-    );
-  }
 
   return (
     <Center mih="100vh" p="md" className="intx-signin-page">

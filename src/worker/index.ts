@@ -31,7 +31,6 @@ import {
   userIsAdmin,
   type AppEnv,
 } from "./auth/auth";
-import { signupAllowed } from "./auth/signup";
 import {
   acceptChatTurn,
   CHAT_PAGE_SIZE,
@@ -124,7 +123,6 @@ app.post("/auth/logout", (c) => logout(c));
 app.get("/api/theme", (c) => {
   return c.json({
     accent: readAccent(c.env),
-    allowSignup: signupAllowed(c.env.ALLOW_SIGNUP),
     companyName: readCompanyName(c.env),
     companyLogo: readCompanyLogo(c.env),
   });

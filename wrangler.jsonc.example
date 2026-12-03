@@ -87,8 +87,6 @@
   ],
   "vars": {
     "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    // Must be the string "true" to show Google sign-in. Any other value shows a private-tool message.
-    "ALLOW_SIGNUP": "true",
     // Mantine accent name: red, pink, grape, violet, indigo, blue, cyan, teal, green, lime, yellow, orange.
     "ACCENT_COLOR": "red",
     // Must be the string "true" to offer Live (Nova-3) dictation in chat. Whisper stays available either way.

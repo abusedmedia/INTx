@@ -41,7 +41,7 @@ npx wrangler secret put SESSION_SECRET
 npx wrangler secret put ADMIN_EMAILS
 ```
 
-Generate `SESSION_SECRET` with `openssl rand -base64 32`. `ADMIN_EMAILS` is a comma-separated list of Google account emails, such as `you@example.com,other@example.com`. Those accounts can open **Settings** and change system settings. Everyone else can still use their own agent. `ALLOW_SIGNUP` in `wrangler.jsonc` must be the string `true` to show Google sign-in on the home page; otherwise that page says this is a private tool. `/auth/login` still works. Optional branding vars in the same `vars` block: `ACCENT_COLOR`, `LIVE_DICTATION`, `COMPANY_NAME`, and `COMPANY_LOGO`.
+Generate `SESSION_SECRET` with `openssl rand -base64 32`. `ADMIN_EMAILS` is a comma-separated list of Google account emails, such as `you@example.com,other@example.com`. Those accounts can open **Settings** and change system settings. Everyone else can still use their own agent when an admin has added their email. The home page offers Google sign-in. Optional branding vars in the same `vars` block: `ACCENT_COLOR`, `LIVE_DICTATION`, `COMPANY_NAME`, and `COMPANY_LOGO`.
 
 9. Workers AI needs no key. To turn on OpenAI or Anthropic:
 
