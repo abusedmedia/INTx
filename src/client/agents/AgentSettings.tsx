@@ -9,7 +9,7 @@ import {
   Select,
   SegmentedControl,
   Stack,
-  Switch,
+  Checkbox,
   Text,
   Textarea,
   TextInput,
@@ -481,7 +481,7 @@ export function AgentTriggers({
         {!ready && !error ? <Loader size="sm" /> : null}
         {ready ? (
           <>
-            <Switch
+            <Checkbox
               label="Schedule"
               description="Runs on a UTC cron. The input and the reply are added to this chat."
               checked={triggers.scheduleEnabled}
@@ -521,7 +521,7 @@ export function AgentTriggers({
               </Stack>
             ) : null}
 
-            <Switch
+            <Checkbox
               label="API"
               description="External callers use a bearer token. When this is on, an app that calls the agent also gets JSON matching the reply schema, without a token. With it off, a plain-language app call still runs and returns plain text."
               checked={triggers.apiEnabled}
@@ -582,7 +582,7 @@ export function AgentTriggers({
               </Stack>
             ) : null}
 
-            <Switch
+            <Checkbox
               label="Webhook"
               description="After chat, a schedule, an API call, an app call, or an MCP call finishes, INTx POSTs the input and output here."
               checked={triggers.webhookEnabled}
@@ -600,7 +600,7 @@ export function AgentTriggers({
               />
             ) : null}
 
-            <Switch
+            <Checkbox
               label="MCP"
               description="An external client can call this agent. The reply is plain text, not a chat widget. Off until you turn it on."
               checked={triggers.mcpEnabled}

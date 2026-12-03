@@ -30,7 +30,7 @@
 .intx-ext-options button {
   font: inherit;
   border: 0;
-  border-radius: 0.25rem;
+  border-radius: 0;
   padding: 0.5rem 0.8rem;
   background: #228be6;
   color: white;
@@ -65,7 +65,7 @@
   padding: 0.45rem 0.6rem;
   font: inherit;
   border: 1px solid #ced4da;
-  border-radius: 0.25rem;
+  border-radius: 0;
 }
 
 .intx-ext-options .intx-ext-status {

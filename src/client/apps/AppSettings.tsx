@@ -1,4 +1,4 @@
-import { Button, Code, Group, Modal, ScrollArea, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { Button, Code, Group, Modal, ScrollArea, Stack, Checkbox, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { fieldsFromSchema, type ResponseFieldType } from "../../response-model";
 import { MAX_INTERFACE_NAME } from "../../worker/apps/app-source";
@@ -172,14 +172,14 @@ export function AppSettings({
               Save
             </Button>
           </Group>
-          <Switch
+          <Checkbox
             label="Editing locked"
             description="Hides Build and History, freezes Tools and Agents, and refuses Source saves and MCP edits. Turn this off to edit again."
             checked={editingLocked}
             disabled={busy || !publicReady}
             onChange={(event) => void lockEditing(event.currentTarget.checked)}
           />
-          <Switch
+          <Checkbox
             label="Public"
             description="Anyone with the link can open this page. The tools and agents it can call run for them. A save that needs the signed-in person does not. Turning this off stops the link."
             checked={publicHref.length > 0}

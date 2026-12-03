@@ -31,7 +31,7 @@ export function readAppTokens(): InterfaceTokens {
     surface: pick("--mantine-color-body", "#ffffff"),
     accent: pick("--mantine-primary-color-filled", "#228be6"),
     border: pick("--mantine-color-gray-3", "#dee2e6"),
-    radius: pick("--mantine-radius-md", "8px"),
+    radius: pick("--mantine-radius-md", "0"),
   };
 }
 

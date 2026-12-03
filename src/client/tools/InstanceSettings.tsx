@@ -1,4 +1,4 @@
-import { Button, Group, Modal, NativeSelect, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import { Button, Group, Modal, NativeSelect, ScrollArea, Stack, Checkbox, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import {
   bridgeIdentity,
@@ -158,7 +158,7 @@ export function InstanceSettings({
                   Save
                 </Button>
               </Group>
-              <Switch
+              <Checkbox
                 label="Enabled"
                 description="Offer this instance on this deployment. Save the settings first. An agent then chooses which enabled tools it can call."
                 checked={enabled}

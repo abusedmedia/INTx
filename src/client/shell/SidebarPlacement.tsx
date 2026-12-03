@@ -1,4 +1,4 @@
-import { Combobox, Switch, TextInput, useCombobox } from "@mantine/core";
+import { Combobox, Checkbox, TextInput, useCombobox } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { MAX_SIDEBAR_FOLDER } from "../../worker/shell/sidebar-placement";
 
@@ -37,7 +37,7 @@ export function SidebarPlacementFields({
 
   return (
     <>
-      <Switch
+      <Checkbox
         label="Preferred"
         description="Keeps this item at the top of the sidebar, outside every folder."
         checked={value.starred}

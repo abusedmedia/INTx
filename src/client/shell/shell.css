@@ -114,7 +114,7 @@
 
 .intx-nav-drop {
   min-height: 32px;
-  border-radius: 8px;
+  border-radius: 0;
 }
 
 .intx-nav-drop--over {
@@ -151,7 +151,7 @@
   margin-top: 4px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 0;
   background: transparent;
   color: #71717a;
   cursor: pointer;
@@ -172,7 +172,7 @@
   --nl-bg: #e4e4e7;
   --nl-hover: #dcdce0;
   --nl-color: #18181b;
-  border-radius: 8px;
+  border-radius: 0;
   margin-bottom: 1px;
   padding: 8px 10px;
   color: #3f3f46;
@@ -338,7 +338,6 @@
   border: 1px solid var(--mantine-color-gray-3);
   border-radius: var(--mantine-radius-md);
   background: var(--mantine-color-white);
-  box-shadow: var(--mantine-shadow-xs);
   color: var(--mantine-color-dark-7);
   font-weight: 650;
   text-decoration: none;
@@ -403,7 +402,7 @@
   inset-block: 12%;
   inset-inline: calc(50% - 1px);
   width: 2px;
-  border-radius: 1px;
+  border-radius: 0;
   background: transparent;
   transition: background-color 120ms ease;
 }
@@ -801,7 +800,6 @@
   background: var(--mantine-color-white);
   border: 1px solid var(--mantine-color-gray-3);
   border-radius: var(--mantine-radius-md);
-  box-shadow: var(--mantine-shadow-sm);
 }
 
 .intx-selection-ask-quote {

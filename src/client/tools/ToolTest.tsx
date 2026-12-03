@@ -1,4 +1,4 @@
-import { Button, NativeSelect, ScrollArea, Stack, Switch, Text, Textarea } from "@mantine/core";
+import { Button, NativeSelect, ScrollArea, Stack, Checkbox, Text, Textarea } from "@mantine/core";
 import { useState, type ReactNode } from "react";
 import { api, messageOf } from "../api";
 import { CodeField } from "./CodeField";
@@ -70,7 +70,7 @@ export function ToolTest({
               const required = parameters.required.includes(name);
               if (property.type === "boolean") {
                 return (
-                  <Switch
+                  <Checkbox
                     key={name}
                     label={name}
                     description={property.description}

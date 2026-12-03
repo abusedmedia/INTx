@@ -1,4 +1,4 @@
-import { Alert, Button, Code, Group, Loader, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Button, Code, Group, Loader, ScrollArea, Stack, Checkbox, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { CronField } from "../triggers/CronField";
 
@@ -128,7 +128,7 @@ export function ToolTriggers({ toolKey, mcpServer }: { toolKey: string; mcpServe
         {!ready && !error ? <Loader size="sm" /> : null}
         {ready ? (
           <>
-            <Switch
+            <Checkbox
               label="Schedule"
               description={
                 mcpServer
@@ -165,7 +165,7 @@ export function ToolTriggers({ toolKey, mcpServer }: { toolKey: string; mcpServe
               </Stack>
             ) : null}
 
-            <Switch
+            <Checkbox
               label="API"
               description="A bearer token can call this tool and read the result. The tool must be enabled."
               checked={triggers.apiEnabled}
@@ -209,7 +209,7 @@ export function ToolTriggers({ toolKey, mcpServer }: { toolKey: string; mcpServe
               </Stack>
             ) : null}
 
-            <Switch
+            <Checkbox
               label="Webhook"
               description="After a schedule, an API call, an agent call, an app call, or an MCP call finishes, INTx POSTs the input and output here."
               checked={triggers.webhookEnabled}
@@ -227,7 +227,7 @@ export function ToolTriggers({ toolKey, mcpServer }: { toolKey: string; mcpServe
               />
             ) : null}
 
-            <Switch
+            <Checkbox
               label="MCP"
               description={
                 mcpServer

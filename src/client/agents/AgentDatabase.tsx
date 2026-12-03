@@ -6,7 +6,7 @@ import {
   Paper,
   ScrollArea,
   Stack,
-  Switch,
+  Checkbox,
   Text,
   TextInput,
   UnstyledButton,
@@ -411,7 +411,7 @@ export function AgentDatabase({ agentId, personal = false }: { agentId: string; 
                             Remove
                           </Button>
                         </Group>
-                        <Switch
+                        <Checkbox
                           label="Enabled"
                           checked={call.enabled}
                           disabled={saving}

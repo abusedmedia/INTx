@@ -136,7 +136,6 @@ export function MentionTextarea({
     <Combobox
       store={combobox}
       position="top-start"
-      shadow="md"
       offset={4}
       onOptionSubmit={pick}
     >

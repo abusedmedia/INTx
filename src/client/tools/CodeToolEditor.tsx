@@ -85,6 +85,7 @@ export function CodeToolEditor({
             tabSize: 2,
             automaticLayout: true,
             fixedOverflowWidgets: true,
+            renderLineHighlight: "none",
             padding: { top: 8, bottom: 8 },
             ariaLabel: title,
           }}

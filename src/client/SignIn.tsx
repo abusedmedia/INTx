@@ -17,7 +17,7 @@ export function SignIn() {
   return (
     <Center mih="100vh" p="md" className="intx-signin-page">
       <Container size="sm">
-        <Paper p="xl" radius="md" withBorder shadow="xs">
+        <Paper p="xl" radius="md" withBorder>
           <Stack gap="md">
             {brand}
             <Title order={1}>Agents on your Cloudflare account</Title>

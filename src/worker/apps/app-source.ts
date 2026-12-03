@@ -251,7 +251,7 @@ export function interfaceSrcDoc(parts: InterfaceParts, tokens: InterfaceTokens):
   --intx-surface: ${cssToken(tokens.surface, "#ffffff")};
   --intx-accent: ${cssToken(tokens.accent, "#228be6")};
   --intx-border: ${cssToken(tokens.border, "#dee2e6")};
-  --intx-radius: ${cssToken(tokens.radius, "8px")};
+  --intx-radius: ${cssToken(tokens.radius, "0")};
 }
 html, body { margin: 0; min-height: 100%; }
 body {
@@ -300,7 +300,7 @@ input, textarea {
   font-weight: 600;
   color: var(--intx-accent);
   border: 1px solid var(--intx-border);
-  border-radius: 999px;
+  border-radius: var(--intx-radius);
   padding: 0.1rem 0.5rem;
 }
 ${parts.css.replace(/<\/style/gi, "<\\/style")}

@@ -21,7 +21,7 @@ const tokens = {
   surface: "#fff",
   accent: "#228be6",
   border: "#dee2e6",
-  radius: "8px",
+  radius: "0",
 };
 
 test("builds a frame document and keeps a closing script tag inside the script", () => {

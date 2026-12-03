@@ -113,7 +113,7 @@ export function CodeField({
             folding,
             showFoldingControls: folding ? "always" : "never",
             foldingHighlight: folding,
-            renderLineHighlight: locked ? "none" : "line",
+            renderLineHighlight: "none",
             overviewRulerLanes: 0,
             hideCursorInOverviewRuler: true,
             overviewRulerBorder: false,

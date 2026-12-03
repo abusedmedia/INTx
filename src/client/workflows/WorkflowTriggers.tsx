@@ -1,4 +1,4 @@
-import { Alert, Button, Code, Group, Loader, ScrollArea, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Code, Group, Loader, ScrollArea, Stack, Checkbox, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { CodeField } from "../tools/CodeField";
 import { CronField } from "../triggers/CronField";
@@ -115,7 +115,7 @@ export function WorkflowTriggers({ workflowId, editing }: { workflowId: string; 
         {!ready && !error ? <Loader size="sm" /> : null}
         {ready ? (
           <>
-            <Switch
+            <Checkbox
               label="Schedule"
               description="Runs on a UTC cron with a JSON object. The workflow must be enabled."
               checked={triggers.scheduleEnabled}
@@ -139,7 +139,7 @@ export function WorkflowTriggers({ workflowId, editing }: { workflowId: string; 
                 />
               </Stack>
             ) : null}
-            <Switch
+            <Checkbox
               label="API"
               description="A bearer token starts a job and can read its status."
               checked={triggers.apiEnabled}
@@ -181,7 +181,7 @@ export function WorkflowTriggers({ workflowId, editing }: { workflowId: string; 
                 ) : null}
               </Stack>
             ) : null}
-            <Switch
+            <Checkbox
               label="Webhook"
               description="After a job finishes, INTx POSTs workflowId, jobId, trigger, input, output, status, and error."
               checked={triggers.webhookEnabled}
@@ -198,7 +198,7 @@ export function WorkflowTriggers({ workflowId, editing }: { workflowId: string; 
                 ml="sm"
               />
             ) : null}
-            <Switch
+            <Checkbox
               label="MCP"
               description="External clients can start this workflow. Off until you turn it on, and the workflow must also be enabled."
               checked={triggers.mcpEnabled}

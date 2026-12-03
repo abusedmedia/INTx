@@ -444,7 +444,7 @@ export function SettingsPage({
             </Center>
           ) : (
           <Stack gap="lg">
-          <Paper p={{ base: "md", sm: "xl" }} withBorder radius="md" shadow="xs" maw={720}>
+          <Paper p={{ base: "md", sm: "xl" }} withBorder radius="md" maw={720}>
             {nav === "groups" && selectedGroupId ? (
               <GroupEditor
                 key={selectedGroupId}

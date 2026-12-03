@@ -11,7 +11,7 @@ import {
   ScrollArea,
   Select,
   Stack,
-  Switch,
+  Checkbox,
   Tabs,
   Text,
   Textarea,
@@ -1335,7 +1335,7 @@ function WorkflowSettings({
       <Stack gap="sm">
         <TextInput label="Name" value={name} disabled={!editing} onChange={(event) => setName(event.currentTarget.value)} />
         <Textarea label="Description" autosize minRows={2} value={description} disabled={!editing} onChange={(event) => setDescription(event.currentTarget.value)} />
-        <Switch label="Enabled" checked={enabled} disabled={!editing} onChange={(event) => setEnabled(event.currentTarget.checked)} />
+        <Checkbox label="Enabled" checked={enabled} disabled={!editing} onChange={(event) => setEnabled(event.currentTarget.checked)} />
         <CodeField
           label="Input schema"
           description="JSON Schema object. Required fields are checked when a job starts."

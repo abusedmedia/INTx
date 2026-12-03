@@ -4,7 +4,21 @@ import type { AccentColor } from "../../accent";
 export function createIntxTheme(accent: AccentColor) {
   return createTheme({
     primaryColor: accent,
-    defaultRadius: "md",
+    defaultRadius: 0,
+    radius: {
+      xs: 0,
+      sm: 0,
+      md: 0,
+      lg: 0,
+      xl: 0,
+    },
+    shadows: {
+      xs: "none",
+      sm: "none",
+      md: "none",
+      lg: "none",
+      xl: "none",
+    },
     fontFamily:
       'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
     headings: {

@@ -12,7 +12,7 @@ import {
   ScrollArea,
   Select,
   Stack,
-  Switch,
+  Checkbox,
   Tabs,
   Text,
   UnstyledButton,
@@ -1629,7 +1629,7 @@ function ReplyField({
         <Text size="xs" c="dimmed" fw={600}>
           {label}
         </Text>
-        <Switch
+        <Checkbox
           size="xs"
           label="Raw"
           checked={raw}

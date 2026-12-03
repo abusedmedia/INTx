@@ -25,12 +25,12 @@ export function consentPage(input: {
   <title>Connect to INTx</title>
   <style>
     body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #f6f5f3; color: #1c1917; }
-    main { max-width: 32rem; margin: 4rem auto; padding: 2rem; background: #fff; border: 1px solid #e7e5e4; border-radius: 16px; }
+    main { max-width: 32rem; margin: 4rem auto; padding: 2rem; background: #fff; border: 1px solid #e7e5e4; border-radius: 0; }
     h1 { font-size: 1.4rem; margin: 0 0 0.75rem; }
     p { margin: 0 0 0.75rem; }
     .muted { color: #57534e; }
     form { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
-    button, a.button { font: inherit; border-radius: 999px; padding: 0.45rem 1rem; text-decoration: none; }
+    button, a.button { font: inherit; border-radius: 0; padding: 0.45rem 1rem; text-decoration: none; }
     button { background: #1c1917; color: #fff; border: 0; cursor: pointer; }
     a.button { color: #1c1917; border: 1px solid #d6d3d1; }
     a.switch { color: #57534e; }
@@ -63,7 +63,7 @@ export function continuePage(target: string): string {
   <title>Returning to the client</title>
   <style>
     body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #f6f5f3; color: #1c1917; }
-    main { max-width: 32rem; margin: 4rem auto; padding: 2rem; background: #fff; border: 1px solid #e7e5e4; border-radius: 16px; }
+    main { max-width: 32rem; margin: 4rem auto; padding: 2rem; background: #fff; border: 1px solid #e7e5e4; border-radius: 0; }
     h1 { font-size: 1.4rem; margin: 0 0 0.75rem; }
     a { color: #1c1917; }
   </style>
@@ -86,7 +86,7 @@ export function messagePage(title: string, text: string): string {
   <title>${escapeHtml(title)}</title>
   <style>
     body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #f6f5f3; color: #1c1917; }
-    main { max-width: 32rem; margin: 4rem auto; padding: 2rem; background: #fff; border: 1px solid #e7e5e4; border-radius: 16px; }
+    main { max-width: 32rem; margin: 4rem auto; padding: 2rem; background: #fff; border: 1px solid #e7e5e4; border-radius: 0; }
     h1 { font-size: 1.4rem; margin: 0 0 0.75rem; }
   </style>
 </head>

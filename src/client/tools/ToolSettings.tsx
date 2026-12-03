@@ -1,4 +1,4 @@
-import { Button, Group, Modal, ScrollArea, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import { Button, Group, Modal, ScrollArea, Stack, Checkbox, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { CODE_SECRET_PREFIX } from "../../tools/types";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
@@ -124,7 +124,7 @@ export function ToolSettings({
               Save
             </Button>
           </Group>
-          <Switch
+          <Checkbox
             label="Enabled"
             description="Offer this tool on this deployment. An agent then chooses which enabled tools it can call."
             checked={enabled}
