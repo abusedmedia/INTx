@@ -235,6 +235,7 @@ export function UsersPanel({ selfId }: { selfId: string }) {
   const [users, setUsers] = useState<Person[]>([]);
   const [loading, setLoading] = useState(true);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [pending, setPending] = useState<Person | null>(null);
   const [editing, setEditing] = useState<Person | null>(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -252,6 +253,7 @@ export function UsersPanel({ selfId }: { selfId: string }) {
     try {
       await api(`/api/admin/users/${person.id}`, { method: "DELETE" });
       setUsers((current) => current.filter((item) => item.id !== person.id));
+      setPending(null);
       if (editing?.id === person.id) setEditing(null);
     } catch (err) {
       setError(messageOf(err));
@@ -264,8 +266,8 @@ export function UsersPanel({ selfId }: { selfId: string }) {
     <Stack gap="md">
       <Text c="dimmed" size="sm">
         People who may sign in with Google. Add a name, email, and groups before they sign in. A Google
-        account that is not on this list is refused. Removing one deletes that account, its agents, its
-        apps, and its group memberships. The signed-in account stays.
+        account that is not on this list is refused. Removing one deletes that account and the agents,
+        apps, and workflows they own. The signed-in account stays.
       </Text>
       <Group>
         <Button leftSection={<IconPlus size={16} stroke={1.5} />} onClick={() => setAdding(true)}>
@@ -312,7 +314,10 @@ export function UsersPanel({ selfId }: { selfId: string }) {
                   aria-label={`Remove ${person.email}`}
                   loading={removing === person.id}
                   disabled={removing !== null}
-                  onClick={() => void onRemove(person)}
+                  onClick={() => {
+                    setError(null);
+                    setPending(person);
+                  }}
                 >
                   <IconTrash size={16} stroke={1.5} />
                 </ActionIcon>
@@ -321,7 +326,7 @@ export function UsersPanel({ selfId }: { selfId: string }) {
           </Group>
         );
       })}
-      {error ? (
+      {error && !pending ? (
         <Alert color="red" title="Could not update users">
           {error}
         </Alert>
@@ -336,6 +341,38 @@ export function UsersPanel({ selfId }: { selfId: string }) {
       </Modal>
       <Modal opened={editing !== null} onClose={() => setEditing(null)} title="User" size="md">
         {editing ? <UserEditor key={editing.id} person={editing} onClose={() => setEditing(null)} /> : null}
+      </Modal>
+      <Modal
+        opened={pending !== null}
+        onClose={() => {
+          if (removing === null) setPending(null);
+        }}
+        title="Remove user"
+        size="md"
+      >
+        {pending ? (
+          <Stack gap="md">
+            <Text size="sm">
+              Remove {pending.name.trim() || pending.email}? This deletes their account and everything they
+              own: agents, apps, workflows, chats, and private databases. A personal chat on someone else's
+              agent is deleted too. Messages in a shared chat stay. Tools and activity history stay. Adding
+              the email again creates a new account.
+            </Text>
+            {error ? (
+              <Alert color="red" title="Could not update users">
+                {error}
+              </Alert>
+            ) : null}
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setPending(null)} disabled={removing !== null}>
+                Cancel
+              </Button>
+              <Button color="red" loading={removing === pending.id} onClick={() => void onRemove(pending)}>
+                Remove
+              </Button>
+            </Group>
+          </Stack>
+        ) : null}
       </Modal>
     </Stack>
   );
