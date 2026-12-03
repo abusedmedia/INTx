@@ -93,7 +93,6 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "POST" && /^\/api\/workflows\/[^/]+\/api-token$/.test(path)) return "workflows";
   if (method === "POST" && /^\/api\/workflows\/[^/]+\/messages$/.test(path)) return "workflows";
 
-  if (method === "DELETE" && /^\/api\/tables\/[^/]+\/[^/]+$/.test(path)) return "settings";
   if (
     method !== "GET" &&
     method !== "HEAD" &&
@@ -114,7 +113,6 @@ export function sectionForPath(method: string, path: string): MainSection | null
 
   if (path === "/api/activities" || path.startsWith("/api/activities/")) return "activities";
   if (path === "/api/admin/tools" || path.startsWith("/api/admin/tools/")) return "tools";
-  if (path === "/api/tables" || path.startsWith("/api/tables/")) return "settings";
   if (path === "/api/admin" || path.startsWith("/api/admin/")) return "settings";
   if (path === "/api/me/sidebar-order/apps") return "apps";
   if (path === "/api/me/sidebar-order/agents") return "agents";

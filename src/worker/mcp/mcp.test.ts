@@ -187,13 +187,6 @@ test("the catalog lists tools and agents by name", () => {
         mcpEnabled: false,
       },
       {
-        key: "intx_store",
-        name: "INTx Store",
-        description: "Stores JSON.",
-        parameters: { type: "object", properties: {}, required: [] },
-        mcpEnabled: true,
-      },
-      {
         key: "intx_agents",
         name: "INTx Agents",
         description: "Runs agents.",

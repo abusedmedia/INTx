@@ -1,12 +1,11 @@
 import { AGENTS_KEY } from "./agents/tool.ts";
-import { INTERFACE_STORE_KEY } from "./interface-store/tool.ts";
 
 const TOOL_KEY = /^[a-z][a-z0-9_]{0,63}$/;
-const PRIVATE_KEYS = new Set<string>([AGENTS_KEY, INTERFACE_STORE_KEY]);
+const PRIVATE_KEYS = new Set<string>([AGENTS_KEY]);
 const MCP_CLOSED = PRIVATE_KEYS;
 const AGENT_CLOSED = PRIVATE_KEYS;
 
-/** INTx Store and INTx Agents stay inside a signed-in call. */
+/** INTx Agents stays inside a signed-in call. */
 export function toolMcpClosed(key: string): boolean {
   return MCP_CLOSED.has(key);
 }

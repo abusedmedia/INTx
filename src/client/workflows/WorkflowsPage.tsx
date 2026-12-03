@@ -71,6 +71,7 @@ type WorkflowRecord = {
   enabled: boolean;
   folder: string;
   starred: boolean;
+  testInput?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -102,6 +103,11 @@ type JobRecord = {
 type ToolChoice = { key: string; name: string; description: string };
 type DatabaseChoice = { agentId: string; agentName: string; callName: string; label: string };
 type StepRun = { status: string; output: unknown; error: string | null };
+
+function testInputText(value: string | undefined): string {
+  const text = value ?? "";
+  return text.trim() ? text : "{\n}\n";
+}
 
 function jsonBlock(value: unknown): string {
   try {
@@ -357,6 +363,8 @@ export function WorkflowsPage({
   const [steps, setSteps] = useState<StepDraft[]>([]);
   const [saving, setSaving] = useState(false);
   const [testInput, setTestInput] = useState("{\n}\n");
+  const [testReadyId, setTestReadyId] = useState<string | null>(null);
+  const pendingTest = useRef<{ id: string; text: string } | null>(null);
   const [job, setJob] = useState<JobRecord | null>(null);
   const [running, setRunning] = useState(false);
   const [previews, setPreviews] = useState<Record<string, StepRun>>({});
@@ -402,12 +410,42 @@ export function WorkflowsPage({
   useEffect(() => {
     if (!selected) return;
     setSteps(draftsFrom(selected));
+    setTestInput(testInputText(selected.testInput));
+    setTestReadyId(selected.id);
     setJob(null);
     setPreviews({});
     setFreshId(null);
     updateAppSearch("/workflows", (url) => {
       url.searchParams.set("w", selected.id);
     });
+  }, [selected?.id]);
+
+  useEffect(() => {
+    if (!selected || testReadyId !== selected.id) return;
+    const stored = testInputText(selected.testInput);
+    if (testInput === stored) {
+      pendingTest.current = null;
+      return;
+    }
+    pendingTest.current = { id: selected.id, text: testInput };
+    const id = selected.id;
+    const handle = window.setTimeout(() => {
+      const next = pendingTest.current;
+      if (!next || next.id !== id) return;
+      pendingTest.current = null;
+      void persistTestInput(id, next.text);
+    }, 500);
+    return () => window.clearTimeout(handle);
+  }, [testInput, testReadyId, selected?.id, selected?.testInput]);
+
+  useEffect(() => {
+    const id = selected?.id;
+    return () => {
+      const next = pendingTest.current;
+      if (!next || next.id !== id) return;
+      pendingTest.current = null;
+      void persistTestInput(next.id, next.text);
+    };
   }, [selected?.id]);
 
   useEffect(() => {
@@ -495,6 +533,22 @@ export function WorkflowsPage({
     }
   }
 
+  async function persistTestInput(id: string, text: string) {
+    try {
+      const body = await api<{ workflow: WorkflowRecord }>(`/api/workflows/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ testInput: text }),
+      });
+      setWorkflows((current) =>
+        current.map((workflow) =>
+          workflow.id === id ? { ...workflow, testInput: text, updatedAt: body.workflow.updatedAt } : workflow,
+        ),
+      );
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
+
   async function saveSettings(patch: Record<string, unknown>) {
     if (!selected || !editing) return;
     setError(null);
@@ -530,6 +584,8 @@ export function WorkflowsPage({
         if (problem) return;
       }
       const input = parseJsonObject(testInput, "Send the input as a JSON object.");
+      pendingTest.current = null;
+      void persistTestInput(selected.id, testInput);
       const started = await api<{ jobId: string }>(`/api/workflows/${selected.id}/jobs`, {
         method: "POST",
         body: JSON.stringify({ input }),
@@ -838,6 +894,7 @@ export function WorkflowsPage({
                 </div>
                 <CodeField
                   label="Input"
+                  description="Saved on this workflow."
                   path={`workflow://${selected.id}/test-input.json`}
                   language="json"
                   minRows={3}
@@ -1039,7 +1096,7 @@ function StepEditor({
                 styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
               />
               <Text size="xs" c="dimmed">
-                Steps inside run once per item. Step id {step.id}
+                Steps inside run once per item. Test runs every item from the expression. Step id {step.id}
               </Text>
               {step.foreachSteps.map((child, childIndex) => (
                 <StepEditor
@@ -1072,10 +1129,7 @@ function StepEditor({
                 />
               ))}
               {editing ? (
-                <Group justify="space-between">
-                  <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={onRemove}>
-                    Delete
-                  </Button>
+                <Group justify="flex-end">
                   <Button
                     variant="default"
                     size="xs"
@@ -1094,6 +1148,18 @@ function StepEditor({
                   </Button>
                 </Group>
               ) : null}
+              <Group justify="space-between">
+                {editing ? (
+                  <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={onRemove}>
+                    Delete
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <Button variant="default" loading={testing} onClick={() => onTest(step)}>
+                  Test step
+                </Button>
+              </Group>
               <StepResult run={run} path={`workflow-step://${step.id}/output.json`} />
             </>
           ) : (

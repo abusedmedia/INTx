@@ -33,10 +33,8 @@ import {
 } from "../../llm-providers";
 import { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "../../worker/agents/agents-defaults";
 import { api, messageOf } from "../api";
-import { isExtensionContext, readAppLocation } from "../extension-context";
 import type { AppSection } from "../sections";
 import { IntxShell, type SettingsNavId } from "../shell/IntxShell";
-import { TablesPanel } from "../tables/TablesPage";
 import { GroupEditor, InvitationsPanel, type GroupRecord } from "./GroupsAdmin";
 import { UsersPanel } from "./UsersAdmin";
 
@@ -215,12 +213,7 @@ export function SettingsPage({
   const [agentsSaved, setAgentsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [nav, setNav] = useState<SettingsNavId>(() => {
-    const loc = readAppLocation();
-    if (loc.pathname === "/tables") return "tables";
-    if (new URLSearchParams(loc.search).get("tables") === "1") return "tables";
-    return "users";
-  });
+  const [nav, setNav] = useState<SettingsNavId>("users");
   const [groups, setGroups] = useState<GroupRecord[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
@@ -261,20 +254,6 @@ export function SettingsPage({
       return body.groups;
     });
   }
-
-  useEffect(() => {
-    if (nav !== "tables") return;
-    const loc = readAppLocation();
-    const params = new URLSearchParams(loc.search);
-    if (params.get("tables") !== "1") return;
-    params.delete("tables");
-    const search = params.toString();
-    const next = `${loc.pathname}${search ? `?${search}` : ""}`;
-    const url = isExtensionContext()
-      ? `${window.location.pathname}${window.location.search}#${next}`
-      : next;
-    window.history.replaceState({}, "", url);
-  }, [nav]);
 
   useEffect(() => {
     loadGroups()
@@ -447,7 +426,7 @@ export function SettingsPage({
     >
       <Box
         className={nav === "groups" && !selectedGroupId ? "intx-page intx-page--empty" : "intx-page"}
-        style={editing || nav === "tables" ? undefined : { pointerEvents: "none" }}
+        style={editing ? undefined : { pointerEvents: "none" }}
       >
           {settingsError ? (
             <Alert color="red" title="Something went wrong" m="sm">
@@ -466,7 +445,6 @@ export function SettingsPage({
           ) : (
           <Stack gap="lg">
           <Paper p={{ base: "md", sm: "xl" }} withBorder radius="md" shadow="xs" maw={720}>
-            {nav === "tables" ? <TablesPanel editing={editing} /> : null}
             {nav === "groups" && selectedGroupId ? (
               <GroupEditor
                 key={selectedGroupId}

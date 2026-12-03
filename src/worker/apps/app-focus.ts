@@ -2,8 +2,6 @@ import { readAgentDbCalls } from "../agents/agent-db-call-db";
 import { readAppAgentDbCalls, writeAppAgentDbCalls } from "../agents/agent-db-call-grants";
 import { selectConfiguredAgents } from "../agents/agent-functions";
 import { getAgentById, listAgentsForUser } from "../agents/agents-db";
-import { getToolPlugin } from "../../tools/index.ts";
-import { INTERFACE_STORE_KEY } from "../../tools/interface-store/tool.ts";
 import { isToolEnabled, selectAgentTools, toolPickerClosed } from "../../tools/select.ts";
 import type { ToolPlugin } from "../../tools/types.ts";
 import { expandMcpServers, loadToolCatalog } from "../tools/tools";
@@ -69,7 +67,7 @@ export async function interfaceFocus(
     focus?.toolsConfigured ?? false,
     focus?.toolKeys ?? [],
   );
-  const tools = await expandMcpServers(env, withImplicitStore(selected), catalog);
+  const tools = await expandMcpServers(env, selected, catalog);
   const plainIds = focus?.agentsConfigured ? focus.agentIds : [];
   const databaseAgentIds = focus?.agentsConfigured ? focus.databaseAgentIds : [];
   const boundIds = [...new Set([...plainIds, ...databaseAgentIds])];
@@ -109,12 +107,6 @@ export async function interfaceFocus(
     workflows: await workflowsForApp(env, appId),
     ownerId: opened.ownerId,
   };
-}
-
-function withImplicitStore(tools: ToolPlugin[]): ToolPlugin[] {
-  if (tools.some((tool) => tool.key === INTERFACE_STORE_KEY)) return tools;
-  const store = getToolPlugin(INTERFACE_STORE_KEY);
-  return store ? [...tools, store] : tools;
 }
 
 async function focusOwned(env: Env, userId: string, appId: string): Promise<boolean> {

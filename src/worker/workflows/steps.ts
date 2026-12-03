@@ -2,7 +2,7 @@ import type { FunctionParameters } from "../triggers/triggers.ts";
 
 export const MAX_WORKFLOW_STEPS = 20;
 export const MAX_FOREACH_STEPS = 8;
-export const MAX_FOREACH_ITEMS = 40;
+export const MAX_FOREACH_ITEMS = 200;
 export const MAX_WORKFLOW_NAME = 80;
 export const MAX_WORKFLOW_DESCRIPTION = 2000;
 export const MAX_STEP_JSON = 8000;
@@ -184,6 +184,45 @@ export function resolveForeachItems(
   const encoded = jsonText(mapped);
   if (typeof encoded !== "string") return { error: encoded.error };
   return { items: mapped };
+}
+
+/**
+ * Run nested steps once per item for a for-each step test.
+ * `runChild` returns that child's output, or an error that stops the loop.
+ */
+export async function previewForeachIterations(
+  items: unknown[],
+  children: readonly WorkflowStepDef[],
+  context: StepContext,
+  runChild: (
+    child: WorkflowStepDef,
+    context: StepContext,
+  ) => Promise<{ output: unknown } | { error: string }>,
+): Promise<{ items: { index: number; item: unknown; steps: Record<string, unknown> }[] } | { error: string }> {
+  const iterations: { index: number; item: unknown; steps: Record<string, unknown> }[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    const childOutputs: Record<string, unknown> = {};
+    for (const child of children) {
+      const result = await runChild(child, {
+        input: context.input,
+        steps: { ...context.steps, ...childOutputs },
+        item,
+        index,
+      });
+      if ("error" in result) return result;
+      childOutputs[child.id] = result.output;
+    }
+    iterations.push({ index, item, steps: childOutputs });
+  }
+  return { items: iterations };
+}
+
+/** The test field is stored as text. A run still checks that it is a JSON object. */
+export function workflowTestInputError(value: unknown): string | null {
+  if (typeof value !== "string") return "Send the test input as text.";
+  if (value.length > MAX_JOB_JSON) return "The input is too long.";
+  return null;
 }
 
 export function jsonText(value: unknown, limit = MAX_JOB_JSON): string | { error: string } {

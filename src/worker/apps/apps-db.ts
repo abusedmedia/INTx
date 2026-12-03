@@ -769,7 +769,6 @@ export async function deleteApp(env: Env, ownerId: string, appId: string): Promi
   const current = await readApp(env, ownerId, appId);
   if (!current) return false;
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM app_records WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_tools WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_agent_db_calls WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_agents WHERE app_id = ?").bind(appId),

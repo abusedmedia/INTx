@@ -59,16 +59,6 @@ export function App() {
   }, [path]);
 
   useEffect(() => {
-    if (path !== "/tables") return;
-    const next = "/settings?tables=1";
-    const url = isExtensionContext()
-      ? `${window.location.pathname}${window.location.search}#${next}`
-      : `${next}${window.location.hash}`;
-    window.history.replaceState({}, "", url);
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  }, [path]);
-
-  useEffect(() => {
     if (path !== "/admin") return;
     const next = `/settings${readAppLocation().search}`;
     const url = isExtensionContext()
@@ -176,8 +166,7 @@ export function App() {
     path !== "/tools" &&
     path !== "/workflows" &&
     path !== "/settings" &&
-    path !== "/admin" &&
-    path !== "/tables";
+    path !== "/admin";
 
   return (
     <>

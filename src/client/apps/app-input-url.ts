@@ -7,7 +7,6 @@ export const RESERVED_APP_SEARCH_KEYS = new Set([
   "a",
   "agent",
   "w",
-  "tables",
 ]);
 
 export function inputFieldsFromSchema(inputSchema: string | null | undefined): ResponseField[] {

@@ -8,6 +8,8 @@ export type WorkflowRecord = WorkflowDefinition &
     id: string;
     ownerId: string;
     enabled: boolean;
+    /** JSON text kept for the test field. Not part of the definition the builder rewrites. */
+    testInput: string;
     createdAt: string;
     updatedAt: string;
   };
@@ -68,6 +70,7 @@ type WorkflowRow = {
   enabled: number;
   folder: string;
   starred: number;
+  test_input: string;
   created_at: string;
   updated_at: string;
 };
@@ -88,7 +91,7 @@ type JobRow = {
   finished_at: string | null;
 };
 
-const WORKFLOW_COLUMNS = `id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, created_at, updated_at`;
+const WORKFLOW_COLUMNS = `id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, test_input, created_at, updated_at`;
 
 export async function listWorkflowsForOwner(env: Env, ownerId: string): Promise<WorkflowRecord[]> {
   const result = await env.DB.prepare(
@@ -117,8 +120,8 @@ export async function insertWorkflow(env: Env, ownerId: string, definition: Work
   const id = crypto.randomUUID();
   await env.DB.prepare(
     `INSERT INTO workflows (
-       id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', 0, ?, ?)`,
+       id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, test_input, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', 0, '{}', ?, ?)`,
   )
     .bind(id, ownerId, definition.name, definition.description, definition.inputSchema, JSON.stringify(definition.steps), definition.outputMap, now, now)
     .run();
@@ -128,9 +131,26 @@ export async function insertWorkflow(env: Env, ownerId: string, definition: Work
     id,
     ownerId,
     enabled: true,
+    testInput: "{}",
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/** Keep the test field without rewriting the workflow definition. */
+export async function saveWorkflowTestInput(
+  env: Env,
+  ownerId: string,
+  id: string,
+  testInput: string,
+): Promise<WorkflowRecord | null> {
+  const current = await readOwnedWorkflow(env, ownerId, id);
+  if (!current) return null;
+  const updatedAt = new Date().toISOString();
+  await env.DB.prepare(`UPDATE workflows SET test_input = ?, updated_at = ? WHERE id = ? AND owner_id = ?`)
+    .bind(testInput, updatedAt, id, ownerId)
+    .run();
+  return { ...current, testInput, updatedAt };
 }
 
 export async function updateWorkflow(
@@ -334,6 +354,7 @@ function mapWorkflow(row: WorkflowRow): WorkflowRecord {
     enabled: row.enabled === 1,
     folder: row.folder,
     starred: row.starred === 1,
+    testInput: row.test_input ?? "{}",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

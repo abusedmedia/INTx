@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readAppCall } from "./app-call-input.ts";
-import { INTERFACE_STORE_KEY, MAX_INTERFACE_STORE_VALUE } from "./app-store.ts";
 
 test("rejects a call that is not a tool or an agent", () => {
   assert.deepEqual(readAppCall({ kind: "fetch", url: "https://example.com" }), {
@@ -29,14 +28,11 @@ test("reads a tool call and refuses a raw name or a list of arguments", () => {
   });
 });
 
-test("interface_store may carry a larger write than other tools", () => {
-  const value = { pad: "x".repeat(12_000) };
-  const storeCall = readAppCall({ kind: "tool", name: INTERFACE_STORE_KEY, args: { action: "write", value } });
-  assert.equal("error" in storeCall, false);
+test("refuses a tool call whose args exceed the size cap", () => {
   const other = readAppCall({
     kind: "tool",
     name: "current_datetime",
-    args: { pad: "x".repeat(MAX_INTERFACE_STORE_VALUE) },
+    args: { pad: "x".repeat(9000) },
   });
   assert.deepEqual(other, { error: "The tool input is too large." });
 });

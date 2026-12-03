@@ -14,7 +14,7 @@ import {
   saveAppWorkflowChoices,
 } from "./grants.ts";
 import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
-import { findWorkflowStep, inputObjectError, isForeachStep, jsonText, readWorkflowDefinition } from "./steps.ts";
+import { findWorkflowStep, inputObjectError, jsonText, readWorkflowDefinition, workflowTestInputError } from "./steps.ts";
 import { MAX_WORKFLOW_MESSAGE } from "./workflow-chat-prompt.ts";
 import { replyWorkflowChat } from "./workflow-chat.ts";
 import { editMessageId } from "../chat/edit-message.ts";
@@ -27,6 +27,7 @@ import {
   readJob,
   readOwnedWorkflow,
   readWorkflow,
+  saveWorkflowTestInput,
   updateWorkflow,
   type WorkflowJobRecord,
   type WorkflowRecord,
@@ -100,6 +101,24 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
       return c.json({ error: "Enabled must be on or off." }, 400);
     }
+    if (body.testInput !== undefined) {
+      const invalid = workflowTestInputError(body.testInput);
+      if (invalid) return c.json({ error: invalid }, 400);
+    }
+    const definitionFields =
+      body.name !== undefined ||
+      body.description !== undefined ||
+      body.inputSchema !== undefined ||
+      body.steps !== undefined ||
+      body.outputMap !== undefined ||
+      body.enabled !== undefined ||
+      body.folder !== undefined ||
+      body.starred !== undefined;
+    if (!definitionFields && typeof body.testInput === "string") {
+      const savedTest = await saveWorkflowTestInput(c.env, user.id, current.id, body.testInput);
+      if (!savedTest) return c.json({ error: "Workflow not found." }, 404);
+      return c.json({ workflow: workflowView(savedTest) });
+    }
     const saved = await updateWorkflow(c.env, user.id, current.id, {
       ...definition,
       ...(enabled !== undefined ? { enabled } : {}),
@@ -108,7 +127,10 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     });
     if (!saved) return c.json({ error: "Workflow not found." }, 404);
     if ("error" in saved) return c.json({ error: saved.error }, 400);
-    return c.json({ workflow: workflowView(saved) });
+    if (typeof body.testInput !== "string") return c.json({ workflow: workflowView(saved) });
+    const savedTest = await saveWorkflowTestInput(c.env, user.id, current.id, body.testInput);
+    if (!savedTest) return c.json({ error: "Workflow not found." }, 404);
+    return c.json({ workflow: workflowView(savedTest) });
   });
 
   app.get("/api/workflows/:id/messages", async (c) => {
@@ -199,7 +221,6 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     if (invalid) return c.json({ error: invalid }, 400);
     const step = findWorkflowStep(workflow.steps, body.stepId.trim());
     if (!step) return c.json({ error: "Save the step before testing it." }, 400);
-    if (isForeachStep(step)) return c.json({ error: "Run the workflow to test a for each." }, 400);
     const refused = await workflowStepsError(c.env, user.id, [step], await callableToolKeys(c.env), workflow.id);
     if (refused) return c.json({ error: refused }, 400);
     const prior = readPrior(body.prior);
@@ -338,6 +359,7 @@ function workflowView(workflow: WorkflowRecord) {
     enabled: workflow.enabled,
     folder: workflow.folder,
     starred: workflow.starred,
+    testInput: workflow.testInput,
     createdAt: workflow.createdAt,
     updatedAt: workflow.updatedAt,
   };

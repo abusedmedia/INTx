@@ -4,12 +4,14 @@ import {
   findWorkflowStep,
   inputObjectError,
   mapTemplate,
+  previewForeachIterations,
   readStepTarget,
   readSteps,
   readWorkflowDefinition,
   resolveForeachItems,
   stepTargetValue,
   workflowNestError,
+  workflowTestInputError,
   type WorkflowNestNode,
   type WorkflowStepDef,
 } from "./steps.ts";
@@ -110,6 +112,107 @@ test("a for each step runs child templates with item and index", () => {
   assert.equal("error" in items, false);
   if ("error" in items) return;
   assert.equal(items.items.length, 2);
+});
+
+test("for each accepts 200 items and refuses 201", () => {
+  const ok = resolveForeachItems("{{input.rows}}", {
+    input: { rows: Array.from({ length: 200 }, (_, index) => index) },
+    steps: {},
+  });
+  assert.equal("error" in ok, false);
+  if ("error" in ok) return;
+  assert.equal(ok.items.length, 200);
+  const tooMany = resolveForeachItems("{{input.rows}}", {
+    input: { rows: Array.from({ length: 201 }, (_, index) => index) },
+    steps: {},
+  });
+  assert.deepEqual(tooMany, { error: "For each can run at most 200 items." });
+});
+
+test("a for each step test runs nested steps once per item", async () => {
+  const childA: WorkflowStepDef = {
+    id: "s_abcd1235",
+    name: "Fetch",
+    toolKey: "sheets_read",
+    args: { id: "{{item}}" },
+    retries: 0,
+  };
+  const childB: WorkflowStepDef = {
+    id: "s_abcd1236",
+    name: "Write",
+    toolKey: "sheets_write",
+    args: { from: "{{steps.s_abcd1235}}" },
+    retries: 0,
+  };
+  const calls: { id: string; item: unknown; index: number; prior: unknown }[] = [];
+  const result = await previewForeachIterations(
+    ["a", "b"],
+    [childA, childB],
+    { input: { city: "Paris" }, steps: { s_list: ["a", "b"] } },
+    async (child, context) => {
+      calls.push({ id: child.id, item: context.item, index: context.index ?? -1, prior: context.steps });
+      return { output: { ran: child.id, item: context.item } };
+    },
+  );
+  assert.deepEqual(result, {
+    items: [
+      {
+        index: 0,
+        item: "a",
+        steps: {
+          s_abcd1235: { ran: "s_abcd1235", item: "a" },
+          s_abcd1236: { ran: "s_abcd1236", item: "a" },
+        },
+      },
+      {
+        index: 1,
+        item: "b",
+        steps: {
+          s_abcd1235: { ran: "s_abcd1235", item: "b" },
+          s_abcd1236: { ran: "s_abcd1236", item: "b" },
+        },
+      },
+    ],
+  });
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls[1], {
+    id: "s_abcd1236",
+    item: "a",
+    index: 0,
+    prior: { s_list: ["a", "b"], s_abcd1235: { ran: "s_abcd1235", item: "a" } },
+  });
+});
+
+test("a for each step test stops when a nested step fails", async () => {
+  const child: WorkflowStepDef = {
+    id: "s_abcd1235",
+    name: "Fetch",
+    toolKey: "sheets_read",
+    args: {},
+    retries: 0,
+  };
+  const result = await previewForeachIterations(["a", "b"], [child], { input: {}, steps: {} }, async (_step, context) => {
+    if (context.item === "b") return { error: "The sheet was missing." };
+    return { output: { ok: true } };
+  });
+  assert.deepEqual(result, { error: "The sheet was missing." });
+});
+
+test("a for each step test with no items returns an empty list", async () => {
+  const child: WorkflowStepDef = {
+    id: "s_abcd1235",
+    name: "Fetch",
+    toolKey: "sheets_read",
+    args: {},
+    retries: 0,
+  };
+  let ran = 0;
+  const result = await previewForeachIterations([], [child], { input: {}, steps: {} }, async () => {
+    ran += 1;
+    return { output: {} };
+  });
+  assert.equal(ran, 0);
+  assert.deepEqual(result, { items: [] });
 });
 
 test("for each cannot nest another for each", () => {
@@ -253,6 +356,12 @@ test("a workflow call graph refuses a cycle and a fourth workflow", () => {
     ]),
   );
   assert.equal(chain, null);
+});
+
+test("the test input is text within the job limit", () => {
+  assert.equal(workflowTestInputError("{}"), null);
+  assert.equal(workflowTestInputError(1), "Send the test input as text.");
+  assert.equal(workflowTestInputError("x".repeat(100_001)), "The input is too long.");
 });
 
 test("a definition rejects a step without a tool or database call", () => {

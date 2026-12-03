@@ -9,10 +9,9 @@ import { startWorkflowJob } from "../workflows/execute";
 import { workflowJobJson } from "../workflows/http";
 import { interfaceFocus } from "./app-focus";
 import { readAppCall } from "./app-call-input";
-import { INTERFACE_STORE_KEY, runStore } from "./app-store";
 import { resolveFollowKey } from "../tools/followup-run";
 import { noteToolResult } from "../tools/tool-trigger-run";
-import { finishService, runPlugin } from "../tools/tools";
+import { runPlugin } from "../tools/tools";
 
 export async function callFromApp(
   env: Env,
@@ -31,11 +30,6 @@ export async function callFromApp(
     const plugin = focus.tools.find((item) => item.key === call.name);
     if (!plugin) return { error: "This app cannot call that tool." };
     try {
-      if (call.name === INTERFACE_STORE_KEY) {
-        const stored = await runStore(env, "app", appId, call.args, storeUserId);
-        const result = await finishService(env, INTERFACE_STORE_KEY, stored);
-        return { result };
-      }
       const result = await noteToolResult(
         env,
         resolveFollowKey(plugin, plugin.key),

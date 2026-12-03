@@ -42,7 +42,6 @@ import {
   IconSettings,
   IconShare,
   IconStarFilled,
-  IconTable,
   IconTool,
   IconTrash,
   IconUser,
@@ -147,7 +146,7 @@ type InterfaceShellProps = {
   children: ReactNode;
 };
 
-export type SettingsNavId = "users" | "groups" | "invitations" | "agents" | "model" | "tables";
+export type SettingsNavId = "users" | "groups" | "invitations" | "agents" | "model";
 
 type SettingsGroupItem = { id: string; name: string };
 
@@ -399,7 +398,6 @@ const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconUser }[
   { id: "invitations", label: "Invitations", icon: IconMail },
   { id: "agents", label: "Agents", icon: IconRobot },
   { id: "model", label: "Model", icon: IconCpu },
-  { id: "tables", label: "Tables", icon: IconTable },
 ];
 
 export function IntxShell(

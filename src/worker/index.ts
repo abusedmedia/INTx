@@ -108,7 +108,6 @@ import {
 import { saveAndSyncTriggers } from "./triggers/trigger-settings";
 import { readTriggerRow, readTriggers, rotateApiToken } from "./triggers/triggers-db";
 import { editingForUser, sectionsForUser } from "./access/groups-db";
-import { deleteStoreRecord, isStoreKind, listStoreRecords } from "./apps/app-store";
 import { editSection, sectionForPath } from "./access/sections";
 import { isToolKey } from "../tools/select.ts";
 import { mountMcpRoutes } from "./mcp/mcp";
@@ -170,18 +169,6 @@ app.get("/api/session", async (c) => {
     workerLoaders: workerLoadersEnabled(c.env),
     liveDictation: liveDictationEnabled(c.env),
   });
-});
-
-app.get("/api/tables", async (c) => {
-  return c.json({ records: await listStoreRecords(c.env) });
-});
-
-app.delete("/api/tables/:kind/:id", async (c) => {
-  const kind = c.req.param("kind");
-  if (!isStoreKind(kind)) return c.json({ error: "Record not found." }, 404);
-  const deleted = await deleteStoreRecord(c.env, kind, c.req.param("id"));
-  if (!deleted) return c.json({ error: "Record not found." }, 404);
-  return c.json({ ok: true });
 });
 
 app.get("/api/llm", async (c) => {

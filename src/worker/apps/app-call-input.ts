@@ -1,12 +1,9 @@
 import { INTX_CALL_AGENT, INTX_CALL_AGENT_DB, INTX_CALL_TOOL, INTX_CALL_WORKFLOW } from "../../app-runtime/messages.ts";
 import { isToolKey } from "../../tools/select.ts";
-import { INTERFACE_STORE_KEY, MAX_INTERFACE_STORE_VALUE } from "./app-store.ts";
 
 const MAX_AGENT_INPUT = 4000;
 const MAX_ARGS = 8000;
 const MAX_JOB_INPUT = 100_000;
-/** Room for action plus a value at the store cap. */
-const MAX_INTERFACE_STORE_ARGS = MAX_INTERFACE_STORE_VALUE + 500;
 
 export type InterfaceCall =
   | { kind: typeof INTX_CALL_TOOL; name: string; args: Record<string, unknown> }
@@ -41,8 +38,7 @@ function readToolCall(body: { name?: unknown; args?: unknown }): InterfaceCall |
   } catch {
     return { error: "The tool input could not be read." };
   }
-  const maxArgs = body.name === INTERFACE_STORE_KEY ? MAX_INTERFACE_STORE_ARGS : MAX_ARGS;
-  if (encoded.length > maxArgs) return { error: "The tool input is too large." };
+  if (encoded.length > MAX_ARGS) return { error: "The tool input is too large." };
   return { kind: INTX_CALL_TOOL, name: body.name, args: args as Record<string, unknown> };
 }
 

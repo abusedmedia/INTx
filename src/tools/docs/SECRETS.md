@@ -19,13 +19,21 @@ This client is separate from `GOOGLE_CLIENT_ID`. Sign-in stays on `openid`, `ema
 ## 2. Create the OAuth client
 
 1. Open **Google Auth Platform** → **Audience**.
-2. For a consumer Google account, choose **External**. While the app is in **Testing**, add the Google account whose documents the tool should use as a test user. That refresh token expires after 7 days.
-3. For a Google Workspace organization project, **Internal** keeps the token working for accounts in that organization.
+2. When this Cloud project belongs to a Google Workspace organization, choose **Internal**. People in that organization can grant the app. The refresh token keeps working (it is not limited to the Testing 7-day window), and the Docs scope does not go through Google's public verification. A Workspace admin can still block the app. Use an account in that organization when you mint the token.
+3. When this Cloud project belongs to a consumer Google account, choose **External**. While the app is in **Testing**, add the Google account whose documents the tool should use as a test user. That refresh token expires after 7 days.
 4. Open **Google Auth Platform** → **Clients** → **Create client**.
 5. Choose **Desktop app**. Name it and create it.
 6. Copy the client id and the client secret.
 
 `DOCS_CLIENT_ID` is the client id. `DOCS_CLIENT_SECRET` is the client secret.
+
+The account that allows the app in the next step has to match that audience. For **Internal**, use an account in the same Workspace organization.
+
+Refresh-token lifetime follows the Audience setting **when the token was minted**, not the setting afterward:
+
+- Mint while **Internal**, then switch Audience to **External** later: the saved refresh token stays valid. That switch alone does not revoke it.
+- Mint while **External** and **Testing**, then switch to **Internal**: the Testing grant still expires after 7 days. Switching does not extend it. Mint a new token while Audience is **Internal**, with a Workspace account, and replace `DOCS_REFRESH_TOKEN`.
+- A token can still stop working if the user revokes access, an admin blocks the app, the token sits unused for about six months, or the OAuth client or client secret is deleted or rotated.
 
 ## 3. Get the refresh token
 

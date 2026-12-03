@@ -703,7 +703,7 @@ export function AppsPage({
                   hint={
                     editingLocked
                       ? "Editing is locked. Tools stay as they are until you turn Editing locked off in Settings."
-                      : "Checked tools are named in the prompt and can be called from this page. INTx Store is always available for saving."
+                      : "Checked tools are named in the prompt and can be called from this page. Persist state with a checked agent's database calls."
                   }
                   empty="No tools are enabled."
                   disabled={editingLocked}

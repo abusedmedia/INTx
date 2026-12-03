@@ -76,12 +76,12 @@ test("a follow-up receives the service response and returns its own JSON", async
 
 test("saving a follow-up stores the accepted source", async () => {
   const db = fakeDb();
-  const saved = await saveFollowupCode(db.env, "intx_store", `  ${SOURCE}  `);
+  const saved = await saveFollowupCode(db.env, "lookup_notes", `  ${SOURCE}  `);
   assert.deepEqual(saved, { code: SOURCE });
   assert.match(db.sqls[0] ?? "", /INSERT INTO tool_followups/);
-  assert.equal(db.binds[0]?.[0], "intx_store");
+  assert.equal(db.binds[0]?.[0], "lookup_notes");
   assert.equal(db.binds[0]?.[1], SOURCE);
-  const rejected = await saveFollowupCode(fakeDb().env, "intx_store", "return data;");
+  const rejected = await saveFollowupCode(fakeDb().env, "lookup_notes", "return data;");
   assert.equal("error" in rejected, true);
 });
 

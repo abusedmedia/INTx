@@ -14,6 +14,8 @@ import {
   isForeachStep,
   jsonText,
   mapTemplate,
+  previewForeachIterations,
+  resolveForeachItems,
   type StepContext,
   type WorkflowStepDef,
 } from "./steps.ts";
@@ -228,7 +230,15 @@ export async function previewWorkflowStep(
   step: WorkflowStepDef,
   context: StepContext,
 ): Promise<{ input: unknown; output: unknown } | { error: string }> {
-  if (isForeachStep(step)) return { error: "Run the workflow to test a for each." };
+  if (isForeachStep(step)) {
+    const resolved = resolveForeachItems(step.foreachItems ?? "", context);
+    if ("error" in resolved) return resolved;
+    const ran = await previewForeachIterations(resolved.items, step.foreachSteps ?? [], context, (child, next) =>
+      previewWorkflowStep(env, userId, child, next),
+    );
+    if ("error" in ran) return ran;
+    return { input: resolved.items, output: ran };
+  }
   const mapped = mapTemplate(step.args, context);
   const args = readArgumentsObject(mapped);
   if ("error" in args) return args;

@@ -329,7 +329,6 @@ export async function deleteAgentForOwner(
     env.DB.prepare("DELETE FROM agent_stores WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM app_agent_db_calls WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM app_agents WHERE agent_id = ?").bind(agentId),
-    env.DB.prepare("DELETE FROM agent_records WHERE agent_id = ?").bind(agentId),
     env.DB.prepare("DELETE FROM agents WHERE id = ? AND owner_id = ?").bind(agentId, ownerId),
   ]);
   return true;

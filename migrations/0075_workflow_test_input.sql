@@ -1,0 +1,1 @@
+ALTER TABLE workflows ADD COLUMN test_input TEXT NOT NULL DEFAULT '{}';
