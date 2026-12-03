@@ -2,7 +2,6 @@ import { Box, Center, Loader, Text } from "@mantine/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivitiesPage } from "./activities/ActivitiesPage";
 import { AgentsPage } from "./agents/AgentsPage";
-import { InvitePage } from "./invite/InvitePage";
 import { AppsPage } from "./apps/AppsPage";
 import { PublicApp } from "./apps/PublicApp";
 import { EXTENSION_SESSION, isExtensionContext, readAppLocation } from "./extension-context";
@@ -142,7 +141,6 @@ export function App() {
       </Center>
     );
   }
-  if (path === "/invite") return <InvitePage user={session?.user ?? null} />;
   if (!session) return <SignIn />;
   const agentLink = !isExtensionContext() && path === "/" ? permalinkId(readAppLocation().search, "a") : null;
   if (agentLink) {

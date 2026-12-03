@@ -1,10 +1,16 @@
 import { deleteOwnedAgent, discardUserAgentStores } from "../agents/agent-stub";
+import { randomToken } from "../auth/crypto";
 
 export type Person = {
   id: string;
   email: string;
   name: string;
   createdAt: string;
+};
+
+export type ListedUser = Person & {
+  signedIn: boolean;
+  lastLoginAt: string;
 };
 
 export async function readUser(env: Env, userId: string): Promise<Person | null> {
@@ -40,16 +46,98 @@ export async function replaceUserGroups(env: Env, userId: string, groupIds: stri
   return true;
 }
 
-export async function listUsers(env: Env): Promise<Person[]> {
+export async function listUsers(env: Env): Promise<ListedUser[]> {
   const result = await env.DB.prepare(
-    "SELECT id, email, name, created_at FROM users ORDER BY email COLLATE NOCASE",
-  ).all<{ id: string; email: string; name: string; created_at: string }>();
-  return result.results.map((row) => ({
+    "SELECT id, email, name, created_at, last_login_at, signed_in FROM users ORDER BY email COLLATE NOCASE",
+  ).all<{ id: string; email: string; name: string; created_at: string; last_login_at: string; signed_in: number }>();
+  return result.results.map(listedFromRow);
+}
+
+export async function findUserByEmail(env: Env, email: string): Promise<Person | null> {
+  const row = await env.DB.prepare(
+    "SELECT id, email, name, created_at FROM users WHERE email = ? COLLATE NOCASE",
+  )
+    .bind(email)
+    .first<{ id: string; email: string; name: string; created_at: string }>();
+  if (!row) return null;
+  return { id: row.id, email: row.email, name: row.name, createdAt: row.created_at };
+}
+
+export async function addListedUser(
+  env: Env,
+  input: { name: string; email: string; groupIds: string[] },
+): Promise<ListedUser | { error: string }> {
+  if (await findUserByEmail(env, input.email)) return { error: "That email is already on the list." };
+  const id = randomToken(16);
+  if (await readUser(env, id)) return { error: "The user could not be saved." };
+  const now = new Date().toISOString();
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO users (id, email, name, created_at, last_login_at, last_access_at, signed_in)
+       VALUES (?, ?, ?, ?, '', '', 0)`,
+    ).bind(id, input.email, input.name, now),
+  ];
+  for (const groupId of input.groupIds) {
+    statements.push(
+      env.DB.prepare("INSERT INTO group_members (group_id, user_id, created_at) VALUES (?, ?, ?)").bind(
+        groupId,
+        id,
+        now,
+      ),
+    );
+  }
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/UNIQUE constraint failed/i.test(message)) return { error: "That email is already on the list." };
+    throw error;
+  }
+  return { id, email: input.email, name: input.name, createdAt: now, signedIn: false, lastLoginAt: "" };
+}
+
+/** Signs in an address already on the list. An admin who is not listed yet is added. */
+export async function admitGoogleUser(
+  env: Env,
+  input: { googleSub: string; email: string; googleName: string; admin: boolean },
+): Promise<{ id: string } | { error: string }> {
+  const now = new Date().toISOString();
+  const existing = await findUserByEmail(env, input.email);
+  if (existing) {
+    await env.DB.prepare("UPDATE users SET last_login_at = ?, last_access_at = ?, signed_in = 1 WHERE id = ?")
+      .bind(now, now, existing.id)
+      .run();
+    return { id: existing.id };
+  }
+  if (!input.admin) return { error: "This Google account is not on the user list." };
+  const taken = await readUser(env, input.googleSub);
+  const id = taken ? randomToken(16) : input.googleSub;
+  const name = input.googleName.trim().replace(/[\r\n]+/g, " ").slice(0, 80);
+  await env.DB.prepare(
+    `INSERT INTO users (id, email, name, created_at, last_login_at, last_access_at, signed_in)
+     VALUES (?, ?, ?, ?, ?, ?, 1)`,
+  )
+    .bind(id, input.email, name, now, now, now)
+    .run();
+  return { id };
+}
+
+function listedFromRow(row: {
+  id: string;
+  email: string;
+  name: string;
+  created_at: string;
+  last_login_at: string;
+  signed_in: number;
+}): ListedUser {
+  return {
     id: row.id,
     email: row.email,
     name: row.name,
     createdAt: row.created_at,
-  }));
+    signedIn: row.signed_in === 1,
+    lastLoginAt: row.last_login_at,
+  };
 }
 
 export async function deleteUser(env: Env, userId: string): Promise<boolean> {

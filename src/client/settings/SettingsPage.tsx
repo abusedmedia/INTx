@@ -35,7 +35,7 @@ import { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "../../worker
 import { api, messageOf } from "../api";
 import type { AppSection } from "../sections";
 import { IntxShell, type SettingsNavId } from "../shell/IntxShell";
-import { GroupEditor, InvitationsPanel, type GroupRecord } from "./GroupsAdmin";
+import { GroupEditor, type GroupRecord } from "./GroupsAdmin";
 import { UsersPanel } from "./UsersAdmin";
 
 type User = { id: string; email: string; name: string };
@@ -456,7 +456,6 @@ export function SettingsPage({
                 }}
               />
             ) : null}
-            {nav === "invitations" ? <InvitationsPanel /> : null}
             {nav === "users" ? <UsersPanel selfId={user.id} /> : null}
             {nav === "agents" ? (
               <Stack gap="md">

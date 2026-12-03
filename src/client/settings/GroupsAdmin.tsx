@@ -6,9 +6,7 @@ import {
   Collapse,
   Group,
   Loader,
-  Select,
   Stack,
-  Switch,
   Text,
   TextInput,
   UnstyledButton,
@@ -138,15 +136,6 @@ function OwnerGroupedChecks({
     </Stack>
   );
 }
-
-type Invitation = {
-  id: string;
-  email: string;
-  kind: "member" | "guest";
-  groupIds: string[];
-  status: "pending" | "accepted" | "revoked";
-  createdAt: string;
-};
 
 export function GroupEditor({
   groupId,
@@ -444,8 +433,7 @@ export function GroupEditor({
       <Stack gap="xs" mt="md">
         <Text fw={600}>People</Text>
         <Text size="sm" c="dimmed">
-          Add a Google account that has already signed in. Someone who has not signed in yet needs an
-          invitation.
+          Add someone who is already on the user list. Add a new person from Users.
         </Text>
         {detail.members.map((member) => (
           <Group key={member.id} justify="space-between">
@@ -474,183 +462,5 @@ export function GroupEditor({
       </Stack>
     </form>
     </>
-  );
-}
-
-export function InvitationsPanel() {
-  const [groups, setGroups] = useState<GroupRecord[]>([]);
-  const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [guestAccess, setGuestAccess] = useState(false);
-  const [email, setEmail] = useState("");
-  const [kind, setKind] = useState<"member" | "guest">("member");
-  const [groupIds, setGroupIds] = useState<string[]>([]);
-  const [acceptUrl, setAcceptUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    Promise.all([
-      api<{ groups: GroupRecord[] }>("/api/admin/groups"),
-      api<{ invitations: Invitation[] }>("/api/admin/invitations"),
-      api<{ guestAccess: boolean }>("/api/admin/settings"),
-    ])
-      .then(([groupBody, invitationBody, settingsBody]) => {
-        setGroups(groupBody.groups);
-        setInvitations(invitationBody.invitations);
-        setGuestAccess(settingsBody.guestAccess);
-      })
-      .catch((err: unknown) => setError(messageOf(err)))
-      .finally(() => setLoading(false));
-  }, []);
-
-  async function onGuestAccess(next: boolean) {
-    setError(null);
-    const previous = guestAccess;
-    setGuestAccess(next);
-    if (!next) setKind("member");
-    try {
-      const body = await api<{ guestAccess: boolean }>("/api/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify({ guestAccess: next }),
-      });
-      setGuestAccess(body.guestAccess);
-    } catch (err) {
-      setGuestAccess(previous);
-      setError(messageOf(err));
-    }
-  }
-
-  async function onInvite(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    setAcceptUrl(null);
-    try {
-      const body = await api<{ invitation: Invitation; acceptUrl: string }>("/api/admin/invitations", {
-        method: "POST",
-        body: JSON.stringify({ email, kind, groupIds }),
-      });
-      setInvitations((current) => [body.invitation, ...current]);
-      setAcceptUrl(body.acceptUrl);
-      setEmail("");
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }
-
-  async function onRevoke(invitationId: string) {
-    setError(null);
-    try {
-      const body = await api<{ invitations: Invitation[] }>(`/api/admin/invitations/${invitationId}`, {
-        method: "DELETE",
-      });
-      setInvitations(body.invitations);
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }
-
-  function groupLabel(ids: string[]): string {
-    return ids.map((id) => groups.find((group) => group.id === id)?.name ?? "Removed group").join(", ");
-  }
-
-  if (loading) return <Loader size="sm" />;
-
-  return (
-    <Stack gap="md">
-      <Text c="dimmed" size="sm">
-        An invitation names a Google account, whether that person is a member or a guest, and the
-        groups they join when they open the link. INTx does not send the email.
-      </Text>
-      <Switch
-        label="Allow guest invitations"
-        description="Off by default. A guest is a Google account outside the organization. While this is off, a guest invitation cannot be created or accepted."
-        checked={guestAccess}
-        onChange={(event) => void onGuestAccess(event.currentTarget.checked)}
-      />
-      <form onSubmit={(event) => void onInvite(event)}>
-        <Stack gap="sm">
-          <TextInput
-            label="Google email"
-            value={email}
-            onChange={(event) => setEmail(event.currentTarget.value)}
-          />
-          <Select
-            label="Kind"
-            data={
-              guestAccess
-                ? [
-                    { value: "member", label: "Member" },
-                    { value: "guest", label: "Guest" },
-                  ]
-                : [{ value: "member", label: "Member" }]
-            }
-            value={kind}
-            allowDeselect={false}
-            onChange={(value) => {
-              if (value === "member" || value === "guest") setKind(value);
-            }}
-          />
-          <Stack gap="xs">
-            <Text size="sm" fw={500}>
-              Groups
-            </Text>
-            {groups.length === 0 ? (
-              <Text size="sm" c="dimmed">
-                Create a group first.
-              </Text>
-            ) : null}
-            {groups.map((group) => (
-              <Checkbox
-                key={group.id}
-                label={group.name}
-                checked={groupIds.includes(group.id)}
-                onChange={(event) => {
-                  const checked = event.currentTarget.checked;
-                  setGroupIds((current) =>
-                    checked ? [...current, group.id] : current.filter((id) => id !== group.id),
-                  );
-                }}
-              />
-            ))}
-          </Stack>
-          <Button type="submit" disabled={groups.length === 0}>
-            Create invitation
-          </Button>
-        </Stack>
-      </form>
-      {acceptUrl ? (
-        <Stack gap="xs">
-          <TextInput label="Accept link" value={acceptUrl} readOnly />
-          <Text size="sm" c="dimmed">
-            This link is shown once. Copy it and give it to that person.
-          </Text>
-        </Stack>
-      ) : null}
-      {error ? (
-        <Alert color="red" title="Could not update invitations">
-          {error}
-        </Alert>
-      ) : null}
-      <Stack gap="sm">
-        {invitations.map((invitation) => (
-          <Group key={invitation.id} justify="space-between" align="flex-start" wrap="nowrap">
-            <Stack gap={2}>
-              <Text size="sm" fw={600}>
-                {invitation.email}
-              </Text>
-              <Text size="xs" c="dimmed">
-                {invitation.kind} · {invitation.status}
-                {invitation.groupIds.length > 0 ? ` · ${groupLabel(invitation.groupIds)}` : ""}
-              </Text>
-            </Stack>
-            {invitation.status === "pending" ? (
-              <Button variant="subtle" color="gray" onClick={() => void onRevoke(invitation.id)}>
-                Revoke
-              </Button>
-            ) : null}
-          </Group>
-        ))}
-      </Stack>
-    </Stack>
   );
 }

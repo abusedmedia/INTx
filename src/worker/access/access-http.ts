@@ -36,11 +36,10 @@ import {
   widgetGrantError,
 } from "./groups";
 import { appIdsExist, listDeploymentInterfaces } from "../apps/apps-db";
-import { parseSectionList } from "./sections";
-import { normalizeEmail, parseInvitationKind } from "./invitations";
-import { acceptInvitation, createInvitation, listInvitations, revokeInvitation } from "./invitations-db";
 import { listAdminTools } from "../tools/tools";
-import { deleteUser, listUserGroupIds, listUsers, readUser, replaceUserGroups } from "./users-db";
+import { parseSectionList } from "./sections";
+import { listedUserInput, normalizeEmail } from "./users";
+import { addListedUser, deleteUser, listUserGroupIds, listUsers, readUser, replaceUserGroups } from "./users-db";
 
 function failure(value: object): value is { error: string } {
   return "error" in value && typeof value.error === "string";
@@ -140,6 +139,20 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
     const deleted = await deleteUser(c.env, userId);
     if (!deleted) return c.json({ error: "User not found." }, 404);
     return c.json({ ok: true });
+  });
+
+  app.post("/api/admin/users", async (c) => {
+    const body = await c.req.json<{ name?: string; email?: string; groupIds?: unknown }>();
+    const parsed = listedUserInput({
+      name: typeof body.name === "string" ? body.name : "",
+      email: typeof body.email === "string" ? body.email : "",
+      groupIds: parseIdList(body.groupIds),
+    });
+    if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+    if (!(await groupIdsExist(c.env, parsed.groupIds))) return c.json({ error: "Choose groups that exist." }, 400);
+    const created = await addListedUser(c.env, parsed);
+    if ("error" in created) return c.json({ error: created.error }, 400);
+    return c.json({ user: created }, 201);
   });
 
   app.get("/api/admin/groups", async (c) => {
@@ -298,43 +311,5 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
     const removed = await removeGroupMember(c.env, groupId, c.req.param("userId"));
     if (!removed) return c.json({ error: "That person is not in this group." }, 404);
     return c.json({ members: await listGroupMembers(c.env, groupId) });
-  });
-
-  app.get("/api/admin/invitations", async (c) => {
-    return c.json({ invitations: await listInvitations(c.env) });
-  });
-
-  app.post("/api/admin/invitations", async (c) => {
-    const body = await c.req.json<{ email?: string; kind?: unknown; groupIds?: unknown }>();
-    const email = normalizeEmail(body.email ?? "");
-    const kind = parseInvitationKind(body.kind);
-    const groupIds = parseIdList(body.groupIds);
-    if (!email) return c.json({ error: "Enter the person's Google email." }, 400);
-    if (!kind) return c.json({ error: "Say whether this person is a member or a guest." }, 400);
-    if (!groupIds || groupIds.length < 1) return c.json({ error: "Choose at least one group." }, 400);
-    if (!(await groupIdsExist(c.env, groupIds))) return c.json({ error: "Choose groups that exist." }, 400);
-    const created = await createInvitation(c.env, { email, kind, groupIds });
-    if (failure(created)) return c.json({ error: created.error }, 400);
-    const acceptUrl = new URL("/invite", c.req.url);
-    acceptUrl.searchParams.set("token", created.token);
-    return c.json({ invitation: created.invitation, acceptUrl: acceptUrl.toString() }, 201);
-  });
-
-  app.delete("/api/admin/invitations/:invitationId", async (c) => {
-    const revoked = await revokeInvitation(c.env, c.req.param("invitationId"));
-    if (failure(revoked)) {
-      const status = revoked.error === "Invitation not found." ? 404 : 400;
-      return c.json({ error: revoked.error }, status);
-    }
-    return c.json({ invitations: await listInvitations(c.env) });
-  });
-
-  app.post("/api/invitations/accept", async (c) => {
-    const body = await c.req.json<{ token?: string }>();
-    const token = body.token ?? "";
-    const user = c.get("user");
-    const accepted = await acceptInvitation(c.env, user.id, user.email, token);
-    if (failure(accepted)) return c.json({ error: accepted.error }, 400);
-    return c.json({ ok: true });
   });
 }

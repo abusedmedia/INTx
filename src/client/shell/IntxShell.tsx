@@ -33,7 +33,6 @@ import {
   IconFileText,
   IconLayout,
   IconLogout,
-  IconMail,
   IconPlugConnected,
   IconPlus,
   IconPointFilled,
@@ -146,7 +145,7 @@ type InterfaceShellProps = {
   children: ReactNode;
 };
 
-export type SettingsNavId = "users" | "groups" | "invitations" | "agents" | "model";
+export type SettingsNavId = "users" | "groups" | "agents" | "model";
 
 type SettingsGroupItem = { id: string; name: string };
 
@@ -227,7 +226,6 @@ const TOOL_KIND_GROUPS: {
   { id: "sheets", label: "Google Sheets", match: (tool) => tool.kind === "sheets" },
   { id: "docs", label: "Google Docs", match: (tool) => tool.kind === "docs" },
   { id: "bridge", label: "Bridges", match: (tool) => tool.kind === "bridge" },
-  { id: "other", label: "Other", match: (tool) => tool.kind === null },
 ];
 
 type ToolsShellProps = {
@@ -395,7 +393,6 @@ function NameFilter({ value, onChange }: { value: string; onChange: (value: stri
 const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconUser }[] = [
   { id: "users", label: "Users", icon: IconUser },
   { id: "groups", label: "Groups", icon: IconUsers },
-  { id: "invitations", label: "Invitations", icon: IconMail },
   { id: "agents", label: "Agents", icon: IconRobot },
   { id: "model", label: "Model", icon: IconCpu },
 ];

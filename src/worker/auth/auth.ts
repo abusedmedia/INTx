@@ -12,8 +12,7 @@ import {
   safeCompanionState,
 } from "./companion";
 import { randomToken } from "./crypto";
-import { acceptInvitation } from "../access/invitations-db";
-import { isInviteToken, safeInvitePath } from "../access/invitations";
+import { admitGoogleUser } from "../access/users-db";
 import { MCP_NEXT_COOKIE, safeAuthorizePath } from "../mcp/mcp-oauth";
 import { isToolRunRequest } from "../tools/tool-triggers";
 import { isWorkflowRunRequest } from "../workflows/paths";
@@ -21,7 +20,6 @@ import { isAgentRunRequest } from "../triggers/triggers";
 
 const SESSION_COOKIE = "intx_session";
 const OAUTH_STATE_COOKIE = "intx_oauth_state";
-const INVITE_COOKIE = "intx_invite";
 const SESSION_DAYS = 14;
 
 export type AuthedUser = {
@@ -162,19 +160,6 @@ export async function startGoogleLogin(c: Context<AppEnv>) {
     maxAge: 600,
   });
 
-  const invite = new URL(c.req.url).searchParams.get("invite");
-  if (invite && isInviteToken(invite)) {
-    setCookie(c, INVITE_COOKIE, invite, {
-      httpOnly: true,
-      secure: isSecure(c),
-      sameSite: "Lax",
-      path: "/",
-      maxAge: 60 * 60,
-    });
-  } else {
-    deleteCookie(c, INVITE_COOKIE, { path: "/" });
-  }
-
   const redirectUri = new URL("/auth/callback", c.req.url).toString();
   const params = new URLSearchParams({
     client_id: clientId,
@@ -266,25 +251,21 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
   }
 
   const email = profile.email.toLowerCase();
-  const name = profile.name ?? "";
-  const now = new Date().toISOString();
-  await c.env.DB.prepare(
-    `INSERT INTO users (id, email, name, created_at, last_login_at, last_access_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       email = excluded.email,
-       name = excluded.name,
-       last_login_at = excluded.last_login_at,
-       last_access_at = excluded.last_access_at`,
-  )
-    .bind(profile.sub, email, name, now, now, now)
-    .run();
+  const admitted = await admitGoogleUser(c.env, {
+    googleSub: profile.sub,
+    email,
+    googleName: profile.name ?? "",
+    admin: userIsAdmin(c.env, email),
+  });
+  if ("error" in admitted) {
+    return companionReturn(c, null, "not_allowed") ?? c.redirect("/?error=not_allowed");
+  }
 
   const sessionId = randomToken(32);
   await c.env.DB.prepare(
     "INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)",
   )
-    .bind(sessionId, profile.sub, sessionExpiryIso())
+    .bind(sessionId, admitted.id, sessionExpiryIso())
     .run();
 
   setCookie(c, SESSION_COOKIE, sessionId, {
@@ -295,21 +276,8 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
     maxAge: SESSION_DAYS * 24 * 60 * 60,
   });
 
-  const inviteToken = getCookie(c, INVITE_COOKIE);
-  deleteCookie(c, INVITE_COOKIE, { path: "/" });
   const mcpNext = safeAuthorizePath(getCookie(c, MCP_NEXT_COOKIE));
   deleteCookie(c, MCP_NEXT_COOKIE, { path: "/" });
-  if (inviteToken && isInviteToken(inviteToken)) {
-    const accepted = await acceptInvitation(c.env, profile.sub, email, inviteToken);
-    if ("error" in accepted) {
-      const handed = companionReturn(c, null, "invite_failed");
-      if (handed) return handed;
-      const back = new URL("/invite", c.req.url);
-      back.searchParams.set("token", inviteToken);
-      back.searchParams.set("error", accepted.error);
-      return c.redirect(`${back.pathname}${back.search}`);
-    }
-  }
 
   const companion = companionReturn(c, sessionId, null);
   if (companion) return companion;
@@ -323,10 +291,5 @@ export async function logout(c: Context<AppEnv>) {
     await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(sessionId).run();
   }
   deleteCookie(c, SESSION_COOKIE, { path: "/" });
-  const body = await c.req.parseBody().catch(() => ({}));
-  const next =
-    typeof body === "object" && body !== null && "next" in body && typeof body.next === "string"
-      ? safeInvitePath(body.next)
-      : null;
-  return c.redirect(next ?? "/");
+  return c.redirect("/");
 }

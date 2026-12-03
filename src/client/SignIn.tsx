@@ -67,10 +67,10 @@ export function SignIn() {
           <Stack gap="md">
             {brand}
             <Title order={1}>Agents on your Cloudflare account</Title>
-            <Text c="dimmed">Sign in with Google. Create agents in the sidebar and chat with each one.</Text>
+            <Text c="dimmed">Sign in with the Google account an admin added.</Text>
             {error ? (
               <Alert color="red" title="Sign-in failed">
-                {error}
+                {error === "not_allowed" ? "This Google account is not on the user list." : error}
               </Alert>
             ) : null}
             {extension.active ? (

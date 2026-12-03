@@ -97,7 +97,6 @@ import {
   readCompanyLogo,
   readCompanyName,
 } from "./settings/deployment";
-import { readGuestAccess, writeGuestAccess } from "./access/invitations-db";
 import {
   readAppModel,
   readLlmOffers,
@@ -1019,7 +1018,6 @@ function parseSettings(raw: string): unknown {
 app.get("/api/admin/settings", async (c) => {
   return c.json({
     admins: parseAdminEmails(c.env.ADMIN_EMAILS),
-    guestAccess: await readGuestAccess(c.env),
     llm: await readLlmPublic(c.env),
     appModel: await readAppModel(c.env),
     agentPrompt: await readStoredAgentPrompt(c.env),
@@ -1029,7 +1027,6 @@ app.get("/api/admin/settings", async (c) => {
 
 app.put("/api/admin/settings", async (c) => {
   const body = await c.req.json<{
-    guestAccess?: boolean;
     llm?: {
       provider?: string;
       model?: string;
@@ -1039,12 +1036,6 @@ app.put("/api/admin/settings", async (c) => {
     agentPrompt?: string;
     agentModel?: { provider?: string; model?: string };
   }>();
-  if (body.guestAccess !== undefined) {
-    if (typeof body.guestAccess !== "boolean") {
-      return c.json({ error: "Choose whether guest access is on." }, 400);
-    }
-    await writeGuestAccess(c.env, body.guestAccess);
-  }
   if (body.llm !== undefined) {
     const models = Array.isArray(body.llm.models)
       ? body.llm.models.flatMap((item): Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown }> => {
@@ -1092,7 +1083,6 @@ app.put("/api/admin/settings", async (c) => {
     if (error) return c.json({ error }, 400);
   }
   return c.json({
-    guestAccess: await readGuestAccess(c.env),
     llm: await readLlmPublic(c.env),
     appModel: await readAppModel(c.env),
     agentPrompt: await readStoredAgentPrompt(c.env),

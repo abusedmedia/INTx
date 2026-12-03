@@ -8,9 +8,10 @@ import {
   Modal,
   Stack,
   Text,
+  TextInput,
 } from "@mantine/core";
-import { IconPencil, IconTrash } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
+import { IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, messageOf } from "../api";
 
 type Person = {
@@ -18,6 +19,8 @@ type Person = {
   email: string;
   name: string;
   createdAt: string;
+  signedIn: boolean;
+  lastLoginAt: string;
 };
 
 type UserGroup = {
@@ -93,9 +96,9 @@ function UserEditor({ person, onClose }: { person: Person; onClose: () => void }
       </Stack>
       <Stack gap={2}>
         <Text size="sm" c="dimmed">
-          First sign-in
+          Sign-in
         </Text>
-        <Text size="sm">{signedInLabel(person.createdAt)}</Text>
+        <Text size="sm">{person.signedIn ? signedInLabel(person.lastLoginAt || person.createdAt) : "Not signed in yet"}</Text>
       </Stack>
       <Stack gap="xs">
         <Text fw={600}>Groups</Text>
@@ -137,11 +140,103 @@ function UserEditor({ person, onClose }: { person: Person; onClose: () => void }
   );
 }
 
+function AddUser({ onClose, onAdded }: { onClose: () => void; onAdded: (person: Person) => void }) {
+  const [groups, setGroups] = useState<UserGroup[]>([]);
+  const [groupIds, setGroupIds] = useState<string[]>([]);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ groups: { id: string; name: string }[] }>("/api/admin/groups")
+      .then((body) => {
+        if (!cancelled) setGroups(body.groups.map((group) => ({ ...group, member: false })));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(messageOf(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const body = await api<{ user: Person }>("/api/admin/users", {
+        method: "POST",
+        body: JSON.stringify({ name, email, groupIds }),
+      });
+      onAdded(body.user);
+      onClose();
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(event) => void save(event)}>
+      <Stack gap="md">
+        <TextInput label="Name" value={name} onChange={(event) => setName(event.currentTarget.value)} />
+        <TextInput label="Google email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} />
+        <Stack gap="xs">
+          <Text fw={600}>Groups</Text>
+          {loading ? <Loader size="sm" /> : null}
+          {!loading && groups.length === 0 ? (
+            <Text size="sm" c="dimmed">
+              Create a group first.
+            </Text>
+          ) : null}
+          {groups.map((group) => (
+            <Checkbox
+              key={group.id}
+              label={group.name}
+              checked={groupIds.includes(group.id)}
+              disabled={saving || loading}
+              onChange={(event) => {
+                const checked = event.currentTarget.checked;
+                setGroupIds((current) =>
+                  checked ? [...current, group.id] : current.filter((id) => id !== group.id),
+                );
+              }}
+            />
+          ))}
+        </Stack>
+        {error ? (
+          <Alert color="red" title="Could not add">
+            {error}
+          </Alert>
+        ) : null}
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={saving} disabled={loading || groups.length === 0}>
+            Add user
+          </Button>
+        </Group>
+      </Stack>
+    </form>
+  );
+}
+
 export function UsersPanel({ selfId }: { selfId: string }) {
   const [users, setUsers] = useState<Person[]>([]);
   const [loading, setLoading] = useState(true);
   const [removing, setRemoving] = useState<string | null>(null);
   const [editing, setEditing] = useState<Person | null>(null);
+  const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -168,13 +263,19 @@ export function UsersPanel({ selfId }: { selfId: string }) {
   return (
     <Stack gap="md">
       <Text c="dimmed" size="sm">
-        Google accounts that have signed in. Removing one deletes that account, its agents, its
+        People who may sign in with Google. Add a name, email, and groups before they sign in. A Google
+        account that is not on this list is refused. Removing one deletes that account, its agents, its
         apps, and its group memberships. The signed-in account stays.
       </Text>
+      <Group>
+        <Button leftSection={<IconPlus size={16} stroke={1.5} />} onClick={() => setAdding(true)}>
+          Add user
+        </Button>
+      </Group>
       {loading ? <Loader size="sm" /> : null}
       {!loading && users.length === 0 ? (
         <Text size="sm" c="dimmed">
-          No one has signed in.
+          No one is on the list.
         </Text>
       ) : null}
       {users.map((person) => {
@@ -188,6 +289,11 @@ export function UsersPanel({ selfId }: { selfId: string }) {
                   {person.email}
                 </Text>
               ) : null}
+              {person.signedIn ? null : (
+                <Text size="xs" c="dimmed">
+                  Not signed in yet
+                </Text>
+              )}
             </Stack>
             <Group gap={2} wrap="nowrap">
               <ActionIcon
@@ -220,6 +326,14 @@ export function UsersPanel({ selfId }: { selfId: string }) {
           {error}
         </Alert>
       ) : null}
+      <Modal opened={adding} onClose={() => setAdding(false)} title="Add user" size="md">
+        {adding ? (
+          <AddUser
+            onClose={() => setAdding(false)}
+            onAdded={(person) => setUsers((current) => [...current, person].sort((a, b) => a.email.localeCompare(b.email)))}
+          />
+        ) : null}
+      </Modal>
       <Modal opened={editing !== null} onClose={() => setEditing(null)} title="User" size="md">
         {editing ? <UserEditor key={editing.id} person={editing} onClose={() => setEditing(null)} /> : null}
       </Modal>
