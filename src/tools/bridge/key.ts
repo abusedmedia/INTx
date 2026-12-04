@@ -9,6 +9,7 @@ export const BRIDGE_SURFACES = [
   "App Activity",
   "Tool Activity",
   "App Source",
+  "Send Email",
 ] as const;
 
 /** Surfaces that need Activities section access (and a signed-in person). */

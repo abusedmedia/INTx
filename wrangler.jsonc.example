@@ -85,6 +85,8 @@
       "class_name": "JobWorkflow"
     }
   ],
+  // Send Email bridge. The From address must be on a domain onboarded to Email Sending.
+  "send_email": [{ "name": "EMAIL" }],
   "vars": {
     "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     // Mantine accent name: red, pink, grape, violet, indigo, blue, cyan, teal, green, lime, yellow, orange.
@@ -94,7 +96,9 @@
     // Browser title and header brand. Empty falls back to INTx.
     "COMPANY_NAME": "INTx",
     // Optional logo URL or asset path (for example /logo.svg). Empty shows the company name only.
-    "COMPANY_LOGO": ""
+    "COMPANY_LOGO": "",
+    // From address for the Send Email bridge. Empty until a domain is onboarded to Email Sending.
+    "EMAIL_FROM": ""
   }
   // Optional: add env.<name> for another install (own D1, Worker name, secrets).
   // Locally: CLOUDFLARE_ENV=<name> npm run dev, .dev.vars.<name>, and

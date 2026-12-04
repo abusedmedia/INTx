@@ -10,6 +10,7 @@ import { readOwnedAppActivity } from "../activities/app-accesses-db.ts";
 import { enabledToolKeys, readToolActivity } from "../activities/tool-runs-db.ts";
 import { userIsAdmin } from "../auth/auth.ts";
 import { readApp, readAppById, readAppFocus, type AppRecord } from "../apps/apps-db.ts";
+import { sendBridgeEmail } from "./bridge-email.ts";
 import { loadToolCatalog } from "./tools.ts";
 
 export { BRIDGE_PLUGIN_KEY };
@@ -142,6 +143,8 @@ export async function runBridgeTool(
     }
     return JSON.stringify({ tools: listed });
   }
+
+  if (surface === "Send Email") return sendBridgeEmail(env, args);
 
   if (surface === "App Source") {
     const appId = typeof args.appId === "string" ? args.appId.trim() : "";

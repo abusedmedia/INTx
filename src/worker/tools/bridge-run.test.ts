@@ -23,6 +23,7 @@ test("INTx Bridge is an instantiable template with activity and source surfaces"
     "App Activity",
     "Tool Activity",
     "App Source",
+    "Send Email",
   ]);
   const accepted = normalizeInstanceSettings(bridge, { surface: "Current User" }, "enable");
   assert.equal("error" in accepted, false);
@@ -42,6 +43,7 @@ test("activity and App Source surfaces need Activities", () => {
   assert.equal(bridgeNeedsActivities("App Source"), true);
   assert.equal(bridgeNeedsActivities("Apps"), false);
   assert.equal(bridgeNeedsActivities("Tools"), false);
+  assert.equal(bridgeNeedsActivities("Send Email"), false);
 });
 
 test("person surfaces need a signed-in person", async () => {

@@ -4,6 +4,7 @@ import {
   bridgeIdentity,
   isBridgeDefaultDescription,
   isBridgeDefaultName,
+  SEND_EMAIL_NOTICE,
 } from "../../tools/bridge/tool";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
@@ -153,6 +154,11 @@ export function InstanceSettings({
                   }}
                 />
               ))}
+              {values.surface === "Send Email" ? (
+                <Text size="xs" c="dimmed">
+                  {SEND_EMAIL_NOTICE} The From address is the EMAIL_FROM Worker var.
+                </Text>
+              ) : null}
               <Group justify="flex-end">
                 <Button loading={saving} disabled={locked || trimmed.length < 1 || !dirty} onClick={() => void save()}>
                   Save
