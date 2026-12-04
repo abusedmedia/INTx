@@ -156,7 +156,7 @@ export function InstanceSettings({
               ))}
               {values.surface === "Send Email" ? (
                 <Text size="xs" c="dimmed">
-                  {SEND_EMAIL_NOTICE} The From address is the EMAIL_FROM Worker var.
+                  {SEND_EMAIL_NOTICE}
                 </Text>
               ) : null}
               <Group justify="flex-end">

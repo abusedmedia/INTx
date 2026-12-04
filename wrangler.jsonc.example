@@ -85,7 +85,7 @@
       "class_name": "JobWorkflow"
     }
   ],
-  // Send Email bridge. The From address must be on a domain onboarded to Email Sending.
+  // Send Email bridge. EMAIL_FROM must be an address on a domain configured in Email Routing.
   "send_email": [{ "name": "EMAIL" }],
   "vars": {
     "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -97,7 +97,7 @@
     "COMPANY_NAME": "INTx",
     // Optional logo URL or asset path (for example /logo.svg). Empty shows the company name only.
     "COMPANY_LOGO": "",
-    // From address for the Send Email bridge. Empty until a domain is onboarded to Email Sending.
+    // From address for the Send Email bridge. An address on a domain configured in Email Routing.
     "EMAIL_FROM": ""
   }
   // Optional: add env.<name> for another install (own D1, Worker name, secrets).

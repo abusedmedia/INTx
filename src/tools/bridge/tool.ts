@@ -3,7 +3,7 @@ import { BRIDGE_ACTIVITIES_SURFACES, BRIDGE_PLUGIN_KEY, BRIDGE_SURFACES } from "
 
 /** Shown in Settings and in the model description for the Send Email surface. */
 export const SEND_EMAIL_NOTICE =
-  "On the Workers Free plan the recipient must be a verified destination address, which suits mail to admins and other people on the account. On Workers Paid the recipient can be any address: 3,000 emails a month are included, then $0.35 per 1,000. Mail to a verified destination address stays free on either plan.";
+  "The From address is EMAIL_FROM, and it must be an address on a domain configured in Email Routing. On the Workers Free plan each recipient must be a verified destination address. On Workers Paid a recipient can be any address: 3,000 emails a month are included, then $0.35 per 1,000. Mail to a verified destination address stays free on either plan.";
 
 export { BRIDGE_PLUGIN_KEY, BRIDGE_SURFACES, BRIDGE_ACTIVITIES_SURFACES };
 
@@ -11,7 +11,7 @@ const tool: ToolPlugin = {
   key: BRIDGE_PLUGIN_KEY,
   name: "INTx Bridge",
   description:
-    "Reads INTx platform data for this instance's surface, or sends one email. Surfaces cover the signed-in person, the agents, apps, or tools that person can open, activity for agents, apps, or tools, an app's source and settings, or Send Email. Agent Activity includes model, tokens, and cost when recorded. App Source returns one app's component source and settings. Send Email sends one message from the EMAIL_FROM address. On the Workers Free plan that recipient must be a verified destination address. On Workers Paid the recipient can be any address. Activity and App Source need the Activities section for that person. Use when the page or agent needs that list, identity, usage history, app source, or to send that message. On an agent schedule or API turn, person-scoped surfaces use the agent owner. A tool's own Schedule or API trigger has no person; person-scoped surfaces then return an error. Tools and Send Email still run. Send Email does not need a person.",
+    "Reads INTx platform data for this instance's surface, or sends one email. Surfaces cover the signed-in person, the agents, apps, or tools that person can open, activity for agents, apps, or tools, an app's source and settings, or Send Email. Agent Activity includes model, tokens, and cost when recorded. App Source returns one app's component source and settings. Send Email sends one message from EMAIL_FROM, an address on a domain configured in Email Routing. On the Workers Free plan each recipient must be a verified destination address. On Workers Paid the recipient can be any address. Activity and App Source need the Activities section for that person. Use when the page or agent needs that list, identity, usage history, app source, or to send that message. On an agent schedule or API turn, person-scoped surfaces use the agent owner. A tool's own Schedule or API trigger has no person; person-scoped surfaces then return an error. Tools and Send Email still run. Send Email does not need a person.",
   parameters: { type: "object", properties: {}, required: [] },
   settings: [
     {

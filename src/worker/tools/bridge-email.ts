@@ -9,7 +9,7 @@ export async function sendBridgeEmail(env: Env, args: Record<string, unknown>): 
   const from = emailAddress(env.EMAIL_FROM);
   if (!from) {
     return JSON.stringify({
-      error: "Set EMAIL_FROM to an address on a domain onboarded to Email Sending.",
+      error: "Set EMAIL_FROM to an address on a domain configured in Email Routing.",
     });
   }
   const to = emailAddress(args.to);
@@ -69,7 +69,7 @@ function emailFailure(error: unknown): string {
     code === "E_SENDER_DOMAIN_NOT_CONFIGURED" ||
     code === "E_EMAIL_SENDING_NOT_READY"
   ) {
-    return "Onboard the sender domain to Email Sending, then set EMAIL_FROM to an address on that domain.";
+    return "EMAIL_FROM must be an address on a domain configured in Email Routing.";
   }
   if (code === "E_SENDER_NOT_VERIFIED") return "EMAIL_FROM is not allowed by the email binding.";
   if (code === "E_DAILY_LIMIT_EXCEEDED") {
