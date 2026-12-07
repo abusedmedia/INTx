@@ -1057,9 +1057,19 @@ export function ActivitiesPage({
   const tools = toolCatalog?.tools ?? [];
   const workflows = workflowCatalog?.workflows ?? [];
   const listLoaded =
-    kind === "agents" ? loaded : kind === "apps" ? loadedApps : kind === "tools" ? loadedTools : loadedWorkflows;
-  const listItems =
     kind === "agents"
+      ? loaded
+      : kind === "apps"
+        ? loadedApps
+        : kind === "workflows"
+          ? loadedWorkflows
+          : kind === "tools"
+            ? loadedTools
+            : true;
+  const listItems =
+    kind === "models"
+      ? []
+      : kind === "agents"
       ? agents.map((agent) => ({
           id: agent.id,
           name: agent.name,
@@ -1085,16 +1095,8 @@ export function ActivitiesPage({
               .join(" · "),
             running: false,
           }))
-        : kind === "tools"
-          ? tools.map((tool) => ({
-              id: tool.key,
-              name: tool.name,
-              description: [`${tool.calls} calls`, tool.errors ? `${tool.errors} failed` : "", relativeTime(tool.lastAt, now)]
-                .filter(Boolean)
-                .join(" · "),
-              running: false,
-            }))
-          : workflows.map((workflow) => ({
+        : kind === "workflows"
+          ? workflows.map((workflow) => ({
               id: workflow.id,
               name: workflow.name,
               description: [
@@ -1106,14 +1108,32 @@ export function ActivitiesPage({
                 .filter(Boolean)
                 .join(" · "),
               running: workflow.running,
+            }))
+          : tools.map((tool) => ({
+              id: tool.key,
+              name: tool.name,
+              description: [`${tool.calls} calls`, tool.errors ? `${tool.errors} failed` : "", relativeTime(tool.lastAt, now)]
+                .filter(Boolean)
+                .join(" · "),
+              running: false,
             }));
   const selectedId =
-    kind === "agents" ? selectedAgentId : kind === "apps" ? selectedAppId : kind === "tools" ? selectedToolKey : selectedWorkflowId;
+    kind === "agents"
+      ? selectedAgentId
+      : kind === "apps"
+        ? selectedAppId
+        : kind === "workflows"
+          ? selectedWorkflowId
+          : kind === "tools"
+            ? selectedToolKey
+            : null;
   const agentDetail = detail?.agent.id === selectedAgentId ? detail : null;
   const selectedRun = agentDetail?.runs.find((run) => run.id === selectedRunId) ?? null;
   const activeAsideTab = selectedRun ? asideTab : "details";
   const emptyLabel =
-    kind === "apps"
+    kind === "models"
+      ? "Model activity is not available yet."
+      : kind === "apps"
       ? apps.length === 0
         ? "No app opens yet."
         : "No apps match this owner."
@@ -1170,7 +1190,11 @@ export function ActivitiesPage({
         setAsideOpen(true);
       }}
     >
-      {kind === "workflows" ? (
+      {kind === "models" ? (
+        <Box className="intx-page intx-page--empty">
+          <EmptyBody picture="agent" sentence="Model activity is not available yet." />
+        </Box>
+      ) : kind === "workflows" ? (
         <WorkflowActivity
           loaded={listLoaded}
           error={error}

@@ -142,7 +142,7 @@ export function readAuthorizationServer(value: unknown, issuer: string): AuthSer
   if (!stated || !expected || stated !== expected) return { error: "The sign-in server did not describe itself." };
   const methods = record.code_challenge_methods_supported;
   if (!Array.isArray(methods) || !methods.includes("S256")) return { error: "This server does not support PKCE." };
-  const authorizationEndpoint = endpointOn(record.authorization_endpoint, stated);
+  const authorizationEndpoint = signInEndpoint(record.authorization_endpoint);
   const tokenEndpoint = endpointOn(record.token_endpoint, stated);
   if (!authorizationEndpoint || !tokenEndpoint) return { error: "The sign-in server did not describe itself." };
   const registration =
@@ -165,7 +165,16 @@ export function clientRegistrationPlan(
   if (origin.startsWith("https://") && server.clientIdMetadata) return "metadata";
   if (server.registrationEndpoint) return "dynamic";
   if (server.clientIdMetadata) return "metadata";
-  return { error: "This server does not offer a client registration." };
+  return {
+    error:
+      "This server does not register clients automatically. Enter an OAuth client ID in Settings and register this deployment's callback URL on the server.",
+  };
+}
+
+export function readOauthClientId(value: unknown): string {
+  const id = typeof value === "string" ? value.trim() : "";
+  if (!id || id.length > 512 || /[\s\u0000-\u001f\u007f]/.test(id)) return "";
+  return id;
 }
 
 export function oauthScope(
@@ -232,12 +241,28 @@ export function readToken(
   if (type.toLowerCase() !== "bearer") return { error: "The authorization server refused the sign-in." };
   const accessToken = cleanToken(record.access_token);
   if (!accessToken) return { error: "The authorization server refused the sign-in." };
-  if (record.refresh_token !== undefined) {
-    const refreshToken = cleanToken(record.refresh_token);
-    if (!refreshToken) return { error: "The authorization server refused the sign-in." };
-    return { accessToken, refreshToken, expiresIn: expiresIn(record.expires_in) };
+  const refreshToken = cleanToken(record.refresh_token);
+  return { accessToken, refreshToken: refreshToken ?? "", expiresIn: expiresIn(record.expires_in) };
+}
+
+export function oauthTokenErrorMessage(value: unknown, status: number): string {
+  const record = objectOf(value);
+  if (record) {
+    const code = typeof record.error === "string" ? record.error.trim() : "";
+    const desc = typeof record.error_description === "string" ? sanitizeOauthDetail(record.error_description) : "";
+    if (code && desc) return `The authorization server returned ${code}: ${desc}`;
+    if (desc) return desc;
+    if (code) return `The authorization server returned ${code}.`;
   }
-  return { accessToken, refreshToken: "", expiresIn: expiresIn(record.expires_in) };
+  if (status === 400 || status === 401 || status === 403) return "The authorization server refused the sign-in.";
+  return `The authorization server returned ${status}.`;
+}
+
+export function sanitizeOauthDetail(value: string): string {
+  const trimmed = value.trim().replace(/[\r\n\t]+/g, " ");
+  if (!trimmed || trimmed.length > 240) return trimmed.slice(0, 240);
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return "";
+  return trimmed;
 }
 
 export function authorizationRequest(input: {
@@ -271,10 +296,16 @@ export async function createPkce(): Promise<{ verifier: string; challenge: strin
   return { verifier, challenge: base64Url(new Uint8Array(digest)) };
 }
 
-export function toolsReturnPath(toolKey: string | null, result: "ok" | keyof typeof OAUTH_RETURN): string {
+export function toolsReturnPath(
+  toolKey: string | null,
+  result: "ok" | keyof typeof OAUTH_RETURN,
+  detail?: string,
+): string {
   const params = new URLSearchParams();
   if (toolKey && TOOL_KEY.test(toolKey)) params.set("t", toolKey);
   if (result !== "ok") params.set("oauth", result);
+  const note = sanitizeOauthDetail(detail ?? "");
+  if (note) params.set("oauth_detail", note);
   const query = params.toString();
   return query ? `/tools?${query}` : "/tools";
 }
@@ -285,6 +316,18 @@ export function safeBrowserUrl(value: string): string | null {
   const url = new URL(parsed);
   if (url.hash) return null;
   return url.href;
+}
+
+function signInEndpoint(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const parsed = parseRequestUrl(value);
+  if (!parsed) return null;
+  const url = new URL(parsed);
+  if (url.hash || url.username || url.password) return null;
+  if (url.protocol === "https:") return url.href;
+  if (url.protocol !== "http:") return null;
+  if (url.hostname === "localhost" || url.hostname === "127.0.0.1") return url.href;
+  return null;
 }
 
 function endpointOn(value: unknown, issuer: string): string | null {

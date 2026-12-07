@@ -4,9 +4,12 @@ import {
   completeWorkflowJob,
   executeWorkflowStep,
   finishForeachStep,
+  finishSleepStep,
+  prepareSleepStep,
 } from "./execute.ts";
 import {
   isForeachStep,
+  isSleepStep,
   mapTemplate,
   resolveForeachItems,
   type WorkflowStepDef,
@@ -58,6 +61,25 @@ export class JobWorkflow extends WorkflowEntrypoint<Env, JobPayload> {
           return;
         }
         outputs[def.id] = foreachResult.output;
+        continue;
+      }
+
+      if (isSleepStep(def)) {
+        const slept = await runSleep(this.env, step, loaded.jobId, def, outputs);
+        if (!slept.ok) {
+          await step.do(`fail-${def.id}`, async () => {
+            const latest = await readJob(this.env, loaded.jobId);
+            await completeWorkflowJob(this.env, loaded.jobId, {
+              status: "error",
+              output: null,
+              error: slept.error,
+              steps: stepStates(latest?.steps, defs),
+            });
+            return slept.error;
+          });
+          return;
+        }
+        outputs[def.id] = slept.output;
         continue;
       }
 
@@ -156,6 +178,19 @@ async function runForeach(
     const item = itemsResult.items[index];
     const childOutputs: Record<string, unknown> = {};
     for (const child of children) {
+      if (isSleepStep(child)) {
+        const slept = await runSleep(env, step, jobId, child, { ...prior, ...childOutputs }, { item, index });
+        if (!slept.ok) {
+          await finishForeachStep(env, jobId, def.id, {
+            ok: false,
+            error: slept.error,
+            output: { items: iterations, failedIndex: index },
+          });
+          return { ok: false, error: slept.error };
+        }
+        childOutputs[child.id] = slept.output;
+        continue;
+      }
       let packedResult = "";
       try {
         packedResult = await step.do(
@@ -221,9 +256,43 @@ function packStep(item: JobStepState | LoadedStep): LoadedStep {
     ...(typeof item.foreachItems === "string"
       ? { foreachItems: item.foreachItems, foreachSteps: item.foreachSteps ?? [] }
       : {}),
+    ...(typeof item.sleepMs === "string" ? { sleepMs: item.sleepMs } : {}),
     args: item.args,
     retries: item.retries,
   };
+}
+
+async function runSleep(
+  env: Env,
+  step: WorkflowStep,
+  jobId: string,
+  def: LoadedStep,
+  prior: Record<string, unknown>,
+  loop?: { item: unknown; index: number },
+): Promise<{ ok: true; output: { sleptMs: number } } | { ok: false; error: string }> {
+  const label = loop !== undefined ? `sleep-${def.id}-${loop.index}` : `sleep-${def.id}`;
+  const begunPacked = await step.do(`${label}-begin`, async () => {
+    const current = await readJob(env, jobId);
+    if (!current) return JSON.stringify({ ok: false, error: "Job not found." });
+    const prep = await prepareSleepStep(env, current, def, prior, loop);
+    if (!prep.ok) return JSON.stringify({ ok: false, error: prep.error });
+    return JSON.stringify({ ok: true, ms: prep.ms, steps: prep.steps });
+  });
+  let begun: { ok: boolean; error?: string; ms?: number; steps?: JobStepState[] };
+  try {
+    begun = JSON.parse(begunPacked) as typeof begun;
+  } catch {
+    return { ok: false, error: "Sleep failed." };
+  }
+  if (!begun.ok || typeof begun.ms !== "number") {
+    return { ok: false, error: begun.error ?? "Sleep failed." };
+  }
+  await step.sleep(`${label}-wait`, begun.ms);
+  await step.do(`${label}-done`, async () => {
+    await finishSleepStep(env, jobId, def.id, begun.ms!, !loop, begun.steps ?? []);
+    return "done";
+  });
+  return { ok: true, output: { sleptMs: begun.ms } };
 }
 
 function unpackJob(packed: string): LoadedJob | null {

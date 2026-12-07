@@ -407,6 +407,7 @@ function isStepDef(value: unknown): value is WorkflowStepDef {
   if (typeof step.foreachItems === "string") {
     return Array.isArray(step.foreachSteps);
   }
+  if (typeof step.sleepMs === "string" && step.sleepMs) return true;
   if (typeof step.workflowId === "string" && step.workflowId) return true;
   if (typeof step.agentId === "string" && step.agentId) {
     return typeof step.toolKey === "string" && (step.callName === undefined || typeof step.callName === "string");

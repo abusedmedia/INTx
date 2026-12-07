@@ -19,13 +19,14 @@ import {
   readAuthorizationServer,
   readProtectedResource,
   readRegistration,
+  oauthTokenErrorMessage,
   readToken,
   toolsReturnPath,
   type AuthServer,
   type McpOauthState,
   type ProtectedResource,
 } from "../../tools/mcp/oauth.ts";
-import { mcpAuth } from "../../tools/mcp/settings.ts";
+import { mcpAuth, mcpOauthClientId, mcpOauthClientSecret } from "../../tools/mcp/settings.ts";
 import type { ToolSettingValue } from "../../tools/types.ts";
 import { readToolInstance } from "./tool-instances-db.ts";
 
@@ -91,12 +92,19 @@ export async function beginMcpOauth(
   const discovered = await discoverSignIn(loaded.url);
   if ("error" in discovered) return discovered;
   const client = mcpClientDocument(origin);
-  const plan = clientRegistrationPlan(origin, discovered.server);
-  if (typeof plan !== "string") return plan;
-  const registered =
-    plan === "dynamic"
-      ? await registerDynamicClient(discovered.server, client.redirectUri)
-      : { clientId: client.url, clientSecret: "" };
+  const manualClientId = mcpOauthClientId(env, loaded.oauthClientId);
+  if (loaded.oauthClientId.trim() && !manualClientId) {
+    return { error: "The OAuth client ID secret is not set on the Worker." };
+  }
+  const registered = manualClientId
+    ? { clientId: manualClientId, clientSecret: mcpOauthClientSecret(env, loaded.oauthClientSecret) }
+  :
+      await (async () => {
+        const plan = clientRegistrationPlan(origin, discovered.server);
+        if (typeof plan !== "string") return plan;
+        if (plan === "dynamic") return registerDynamicClient(discovered.server, client.redirectUri);
+        return { clientId: client.url, clientSecret: "" };
+      })();
   if ("error" in registered) return registered;
   const pkce = await createPkce();
   const state = randomToken(32);
@@ -228,7 +236,7 @@ async function finishMcpOauth(c: Context<AppEnv>): Promise<Response> {
   if (oauthError) return leave(c, toolsReturnPath(row.tool_key, oauthError === "access_denied" ? "denied" : "failed"));
   const code = url.searchParams.get("code")?.trim() ?? "";
   if (!code || code.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(code)) {
-    return leave(c, toolsReturnPath(row.tool_key, "failed"));
+    return leave(c, toolsReturnPath(row.tool_key, "failed", "The authorization server did not return a code."));
   }
   const user = await getSessionUser(c);
   if (!user || user.id !== row.user_id) return leave(c, toolsReturnPath(row.tool_key, "state"));
@@ -237,23 +245,31 @@ async function finishMcpOauth(c: Context<AppEnv>): Promise<Response> {
   if (!editing.includes("tools")) return leave(c, toolsReturnPath(row.tool_key, "editing"));
   const loaded = await loadMcpInstance(c.env, row.tool_key);
   if ("error" in loaded || loaded.token || canonicalUrl(loaded.url) !== row.resource) {
-    return leave(c, toolsReturnPath(row.tool_key, "failed"));
+    return leave(c, toolsReturnPath(row.tool_key, "failed", "The MCP tool changed during sign-in."));
   }
   const verifier = await openSeal(c.env, row.verifier);
   const secret = await openSeal(c.env, row.client_secret);
-  if (verifier === null || secret === null || !verifier) return leave(c, toolsReturnPath(row.tool_key, "failed"));
-  const token = await requestToken(row.token_endpoint, {
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: row.redirect_uri,
-    client_id: row.client_id,
-    code_verifier: verifier,
-    resource: row.resource,
-    ...(secret ? { client_secret: secret } : {}),
-  });
-  if ("error" in token) return leave(c, toolsReturnPath(row.tool_key, "failed"));
-  const saved = await writeGrant(c.env, row, secret, token);
-  if ("error" in saved) return leave(c, toolsReturnPath(row.tool_key, "failed"));
+  if (verifier === null || !verifier) {
+    return leave(c, toolsReturnPath(row.tool_key, "failed", "The saved sign-in could not be read."));
+  }
+  if (row.client_secret && secret === null) {
+    return leave(c, toolsReturnPath(row.tool_key, "failed", "The OAuth client secret could not be read."));
+  }
+  const clientSecret = secret ?? "";
+  const token = await requestToken(
+    row.token_endpoint,
+    {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: row.redirect_uri,
+      client_id: row.client_id,
+      code_verifier: verifier,
+    },
+    clientSecret,
+  );
+  if ("error" in token) return leave(c, toolsReturnPath(row.tool_key, "failed", token.error));
+  const saved = await writeGrant(c.env, row, clientSecret, token);
+  if ("error" in saved) return leave(c, toolsReturnPath(row.tool_key, "failed", saved.error));
   return leave(c, toolsReturnPath(row.tool_key, "ok"));
 }
 
@@ -274,13 +290,15 @@ async function usableAccess(
 ): Promise<{ token: string } | { error: string }> {
   if (!force && grant.access && fresh(grant.access_expires_at)) return { token: grant.access };
   if (!grant.refresh) return { error: MCP_RECONNECT };
-  const token = await requestToken(grant.token_endpoint, {
-    grant_type: "refresh_token",
-    refresh_token: grant.refresh,
-    client_id: grant.client_id,
-    resource: grant.resource,
-    ...(grant.secret ? { client_secret: grant.secret } : {}),
-  });
+  const token = await requestToken(
+    grant.token_endpoint,
+    {
+      grant_type: "refresh_token",
+      refresh_token: grant.refresh,
+      client_id: grant.client_id,
+    },
+    grant.secret,
+  );
   if ("error" in token) return { error: MCP_RECONNECT };
   const saved = await writeGrant(
     env,
@@ -380,14 +398,26 @@ async function registerDynamicClient(
 async function requestToken(
   endpoint: string,
   fields: Record<string, string>,
+  clientSecret = "",
 ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number } | { error: string }> {
   const body = new URLSearchParams();
-  for (const [key, value] of Object.entries(fields)) body.set(key, value);
+  const clientId = fields.client_id ?? "";
+  for (const [key, value] of Object.entries(fields)) {
+    if (clientSecret && key === "client_secret") continue;
+    body.set(key, value);
+  }
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "Content-Type": "application/x-www-form-urlencoded",
+  };
+  if (clientSecret && clientId) {
+    headers.Authorization = basicAuthHeader(clientId, clientSecret);
+  }
   let response: Response;
   try {
     response = await fetch(endpoint, {
       method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      headers,
       body,
       redirect: "manual",
       cache: "no-store",
@@ -401,14 +431,25 @@ async function requestToken(
     return { error: "The server redirected." };
   }
   const text = await limitedText(response);
-  if (text === null || !response.ok) return { error: "The authorization server refused the sign-in." };
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return { error: "The authorization server refused the sign-in." };
+  if (text === null) return { error: "The authorization server refused the sign-in." };
+  let json: unknown = null;
+  if (text.trim()) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      if (!response.ok) return { error: "The authorization server refused the sign-in." };
+    }
   }
+  if (!response.ok) return { error: oauthTokenErrorMessage(json, response.status) };
+  if (!json) return { error: "The authorization server refused the sign-in." };
   return readToken(json);
+}
+
+function basicAuthHeader(clientId: string, clientSecret: string): string {
+  const bytes = new TextEncoder().encode(`${clientId}:${clientSecret}`);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `Basic ${btoa(binary)}`;
 }
 
 async function probeServer(serverUrl: string): Promise<{ authenticate: string | null } | { error: string }> {
@@ -532,7 +573,9 @@ async function readGrant(
 async function loadMcpInstance(
   env: Env,
   toolKey: string,
-): Promise<{ url: string; token: string } | { error: string }> {
+): Promise<
+  { url: string; token: string; oauthClientId: string; oauthClientSecret: string } | { error: string }
+> {
   const instance = await readToolInstance(env, toolKey);
   if (!instance) return { error: "That tool is not on this deployment." };
   if (instance.pluginKey !== MCP_PLUGIN_KEY) return { error: "That tool is not an MCP server." };
@@ -542,10 +585,15 @@ async function loadMcpInstance(
   } catch {
     return { error: "Enter the server URL." };
   }
-  const record = parsed && typeof parsed === "object" ? (parsed as { url?: unknown; token?: unknown }) : {};
+  const record =
+    parsed && typeof parsed === "object"
+      ? (parsed as { url?: unknown; token?: unknown; oauth_client_id?: unknown; oauth_client_secret?: unknown })
+      : {};
   return {
     url: typeof record.url === "string" ? record.url.trim() : "",
     token: typeof record.token === "string" ? record.token.trim() : "",
+    oauthClientId: typeof record.oauth_client_id === "string" ? record.oauth_client_id : "",
+    oauthClientSecret: typeof record.oauth_client_secret === "string" ? record.oauth_client_secret.trim() : "",
   };
 }
 

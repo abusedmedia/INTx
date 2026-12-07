@@ -37,11 +37,12 @@ type User = { email: string; name: string };
 type StepDraft = {
   id: string;
   name: string;
-  kind: "call" | "foreach";
+  kind: "call" | "foreach" | "sleep";
   toolKey: string;
   agentId: string;
   callName: string;
   workflowId: string;
+  sleepMs: string;
   args: string;
   retries: number;
   foreachItems: string;
@@ -55,6 +56,7 @@ type WorkflowStep = {
   agentId?: string;
   callName?: string;
   workflowId?: string;
+  sleepMs?: string;
   foreachItems?: string;
   foreachSteps?: WorkflowStep[];
   args: unknown;
@@ -236,11 +238,14 @@ function applyStepTarget(
 }
 
 function stepLabel(
-  step: Pick<WorkflowStep, "toolKey" | "agentId" | "callName" | "workflowId" | "foreachItems" | "foreachSteps">,
+  step: Pick<WorkflowStep, "toolKey" | "agentId" | "callName" | "workflowId" | "sleepMs" | "foreachItems" | "foreachSteps">,
   tools: ToolChoice[],
   databaseCalls: DatabaseChoice[],
   workflows: WorkflowRecord[],
 ): string {
+  if (typeof step.sleepMs === "string" && !step.foreachItems) {
+    return `sleep · ${step.sleepMs}`;
+  }
   if (typeof step.foreachItems === "string") {
     const count = step.foreachSteps?.length ?? 0;
     return `for each · ${count} step${count === 1 ? "" : "s"}`;
@@ -280,6 +285,24 @@ function emptyCallDraft(name: string, tools: ToolChoice[], databaseCalls: Databa
     ...target,
     args: "{}",
     retries: 1,
+    sleepMs: "",
+    foreachItems: "",
+    foreachSteps: [],
+  };
+}
+
+function emptySleepDraft(name: string): StepDraft {
+  return {
+    id: newStepId(),
+    name,
+    kind: "sleep",
+    toolKey: "",
+    agentId: "",
+    callName: "",
+    workflowId: "",
+    sleepMs: "1000",
+    args: "{}",
+    retries: 0,
     foreachItems: "",
     foreachSteps: [],
   };
@@ -295,10 +318,27 @@ function draftFromStep(step: WorkflowStep): StepDraft {
       agentId: "",
       callName: "",
       workflowId: "",
+      sleepMs: "",
       args: "{}",
       retries: 0,
       foreachItems: step.foreachItems,
       foreachSteps: (step.foreachSteps ?? []).map(draftFromStep),
+    };
+  }
+  if (typeof step.sleepMs === "string") {
+    return {
+      id: step.id,
+      name: step.name,
+      kind: "sleep",
+      toolKey: "",
+      agentId: "",
+      callName: "",
+      workflowId: "",
+      sleepMs: step.sleepMs,
+      args: "{}",
+      retries: 0,
+      foreachItems: "",
+      foreachSteps: [],
     };
   }
   return {
@@ -311,6 +351,7 @@ function draftFromStep(step: WorkflowStep): StepDraft {
     workflowId: step.workflowId ?? "",
     args: JSON.stringify(step.args ?? {}, null, 2),
     retries: step.retries,
+    sleepMs: "",
     foreachItems: "",
     foreachSteps: [],
   };
@@ -321,6 +362,16 @@ function draftsFrom(workflow: WorkflowRecord): StepDraft[] {
 }
 
 function payloadFromDraft(step: StepDraft): Record<string, unknown> {
+  if (step.kind === "sleep") {
+    return {
+      id: step.id,
+      name: step.name.trim() || "Sleep",
+      toolKey: "",
+      sleepMs: step.sleepMs.trim(),
+      args: {},
+      retries: 0,
+    };
+  }
   if (step.kind === "foreach") {
     return {
       id: step.id,
@@ -811,7 +862,7 @@ export function WorkflowsPage({
             picture="agent"
             sentence={
               loaded
-                ? "A workflow runs tools, agent database calls, workflows, and for-each blocks in order, as a job you can check."
+                ? "A workflow runs tools, agent database calls, workflows, sleep steps, and for-each blocks in order, as a job you can check."
                 : "Loading workflows."
             }
           />
@@ -923,7 +974,7 @@ export function WorkflowsPage({
                   </Text>
                 ) : null}
                 <Text size="sm" c="dimmed">
-                  Each step is a tool, a database call, a workflow, or a for each. Arguments can use {"{{input.field}}"} and{" "}
+                  Each step is a tool, a database call, a workflow, a sleep, or a for each. Arguments can use {"{{input.field}}"} and{" "}
                   {"{{steps.stepId.field}}"}. Inside for each, use {"{{item}}"}, {"{{item.field}}"}, and {"{{index}}"}.
                 </Text>
                 {steps.length === 0 ? <Text size="sm">No steps yet.</Text> : null}
@@ -972,6 +1023,7 @@ export function WorkflowsPage({
                           agentId: "",
                           callName: "",
                           workflowId: "",
+                          sleepMs: "",
                           args: "{}",
                           retries: 0,
                           foreachItems: "{{steps.list}}",
@@ -982,6 +1034,17 @@ export function WorkflowsPage({
                       }}
                     >
                       Add for each
+                    </Button>
+                    <Button
+                      variant="default"
+                      leftSection={<IconPlus size={16} />}
+                      onClick={() => {
+                        const draft = emptySleepDraft(`Sleep ${steps.length + 1}`);
+                        setFreshId(draft.id);
+                        setSteps((current) => [...current, draft]);
+                      }}
+                    >
+                      Add sleep
                     </Button>
                   </Group>
                 ) : null}
@@ -1050,7 +1113,8 @@ function StepEditor({
   useEffect(() => {
     if (testing || run?.status === "error") setOpen(true);
   }, [testing, run?.status]);
-  const title = step.name.trim() || (step.kind === "foreach" ? "For each" : "Step");
+  const title =
+    step.name.trim() || (step.kind === "foreach" ? "For each" : step.kind === "sleep" ? "Sleep" : "Step");
   const statusColor = run?.status === "error" ? "red" : run?.status === "done" ? "green" : run?.status === "running" ? "blue" : "gray";
   return (
     <Paper withBorder radius="md" p="xs" ml={nested ? "sm" : 0}>
@@ -1146,6 +1210,22 @@ function StepEditor({
                   >
                     Add step inside
                   </Button>
+                  <Button
+                    variant="default"
+                    size="xs"
+                    leftSection={<IconPlus size={14} />}
+                    onClick={() =>
+                      onChange({
+                        ...step,
+                        foreachSteps: [
+                          ...step.foreachSteps,
+                          emptySleepDraft(`Sleep ${step.foreachSteps.length + 1}`),
+                        ],
+                      })
+                    }
+                  >
+                    Add sleep inside
+                  </Button>
                 </Group>
               ) : null}
               <Group justify="space-between">
@@ -1157,6 +1237,35 @@ function StepEditor({
                   <span />
                 )}
                 <Button variant="default" loading={testing} onClick={() => onTest(step)}>
+                  Test step
+                </Button>
+              </Group>
+              <StepResult run={run} path={`workflow-step://${step.id}/output.json`} />
+            </>
+          ) : step.kind === "sleep" ? (
+            <>
+              <TextInput
+                label="Milliseconds"
+                description={
+                  nested
+                    ? "Whole number or template, for example 2000 or {{input.delayMs}}. Test is capped at 30 seconds."
+                    : "Whole number or template, for example 2000 or {{input.delayMs}}. Test is capped at 30 seconds. Step id " +
+                      step.id
+                }
+                value={step.sleepMs}
+                disabled={!editing}
+                onChange={(event) => onChange({ ...step, sleepMs: event.currentTarget.value })}
+                styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+              />
+              <Group justify="space-between">
+                {editing ? (
+                  <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={onRemove}>
+                    Delete
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <Button variant="default" loading={testing} onClick={() => onTest(step, nested ? { item: itemText, index: itemIndex } : undefined)}>
                   Test step
                 </Button>
               </Group>

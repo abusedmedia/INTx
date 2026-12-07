@@ -138,13 +138,17 @@ export function ToolsPage({
       appliedOauth.current = true;
       return;
     }
-    if (oauth && OAUTH_RETURN[oauth]) setOauthNote(OAUTH_RETURN[oauth]);
+    if (oauth && OAUTH_RETURN[oauth]) {
+      const detail = params.get("oauth_detail")?.trim() ?? "";
+      setOauthNote(detail ? `${OAUTH_RETURN[oauth]} ${detail}` : OAUTH_RETURN[oauth]);
+    }
     if (tool && /^[a-z][a-z0-9_]{0,63}$/.test(tool) && tools.some((item) => item.key === tool)) {
       setSelectedKey(tool);
     }
     appliedOauth.current = true;
     updateAppSearch("/tools", (url) => {
       url.searchParams.delete("oauth");
+      url.searchParams.delete("oauth_detail");
       url.searchParams.delete("t");
     });
   }, [loaded, tools]);

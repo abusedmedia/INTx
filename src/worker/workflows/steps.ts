@@ -8,6 +8,10 @@ export const MAX_WORKFLOW_DESCRIPTION = 2000;
 export const MAX_STEP_JSON = 8000;
 export const MAX_JOB_JSON = 100_000;
 export const MAX_STEP_RETRIES = 5;
+/** Longest sleep a job step may wait. */
+export const MAX_SLEEP_MS = 86_400_000;
+/** Longest sleep when testing one step from the page. */
+export const MAX_PREVIEW_SLEEP_MS = 30_000;
 /** A call chain can include this many workflows, counting the one that is running. */
 export const MAX_WORKFLOW_NEST_DEPTH = 3;
 
@@ -34,6 +38,8 @@ export type WorkflowStepDef = {
   foreachItems?: string;
   /** Leaf steps inside a for-each. Not nested further. */
   foreachSteps?: WorkflowStepDef[];
+  /** Template that resolves to milliseconds. When set, the step waits and returns { sleptMs }. */
+  sleepMs?: string;
   args: unknown;
   retries: number;
 };
@@ -66,6 +72,41 @@ export function newStepId(): string {
 
 export function isForeachStep(step: Pick<WorkflowStepDef, "foreachItems">): boolean {
   return typeof step.foreachItems === "string";
+}
+
+export function isSleepStep(step: Pick<WorkflowStepDef, "sleepMs" | "foreachItems">): boolean {
+  return typeof step.sleepMs === "string" && !isForeachStep(step);
+}
+
+/** Resolve a sleep template to milliseconds, or an error. */
+export function resolveSleepMs(
+  sleepMs: string,
+  context: StepContext,
+  capMs = MAX_SLEEP_MS,
+): { ms: number } | { error: string } {
+  const mapped = mapTemplate(sleepMs.trim(), context);
+  let ms: number;
+  if (typeof mapped === "number" && Number.isFinite(mapped)) {
+    ms = mapped;
+  } else if (typeof mapped === "string" && mapped.trim() !== "") {
+    const parsed = Number(mapped);
+    if (!Number.isFinite(parsed)) return { error: "Sleep needs a number of milliseconds." };
+    ms = parsed;
+  } else {
+    return { error: "Sleep needs a number of milliseconds." };
+  }
+  if (!Number.isInteger(ms) || ms < 0) {
+    return { error: "Sleep needs a whole number of milliseconds at or above zero." };
+  }
+  if (ms > capMs) {
+    return {
+      error:
+        capMs < MAX_SLEEP_MS
+          ? `Sleep is capped at ${capMs} ms when testing.`
+          : `Sleep can last at most ${capMs} ms.`,
+    };
+  }
+  return { ms };
 }
 
 export function findWorkflowStep(steps: readonly WorkflowStepDef[], id: string): WorkflowStepDef | null {
@@ -342,7 +383,7 @@ function readStep(
   seen: Set<string>,
 ): WorkflowStepDef | { error: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return { error: "Each step needs an enabled tool, a database call, a workflow, or a for each." };
+    return { error: "Each step needs an enabled tool, a database call, a workflow, a sleep, or a for each." };
   }
   const body = value as Record<string, unknown>;
   const id = typeof body.id === "string" && STEP_ID.test(body.id) ? body.id : newStepId();
@@ -354,10 +395,26 @@ function readStep(
   const hasForeach =
     body.foreachItems !== undefined || (Array.isArray(body.foreachSteps) && body.foreachSteps.length > 0);
   const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
+  const toolKey = typeof body.toolKey === "string" ? body.toolKey.trim() : "";
+  const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
+  const callName = typeof body.callName === "string" ? body.callName.trim() : "";
   if (hasForeach) {
     if (!allowForeach) return { error: "For each cannot nest another for each." };
     if (workflowId) return { error: "A for each step does not name a workflow." };
     return readForeachStep(body, id, name, seen);
+  }
+
+  const sleepMs = readSleepMs(body.sleepMs);
+  if (sleepMs) {
+    if (toolKey) return { error: "A sleep step does not name a tool." };
+    if (agentId || callName) return { error: "A sleep step does not name a database call." };
+    if (workflowId) return { error: "A sleep step does not name a workflow." };
+    if (sleepMs.length > MAX_STEP_JSON) return { error: "The sleep duration is too long." };
+    const retries = body.retries === undefined ? 0 : body.retries;
+    if (typeof retries !== "number" || !Number.isInteger(retries) || retries !== 0) {
+      return { error: "Sleep does not use retries." };
+    }
+    return { id, name, toolKey: "", sleepMs, args: {}, retries: 0 };
   }
 
   if (body.args === undefined) return { error: "Each step needs an arguments object." };
@@ -367,9 +424,6 @@ function readStep(
   if (typeof retries !== "number" || !Number.isInteger(retries) || retries < 0 || retries > MAX_STEP_RETRIES) {
     return { error: `Retries are a whole number from 0 to ${MAX_STEP_RETRIES}.` };
   }
-  const toolKey = typeof body.toolKey === "string" ? body.toolKey.trim() : "";
-  const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
-  const callName = typeof body.callName === "string" ? body.callName.trim() : "";
   if (workflowId) {
     if (!WORKFLOW_ID.test(workflowId)) return { error: "Each workflow step needs a workflow you own." };
     if (toolKey) return { error: "A workflow step does not name a tool." };
@@ -385,10 +439,16 @@ function readStep(
     return { id, name, toolKey: "", agentId, callName, args: body.args, retries };
   }
   if (!TOOL_KEY.test(toolKey)) {
-    return { error: "Each step needs an enabled tool, a database call, a workflow, or a for each." };
+    return { error: "Each step needs an enabled tool, a database call, a workflow, a sleep, or a for each." };
   }
   if (callName) return { error: "A tool step does not name a database call." };
   return { id, name, toolKey, args: body.args, retries };
+}
+
+function readSleepMs(value: unknown): string {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(Math.trunc(value));
+  return "";
 }
 
 function readForeachStep(
@@ -417,6 +477,9 @@ function readForeachStep(
   }
   if (typeof body.workflowId === "string" && body.workflowId.trim()) {
     return { error: "A for each step does not name a workflow." };
+  }
+  if (readSleepMs(body.sleepMs)) {
+    return { error: "A for each step does not sleep." };
   }
   return {
     id,

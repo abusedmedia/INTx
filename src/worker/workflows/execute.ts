@@ -12,10 +12,13 @@ import { runMcpCall } from "../tools/mcp-client-oauth.ts";
 import {
   inputObjectError,
   isForeachStep,
+  isSleepStep,
   jsonText,
   mapTemplate,
+  MAX_PREVIEW_SLEEP_MS,
   previewForeachIterations,
   resolveForeachItems,
+  resolveSleepMs,
   type StepContext,
   type WorkflowStepDef,
 } from "./steps.ts";
@@ -230,6 +233,12 @@ export async function previewWorkflowStep(
   step: WorkflowStepDef,
   context: StepContext,
 ): Promise<{ input: unknown; output: unknown } | { error: string }> {
+  if (isSleepStep(step)) {
+    const resolved = resolveSleepMs(step.sleepMs ?? "", context, MAX_PREVIEW_SLEEP_MS);
+    if ("error" in resolved) return resolved;
+    await sleep(resolved.ms);
+    return { input: { sleepMs: resolved.ms }, output: { sleptMs: resolved.ms } };
+  }
   if (isForeachStep(step)) {
     const resolved = resolveForeachItems(step.foreachItems ?? "", context);
     if ("error" in resolved) return resolved;
@@ -372,6 +381,58 @@ async function callStepDatabase(
 }
 
 export class PermanentStepError extends Error {}
+
+/** Resolve sleep duration and mark a top-level step running when there is no for-each context. */
+export async function prepareSleepStep(
+  env: Env,
+  job: WorkflowJobRecord,
+  step: WorkflowStepDef,
+  prior: Record<string, unknown>,
+  loop?: LoopContext,
+): Promise<{ ok: true; ms: number; steps: JobStepState[] } | { ok: false; error: string; steps: JobStepState[] }> {
+  const trackTopLevel = !loop;
+  const running = trackTopLevel
+    ? mark(job.steps, step.id, { status: "running", startedAt: new Date().toISOString(), error: null })
+    : job.steps;
+  if (trackTopLevel) await writeJobSteps(env, job.id, running);
+  const context: StepContext = {
+    input: job.input,
+    steps: prior,
+    ...(loop ? { item: loop.item, index: loop.index } : {}),
+  };
+  const resolved = resolveSleepMs(step.sleepMs ?? "", context);
+  if ("error" in resolved) {
+    if (!trackTopLevel) return { ok: false, error: resolved.error, steps: running };
+    const steps = mark(running, step.id, {
+      status: "error",
+      error: resolved.error,
+      finishedAt: new Date().toISOString(),
+    });
+    await writeJobSteps(env, job.id, steps);
+    return { ok: false, error: resolved.error, steps };
+  }
+  return { ok: true, ms: resolved.ms, steps: running };
+}
+
+export async function finishSleepStep(
+  env: Env,
+  jobId: string,
+  stepId: string,
+  ms: number,
+  trackTopLevel: boolean,
+  steps: JobStepState[],
+): Promise<JobStepState[]> {
+  if (!trackTopLevel) return steps;
+  const finished = mark(steps, stepId, {
+    status: "done",
+    input: { sleepMs: ms },
+    output: { sleptMs: ms },
+    error: null,
+    finishedAt: new Date().toISOString(),
+  });
+  await writeJobSteps(env, jobId, finished);
+  return finished;
+}
 
 function mark(steps: JobStepState[], id: string, patch: Partial<JobStepState>): JobStepState[] {
   return steps.map((step) => (step.id === id ? { ...step, ...patch } : step));

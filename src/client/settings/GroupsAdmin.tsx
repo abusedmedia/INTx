@@ -24,8 +24,8 @@ import type { AppSection } from "../sections";
 const GROUP_SECTIONS: { id: AppSection; label: string }[] = [
   { id: "apps", label: "Apps" },
   { id: "agents", label: "Agents" },
-  { id: "tools", label: "Tools" },
   { id: "workflows", label: "Workflows" },
+  { id: "tools", label: "Tools" },
   { id: "activities", label: "Activities" },
   { id: "settings", label: "Settings" },
 ];

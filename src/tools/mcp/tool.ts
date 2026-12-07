@@ -24,6 +24,24 @@ const tool: ToolPlugin = {
       prefix: MCP_SECRET_PREFIX,
       optional: true,
     },
+    {
+      type: "secret",
+      key: "oauth_client_id",
+      label: "OAuth client ID",
+      description:
+        "Name of a Worker secret that starts with MCP_. It holds the OAuth 2.0 client ID when the server does not register clients automatically. Register this deployment's /oauth/mcp/callback redirect URI in the server's developer console. Leave it empty when Connect registers itself.",
+      prefix: MCP_SECRET_PREFIX,
+      optional: true,
+    },
+    {
+      type: "secret",
+      key: "oauth_client_secret",
+      label: "OAuth client secret",
+      description:
+        "Optional Worker secret that starts with MCP_. It holds the client secret for a confidential OAuth app. Public PKCE clients can leave it empty.",
+      prefix: MCP_SECRET_PREFIX,
+      optional: true,
+    },
   ],
   acceptSettings: acceptMcpSettings,
   code: "",

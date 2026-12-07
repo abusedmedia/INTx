@@ -2,7 +2,13 @@ import { selectAgentDbCall } from "../agents/agent-db-call.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { getAgentForOwner, listAgentsForOwner } from "../agents/agents-db.ts";
 import { listWorkflowsForOwner } from "./store.ts";
-import { workflowCallIds, workflowNestError, type WorkflowNestNode, type WorkflowStepDef } from "./steps.ts";
+import {
+  isSleepStep,
+  workflowCallIds,
+  workflowNestError,
+  type WorkflowNestNode,
+  type WorkflowStepDef,
+} from "./steps.ts";
 
 export type WorkflowDatabaseChoice = {
   agentId: string;
@@ -67,6 +73,7 @@ async function rejectUnusableSteps(
       continue;
     }
     if (step.workflowId) continue;
+    if (isSleepStep(step)) continue;
     if (step.agentId) {
       const key = `${step.agentId}:${step.callName ?? ""}`;
       if (!dbKeys.has(key)) {

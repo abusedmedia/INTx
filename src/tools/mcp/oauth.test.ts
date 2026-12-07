@@ -13,8 +13,10 @@ import {
   readAuthorizationServer,
   readProtectedResource,
   readRegistration,
+  oauthTokenErrorMessage,
   readToken,
   resourceMetadataUrl,
+  sanitizeOauthDetail,
   toolsReturnPath,
 } from "./oauth.ts";
 
@@ -104,7 +106,7 @@ test("authorization server metadata must offer S256 and same-origin endpoints", 
     ).error,
     "This server does not support PKCE.",
   );
-  const offOrigin = readAuthorizationServer(
+  const offOriginToken = readAuthorizationServer(
     {
       issuer: "https://www.firecrawl.dev",
       authorization_endpoint: "https://www.firecrawl.dev/api/oauth/authorize",
@@ -113,7 +115,19 @@ test("authorization server metadata must offer S256 and same-origin endpoints", 
     },
     "https://www.firecrawl.dev",
   );
-  assert.equal(offOrigin.error, "The sign-in server did not describe itself.");
+  assert.equal(offOriginToken.error, "The sign-in server did not describe itself.");
+  const xApi = readAuthorizationServer(
+    {
+      issuer: "https://api.x.com",
+      authorization_endpoint: "https://x.com/i/oauth2/authorize",
+      token_endpoint: "https://api.x.com/2/oauth2/token",
+      code_challenge_methods_supported: ["S256"],
+    },
+    "https://api.x.com",
+  );
+  assert.equal("error" in xApi, false);
+  if ("error" in xApi) return;
+  assert.equal(xApi.authorizationEndpoint, "https://x.com/i/oauth2/authorize");
 });
 
 test("scope keeps the challenge and adds offline access when the server offers it", () => {
@@ -123,7 +137,10 @@ test("scope keeps the challenge and adds offline access when the server offers i
   assert.equal(clientRegistrationPlan("https://intx.example", { clientIdMetadata: true, registrationEndpoint: "https://www.firecrawl.dev/register" }), "metadata");
   assert.equal(clientRegistrationPlan("http://localhost:8787", { clientIdMetadata: true, registrationEndpoint: "https://www.firecrawl.dev/register" }), "dynamic");
   const missing = clientRegistrationPlan("https://intx.example", { clientIdMetadata: false, registrationEndpoint: null });
-  assert.equal("error" in missing && missing.error, "This server does not offer a client registration.");
+  assert.equal(
+    "error" in missing && missing.error,
+    "This server does not register clients automatically. Enter an OAuth client ID in Settings and register this deployment's callback URL on the server.",
+  );
 });
 
 test("the client document identifies itself by its own URL", () => {
@@ -141,6 +158,17 @@ test("registration and token responses do not echo secrets back in errors", () =
   assert.equal(rejected.error?.includes(secret), false);
   const token = readToken({ access_token: "access-token", token_type: "Bearer", expires_in: 3600, refresh_token: "refresh-token" });
   assert.deepEqual(token, { accessToken: "access-token", refreshToken: "refresh-token", expiresIn: 3600 });
+  assert.deepEqual(readToken({ access_token: "access-token", token_type: "Bearer", expires_in: 3600 }), {
+    accessToken: "access-token",
+    refreshToken: "",
+    expiresIn: 3600,
+  });
+  assert.equal(
+    oauthTokenErrorMessage({ error: "invalid_grant", error_description: "redirect_uri mismatch" }, 400),
+    "The authorization server returned invalid_grant: redirect_uri mismatch",
+  );
+  assert.equal(sanitizeOauthDetail("ok detail"), "ok detail");
+  assert.equal(toolsReturnPath("t0123456789abcdef0123", "failed", "invalid_grant").includes("oauth_detail="), true);
   const bad = readToken({ access_token: `bad\n${secret}`, token_type: "Bearer" });
   assert.equal(bad.error, "The authorization server refused the sign-in.");
   assert.equal(bad.error?.includes(secret), false);

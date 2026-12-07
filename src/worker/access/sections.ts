@@ -2,7 +2,7 @@ import { isToolRunRequest } from "../tools/tool-triggers.ts";
 import { isWorkflowRunRequest } from "../workflows/paths.ts";
 import { isAgentRunRequest } from "../triggers/triggers.ts";
 
-export const MAIN_SECTIONS = ["apps", "agents", "tools", "workflows", "activities", "settings"] as const;
+export const MAIN_SECTIONS = ["apps", "agents", "workflows", "tools", "activities", "settings"] as const;
 
 export type MainSection = (typeof MAIN_SECTIONS)[number];
 

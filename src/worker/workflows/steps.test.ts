@@ -9,6 +9,7 @@ import {
   readSteps,
   readWorkflowDefinition,
   resolveForeachItems,
+  resolveSleepMs,
   stepTargetValue,
   workflowNestError,
   workflowTestInputError,
@@ -30,6 +31,27 @@ test("a step list is linear and maps earlier results", () => {
     steps: { s_abcd1234: { name: "Ada" } },
   });
   assert.deepEqual(second, { row: "Ada" });
+});
+
+test("a sleep step resolves milliseconds and can live inside for each", () => {
+  const steps = readSteps([
+    { id: "s_abcd1234", name: "Pause", sleepMs: "1500", args: {}, retries: 0 },
+    {
+      id: "s_abcd1235",
+      name: "Each",
+      foreachItems: "{{input.rows}}",
+      foreachSteps: [{ id: "s_abcd1236", name: "Wait", sleepMs: "{{input.delayMs}}", args: {}, retries: 0 }],
+    },
+  ]);
+  assert.equal("error" in steps, false);
+  if ("error" in steps) return;
+  assert.equal(steps[0]?.sleepMs, "1500");
+  const resolved = resolveSleepMs("{{input.delayMs}}", { input: { delayMs: 250 }, steps: {} });
+  assert.equal("error" in resolved, false);
+  if ("error" in resolved) return;
+  assert.equal(resolved.ms, 250);
+  const mixed = readSteps([{ name: "Wait", sleepMs: "1000", toolKey: "t1", args: {}, retries: 0 }]);
+  assert.equal("error" in mixed, true);
 });
 
 test("a step can name an agent database call", () => {

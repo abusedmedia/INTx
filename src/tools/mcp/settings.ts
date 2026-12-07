@@ -1,5 +1,6 @@
-import { prefixedBinding, readRequestUrl } from "../instance-settings.ts";
+import { isSecretName, prefixedBinding, readRequestUrl } from "../instance-settings.ts";
 import type { ToolSettingValue, ToolSettingsMode } from "../types.ts";
+import { readOauthClientId } from "./oauth.ts";
 import { MCP_SECRET_PREFIX } from "./key.ts";
 
 export function acceptMcpSettings(
@@ -8,14 +9,35 @@ export function acceptMcpSettings(
 ): { values: Record<string, ToolSettingValue> } | { error: string } {
   const url = typeof values.url === "string" ? values.url.trim() : "";
   const token = typeof values.token === "string" ? values.token.trim() : "";
+  const oauthClientId = typeof values.oauth_client_id === "string" ? values.oauth_client_id.trim() : "";
+  const oauthClientSecret = typeof values.oauth_client_secret === "string" ? values.oauth_client_secret.trim() : "";
   if (!url) {
     if (mode === "enable") return { error: "Enter the server URL." };
-    return { values: { url: "", token } };
+    return { values: { url: "", token, oauth_client_id: oauthClientId, oauth_client_secret: oauthClientSecret } };
   }
   const read = readRequestUrl(url);
   if ("error" in read) return read;
   if (read.names.length > 0) return { error: "The server URL stays fixed." };
-  return { values: { url: read.url, token } };
+  return { values: { url: read.url, token, oauth_client_id: oauthClientId, oauth_client_secret: oauthClientSecret } };
+}
+
+export function mcpOauthClientId(env: object, stored: string): string {
+  return resolveMcpOauthCredential(env, stored);
+}
+
+export function mcpOauthClientSecret(env: object, name: string): string {
+  return resolveMcpOauthCredential(env, name);
+}
+
+function resolveMcpOauthCredential(env: object, stored: string): string {
+  const trimmed = stored.trim();
+  if (!trimmed) return "";
+  if (isSecretName(trimmed, MCP_SECRET_PREFIX)) {
+    const value = prefixedBinding(env, trimmed, MCP_SECRET_PREFIX);
+    if (typeof value !== "string") return "";
+    return readOauthClientId(value);
+  }
+  return readOauthClientId(trimmed);
 }
 
 /** The bearer token stays on the Worker. The URL is the one saved on the server. */

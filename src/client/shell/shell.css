@@ -80,6 +80,15 @@
   background-color: var(--mantine-primary-color-0);
 }
 
+.intx-header-link--placeholder {
+  color: var(--mantine-color-gray-5);
+  cursor: default;
+}
+
+.intx-header-link--placeholder:hover {
+  background-color: transparent;
+}
+
 .intx-kept-page[hidden] {
   display: none !important;
 }

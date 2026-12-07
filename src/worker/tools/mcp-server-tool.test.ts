@@ -4,7 +4,7 @@ import { isSecretName } from "../../tools/instance-settings.ts";
 import { mcpCallTool, mcpListTools, packMcpResult } from "../../tools/mcp/client.ts";
 import { MCP_SECRET_PREFIX, MCP_SERVER_DESCRIPTION } from "../../tools/mcp/key.ts";
 import { assignMcpTools, mcpToolPlugins, parametersFromSchema } from "../../tools/mcp/offer.ts";
-import { acceptMcpSettings, mcpAuth } from "../../tools/mcp/settings.ts";
+import { acceptMcpSettings, mcpAuth, mcpOauthClientId } from "../../tools/mcp/settings.ts";
 import { isToolKey } from "../../tools/select.ts";
 
 const INSTANCE = "t0123456789abcdef0123";
@@ -14,8 +14,16 @@ test("an MCP server needs a fixed https URL and an MCP_ secret name", () => {
   assert.equal(acceptMcpSettings({ url: "", token: "" }, "enable").error, "Enter the server URL.");
   assert.equal(acceptMcpSettings({ url: "https://example.com/{id}", token: "" }, "save").error, "The server URL stays fixed.");
   assert.equal("error" in acceptMcpSettings({ url: "http://example.com/mcp", token: "" }, "save"), true);
-  const local = acceptMcpSettings({ url: "http://127.0.0.1:9/mcp", token: "MCP_APP" }, "enable");
-  assert.deepEqual(local, { values: { url: "http://127.0.0.1:9/mcp", token: "MCP_APP" } });
+  const local = acceptMcpSettings(
+    { url: "http://127.0.0.1:9/mcp", token: "MCP_APP", oauth_client_id: "", oauth_client_secret: "" },
+    "enable",
+  );
+  assert.deepEqual(local, {
+    values: { url: "http://127.0.0.1:9/mcp", token: "MCP_APP", oauth_client_id: "", oauth_client_secret: "" },
+  });
+  assert.equal(mcpOauthClientId({ MCP_X_CLIENT_ID: "x-oauth-client-id" }, "MCP_X_CLIENT_ID"), "x-oauth-client-id");
+  assert.equal(mcpOauthClientId({}, "MCP_X_CLIENT_ID"), "");
+  assert.equal(mcpOauthClientId({}, "x-oauth-client-id"), "x-oauth-client-id");
   assert.equal(isSecretName("MCP_APP", MCP_SECRET_PREFIX), true);
   assert.equal(isSecretName("APP", MCP_SECRET_PREFIX), false);
   assert.deepEqual(mcpAuth({ MCP_APP: `Bearer ${TOKEN}` }, { url: "https://example.com/mcp", token: "MCP_APP" }), {

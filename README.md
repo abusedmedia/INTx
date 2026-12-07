@@ -11,7 +11,7 @@ A person signs in with Google when **Settings → Users** already lists their em
 | **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Workflows, Agents, Triggers, Database. |
 | **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat, Source, History, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb`), and workflows (`intx.callWorkflow`). |
 | **Tools** | Eleven instantiable kinds: Code, API, Postgres, MCP, Dropbox, Google Drive / Sheets / Docs, Trello, HubSpot, INTx Bridge. Build + Test + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. |
-| **Workflows** | Deterministic steps over tools, agent database calls, nested workflows, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
+| **Workflows** | Deterministic steps over tools, agent database calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
 | **Activities** | Agent runs (tokens/cost), app opens, tool calls, workflow jobs. Admins can filter by owner. |
 | **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools for apps, workflows, and agents. |
 | **Clients** | Web UI, Chrome side panel (`npm run build:extension`), Mac menu-bar companion (`npm run build:macos`). |

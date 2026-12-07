@@ -276,7 +276,7 @@ type ActivityAgentItem = {
 
 type ActivityOption = { id: string; label: string };
 
-export type ActivityKind = "agents" | "apps" | "tools" | "workflows";
+export type ActivityKind = "agents" | "apps" | "workflows" | "tools" | "models";
 
 type ActivitiesShellProps = {
   section: "activities";
@@ -307,19 +307,29 @@ type SectionShellProps = {
   children: ReactNode;
 };
 
-const HEADER_SECTIONS: {
-  id: AppSection;
+type HeaderNavId = AppSection | "models";
+
+type HeaderNavItem = {
+  id: HeaderNavId;
   label: string;
-  href: string;
+  href: string | null;
   icon: typeof IconRobot;
-}[] = [
+};
+
+const HEADER_SECTIONS: HeaderNavItem[] = [
   { id: "apps", label: "Apps", href: "/apps", icon: IconLayout },
   { id: "agents", label: "Agents", href: "/agents", icon: IconRobot },
-  { id: "tools", label: "Tools", href: "/tools", icon: IconTool },
   { id: "workflows", label: "Workflows", href: "/workflows", icon: IconRoute },
+  { id: "tools", label: "Tools", href: "/tools", icon: IconTool },
+  { id: "models", label: "Models", href: null, icon: IconCpu },
   { id: "activities", label: "Activities", href: "/activities", icon: IconActivity },
   { id: "settings", label: "Settings", href: "/settings", icon: IconSettings },
 ];
+
+function headerNavVisible(id: HeaderNavId, open: readonly AppSection[]): boolean {
+  if (id === "models") return open.length > 0;
+  return open.includes(id);
+}
 
 type ShellSection = AppSection | "dashboard";
 
@@ -331,7 +341,7 @@ function NavbarBody({
   gap = 4,
   children,
 }: {
-  sectionItems: typeof HEADER_SECTIONS;
+  sectionItems: HeaderNavItem[];
   section: ShellSection;
   account: string | null;
   onNavigate: () => void;
@@ -344,6 +354,17 @@ function NavbarBody({
         <Box component="nav" className="intx-nav-sections" aria-label="Sections" hiddenFrom="sm">
           {sectionItems.map((item) => {
             const Icon = item.icon;
+            if (!item.href) {
+              return (
+                <NavLink
+                  key={item.id}
+                  className="intx-navlink"
+                  label={item.label}
+                  leftSection={<Icon size={18} stroke={1.5} />}
+                  disabled
+                />
+              );
+            }
             return (
               <NavLink
                 key={item.id}
@@ -459,7 +480,7 @@ export function IntxShell(
     : isMobile
       ? mobileOpened
       : false;
-  const sectionItems = HEADER_SECTIONS.filter((item) => sections.includes(item.id));
+  const sectionItems = HEADER_SECTIONS.filter((item) => headerNavVisible(item.id, sections));
   const accountLine = extension.active ? null : displayName;
 
   function closeNavIfMobile() {
@@ -519,17 +540,23 @@ export function IntxShell(
             </a>
             {sectionItems.length > 0 ? (
               <Box component="nav" className="intx-header-nav" aria-label="Sections" visibleFrom="sm">
-                {sectionItems.map((item) => (
-                  <a
-                    key={item.id}
-                    className={`intx-header-link${section === item.id ? " intx-header-link--active" : ""}`}
-                    href={item.href}
-                    aria-current={section === item.id ? "page" : undefined}
-                    onClick={followSectionLink}
-                  >
-                    {item.label}
-                  </a>
-                ))}
+                {sectionItems.map((item) =>
+                  item.href ? (
+                    <a
+                      key={item.id}
+                      className={`intx-header-link${section === item.id ? " intx-header-link--active" : ""}`}
+                      href={item.href}
+                      aria-current={section === item.id ? "page" : undefined}
+                      onClick={followSectionLink}
+                    >
+                      {item.label}
+                    </a>
+                  ) : (
+                    <span key={item.id} className="intx-header-link intx-header-link--placeholder" aria-disabled="true">
+                      {item.label}
+                    </span>
+                  ),
+                )}
               </Box>
             ) : null}
           </Group>
@@ -948,12 +975,13 @@ export function IntxShell(
               data={[
                 { label: "Agents", value: "agents" },
                 { label: "Apps", value: "apps" },
-                { label: "Tools", value: "tools" },
                 { label: "Workflows", value: "workflows" },
+                { label: "Tools", value: "tools" },
+                { label: "Models", value: "models", disabled: true },
               ]}
-              onChange={(value) => activitiesProps.onKind(value as "agents" | "apps" | "tools" | "workflows")}
+              onChange={(value) => activitiesProps.onKind(value as ActivityKind)}
             />
-            {activitiesProps.admin && activitiesProps.kind !== "tools" ? (
+            {activitiesProps.admin && activitiesProps.kind !== "tools" && activitiesProps.kind !== "models" ? (
               <Select
                 label="Owner"
                 size="xs"
