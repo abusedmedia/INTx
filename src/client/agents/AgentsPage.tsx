@@ -29,6 +29,7 @@ import { sidebarFolderNames } from "../shell/sidebar-list";
 import type { SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { EMPTY_AGENT_TRIGGERS, type AgentTriggerFlags } from "../../agent-triggers";
 import { AgentDatabase } from "./AgentDatabase";
+import { ImportModal } from "../transfer/ImportModal";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
 import { NewAgentModal } from "./NewAgentModal";
 
@@ -433,6 +434,7 @@ export function AgentsPage({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [asideOpen, setAsideOpen] = useState(true);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const selectedIdRef = useRef(selectedId);
   const resumeOnOpen = useRef(true);
   const runningRef = useRef(runningByAgent);
@@ -860,6 +862,7 @@ export function AgentsPage({
   return (
     <>
     <NewAgentModal opened={newAgentOpen} onClose={() => setNewAgentOpen(false)} onCreate={createAgentFromModal} />
+    <ImportModal opened={importOpen} onClose={() => setImportOpen(false)} />
     <IntxShell
       section="agents"
       user={user}
@@ -875,6 +878,7 @@ export function AgentsPage({
       selectedAgentId={selectedId}
       onSelectAgent={selectAgent}
       onNewAgent={handleNewAgent}
+      onImport={() => setImportOpen(true)}
       editing={editing}
     >
       <Box

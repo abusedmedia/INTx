@@ -18,6 +18,10 @@ A person signs in with Google when **Settings → Users** already lists their em
 
 Chat, schedule, API, function, app, and MCP calls start the **same turn** on one Durable Object per person and agent. Database calls alone do not start a turn. Runs live in D1; chat and private tables live on the object.
 
+## Import and export
+
+The owner of an app, agent, or workflow can download one JSON file from Settings. The file includes that item and the agents and workflows it uses. Import creates new copies for the signed-in person. It does not copy chat, triggers, tokens, or rows. Custom tables are created empty, with the same database calls. Tools are not in the file. Import attaches a tool only when this deployment has one enabled tool with the same kind and name. Anything it cannot match is listed before you confirm, and left off. A model this deployment does not offer falls back to the default. Editing on each section in the file is required. Import does not add group grants.
+
 ## Tools at a glance
 
 **New tool** creates an enabled instance with a generated id (hidden; the model calls that id).

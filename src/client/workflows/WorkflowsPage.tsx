@@ -27,9 +27,11 @@ import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
 import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
+import { ImportModal } from "../transfer/ImportModal";
 import { sidebarFolderNames } from "../shell/sidebar-list";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { CodeField } from "../tools/CodeField";
+import { downloadExport, exportFileName } from "../transfer/download";
 import { WorkflowTriggers } from "./WorkflowTriggers";
 
 type User = { email: string; name: string };
@@ -411,6 +413,7 @@ export function WorkflowsPage({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState(true);
+  const [importOpen, setImportOpen] = useState(false);
   const [steps, setSteps] = useState<StepDraft[]>([]);
   const [saving, setSaving] = useState(false);
   const [testInput, setTestInput] = useState("{\n}\n");
@@ -831,6 +834,8 @@ export function WorkflowsPage({
   const folders = sidebarFolderNames(workflows);
 
   return (
+    <>
+    <ImportModal opened={importOpen} onClose={() => setImportOpen(false)} />
     <IntxShell
       section="workflows"
       user={user}
@@ -848,6 +853,7 @@ export function WorkflowsPage({
       selectedWorkflowId={selectedId}
       onSelectWorkflow={select}
       onNewWorkflow={() => void create()}
+      onImport={() => setImportOpen(true)}
       editing={editing}
     >
       <Box className={`intx-page ${selected ? "intx-page--interface" : "intx-page--empty"}`}>
@@ -1069,6 +1075,7 @@ export function WorkflowsPage({
       )}
       </Box>
     </IntxShell>
+    </>
   );
 }
 
@@ -1417,6 +1424,7 @@ function WorkflowSettings({
   const [outputMap, setOutputMap] = useState(workflow.outputMap);
   const [enabled, setEnabled] = useState(workflow.enabled);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     setName(workflow.name);
@@ -1425,6 +1433,17 @@ function WorkflowSettings({
     setOutputMap(workflow.outputMap);
     setEnabled(workflow.enabled);
   }, [workflow.id, workflow.updatedAt]);
+
+  async function exportBundle() {
+    setExporting(true);
+    try {
+      await downloadExport(`/api/workflows/${workflow.id}/export`, exportFileName(workflow.name));
+    } catch (err) {
+      onError(messageOf(err));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function save() {
     setSaving(true);
@@ -1481,9 +1500,14 @@ function WorkflowSettings({
             <Button color="red" variant="subtle" onClick={onDelete}>
               Delete
             </Button>
-            <Button loading={saving} onClick={() => void save()}>
-              Save
-            </Button>
+            <Group>
+              <Button variant="default" loading={exporting} onClick={() => void exportBundle()}>
+                Export
+              </Button>
+              <Button loading={saving} onClick={() => void save()}>
+                Save
+              </Button>
+            </Group>
           </Group>
         ) : null}
       </Stack>

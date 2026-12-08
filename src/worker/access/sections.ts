@@ -75,11 +75,13 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "DELETE" && /^\/api\/agents\/[^/]+$/.test(path)) return "agents";
   if (method === "PUT" && /^\/api\/agents\/[^/]+\/(?:tools|agents|triggers|workflows)$/.test(path)) return "agents";
   if (method === "POST" && /^\/api\/agents\/[^/]+\/api-token$/.test(path)) return "agents";
+  if (method === "GET" && /^\/api\/agents\/[^/]+\/export$/.test(path)) return "agents";
 
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/apps\/[^/]+$/.test(path)) return "apps";
   if (method === "PUT" && /^\/api\/apps\/[^/]+\/(?:tools|agents|workflows)$/.test(path)) return "apps";
   if (method === "POST" && /^\/api\/apps\/[^/]+\/messages$/.test(path)) return "apps";
   if (method === "POST" && /^\/api\/apps\/[^/]+\/versions\/[^/]+\/restore$/.test(path)) return "apps";
+  if (method === "GET" && /^\/api\/apps\/[^/]+\/export$/.test(path)) return "apps";
 
   if (method === "PUT" && path === "/api/admin/tools") return "tools";
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/admin\/tools\/[^/]+$/.test(path)) return "tools";
@@ -93,6 +95,7 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "PUT" && /^\/api\/workflows\/[^/]+\/triggers$/.test(path)) return "workflows";
   if (method === "POST" && /^\/api\/workflows\/[^/]+\/api-token$/.test(path)) return "workflows";
   if (method === "POST" && /^\/api\/workflows\/[^/]+\/messages$/.test(path)) return "workflows";
+  if (method === "GET" && /^\/api\/workflows\/[^/]+\/export$/.test(path)) return "workflows";
 
   if (
     method !== "GET" &&

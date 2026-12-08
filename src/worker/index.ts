@@ -4,6 +4,7 @@ import { mountAppRoutes } from "./apps/apps-http";
 import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
 import { mountCostRoutes } from "./cost/cost-http";
+import { mountImportRoutes } from "./import/http";
 import { mountWorkflowRoutes } from "./workflows/http";
 import { mountSidebarOrderRoutes } from "./shell/sidebar-order-http";
 import { parseAdminEmails } from "./auth/admins";
@@ -155,6 +156,7 @@ mountAppRoutes(app);
 mountActivityRoutes(app);
 mountCostRoutes(app);
 mountWorkflowRoutes(app);
+mountImportRoutes(app);
 mountSidebarOrderRoutes(app);
 
 app.get("/api/session", async (c) => {

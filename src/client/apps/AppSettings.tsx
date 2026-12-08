@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { fieldsFromSchema, type ResponseFieldType } from "../../response-model";
 import { MAX_INTERFACE_NAME } from "../../worker/apps/app-source";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
+import { downloadExport, exportFileName } from "../transfer/download";
 
 const TYPE_LABEL: Record<ResponseFieldType, string> = {
   string: "Text",
@@ -11,6 +12,7 @@ const TYPE_LABEL: Record<ResponseFieldType, string> = {
 };
 
 export function AppSettings({
+  appId,
   name: savedName,
   inputSchema,
   publicHref,
@@ -25,6 +27,7 @@ export function AppSettings({
   onEditingLocked,
   onDelete,
 }: {
+  appId: string;
   name: string;
   inputSchema: string;
   publicHref: string;
@@ -49,10 +52,23 @@ export function AppSettings({
   const [locking, setLocking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const busy = saving || deleting || publishing || locking;
+  const busy = saving || deleting || publishing || locking || exporting;
   const trimmed = name.trim();
   const fields = fieldsFromSchema(inputSchema);
+
+  async function exportBundle() {
+    setExporting(true);
+    setError(null);
+    try {
+      await downloadExport(`/api/apps/${appId}/export`, exportFileName(savedName));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function save() {
     if (busy) return;
@@ -198,11 +214,20 @@ export function AppSettings({
           ) : null}
         </Stack>
       </ScrollArea>
-      <div className="intx-aside-footer">
+      <Stack gap="xs" className="intx-aside-footer">
+        <Button
+          fullWidth
+          variant="default"
+          loading={exporting}
+          disabled={saving || deleting || publishing || locking}
+          onClick={() => void exportBundle()}
+        >
+          Export
+        </Button>
         <Button fullWidth color="red" variant="light" disabled={busy} onClick={() => setConfirming(true)}>
           Delete
         </Button>
-      </div>
+      </Stack>
       <Modal
         opened={confirming}
         onClose={() => {

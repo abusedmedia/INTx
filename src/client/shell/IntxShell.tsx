@@ -43,6 +43,7 @@ import {
   IconStarFilled,
   IconTool,
   IconTrash,
+  IconUpload,
   IconUser,
   IconUsers,
   IconWebhook,
@@ -117,6 +118,7 @@ type AgentShellProps = {
   selectedAgentId: string | null;
   onSelectAgent: (id: string) => void;
   onNewAgent: () => void;
+  onImport: () => void;
   editing: boolean;
   children: ReactNode;
 };
@@ -141,6 +143,7 @@ type InterfaceShellProps = {
   selectedAppId: string | null;
   onSelectInterface: (id: string | null) => void;
   onNewInterface: () => void;
+  onImport: () => void;
   editing: boolean;
   children: ReactNode;
 };
@@ -263,6 +266,7 @@ type WorkflowsShellProps = {
   selectedWorkflowId: string | null;
   onSelectWorkflow: (id: string) => void;
   onNewWorkflow: () => void;
+  onImport: () => void;
   editing: boolean;
   children: ReactNode;
 };
@@ -627,6 +631,17 @@ export function IntxShell(
               }}
             />
           ) : null}
+          {agentsProps.editing ? (
+            <NavLink
+              className="intx-navlink"
+              label="Import"
+              leftSection={<IconUpload size={18} stroke={1.5} />}
+              onClick={() => {
+                closeNavIfMobile();
+                agentsProps.onImport();
+              }}
+            />
+          ) : null}
           <SidebarOrderNav
             section="agents"
             items={agentsProps.agents}
@@ -691,6 +706,17 @@ export function IntxShell(
                 onClick={() => {
                   closeNavIfMobile();
                   appsProps.onNewInterface();
+                }}
+              />
+            ) : null}
+            {appsProps.editing ? (
+              <NavLink
+                className="intx-navlink"
+                label="Import"
+                leftSection={<IconUpload size={18} stroke={1.5} />}
+                onClick={() => {
+                  closeNavIfMobile();
+                  appsProps.onImport();
                 }}
               />
             ) : null}
@@ -919,6 +945,17 @@ export function IntxShell(
                 onClick={() => {
                   closeNavIfMobile();
                   workflowsProps.onNewWorkflow();
+                }}
+              />
+            ) : null}
+            {workflowsProps.editing ? (
+              <NavLink
+                className="intx-navlink"
+                label="Import"
+                leftSection={<IconUpload size={18} stroke={1.5} />}
+                onClick={() => {
+                  closeNavIfMobile();
+                  workflowsProps.onImport();
                 }}
               />
             ) : null}

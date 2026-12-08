@@ -27,6 +27,7 @@ import {
 import type { AgentTriggerFlags } from "../../agent-triggers";
 import { readApiResponseSchemaText } from "../../response-model";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
+import { downloadExport, exportFileName } from "../transfer/download";
 import { CronField } from "../triggers/CronField";
 import { AgentPromptComposer } from "./AgentPromptComposer";
 
@@ -121,6 +122,7 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busy = saving || deleting;
   const trimmedName = name.trim();
@@ -189,6 +191,18 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
       setError(err instanceof Error ? err.message : "Could not save agent settings.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function exportBundle() {
+    setExporting(true);
+    setError(null);
+    try {
+      await downloadExport(`/api/agents/${agent.id}/export`, exportFileName(agent.name));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export.");
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -297,11 +311,14 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
           </Group>
         </Stack>
       </ScrollArea>
-      <div className="intx-aside-footer">
-        <Button fullWidth color="red" variant="light" disabled={busy} onClick={() => setConfirming(true)}>
+      <Stack gap="xs" className="intx-aside-footer">
+        <Button fullWidth variant="default" loading={exporting} disabled={busy} onClick={() => void exportBundle()}>
+          Export
+        </Button>
+        <Button fullWidth color="red" variant="light" disabled={busy || exporting} onClick={() => setConfirming(true)}>
           Delete
         </Button>
-      </div>
+      </Stack>
       <Modal
         opened={confirming}
         onClose={() => {

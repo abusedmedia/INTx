@@ -11,6 +11,7 @@ import { AppFrame, interfaceFrameDoc } from "./AppFrame";
 import { applyInputToSearch, inputFromSearch } from "./app-input-url";
 import { AgentGrantList, type AgentGrant, type AgentGrantSave } from "./AgentGrantList";
 import { AppPickList, type AppPick } from "./AppPickList";
+import { ImportModal } from "../transfer/ImportModal";
 import { AppSettings } from "./AppSettings";
 import { AppVersions, type AppVersionPick } from "./AppVersions";
 import { applyPermalink, permalinkId } from "../permalink";
@@ -183,6 +184,7 @@ export function AppsPage({
   const [loadingChat, setLoadingChat] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState(true);
+  const [importOpen, setImportOpen] = useState(false);
   const [stageView, setStageView] = useState<StageView>("preview");
   const [picking, setPicking] = useState(false);
   const [pagePick, setPagePick] = useState<PagePick | null>(null);
@@ -602,6 +604,8 @@ export function AppsPage({
   const showSource = canEditSource && stageView === "source";
 
   return (
+    <>
+    <ImportModal opened={importOpen} onClose={() => setImportOpen(false)} />
     <IntxShell
       section="apps"
       user={user}
@@ -612,6 +616,7 @@ export function AppsPage({
       selectedAppId={selectedId}
       onSelectInterface={selectInterface}
       onNewInterface={() => void onNewInterface()}
+      onImport={() => setImportOpen(true)}
       editing={editing}
     >
       <Box className={`intx-page ${selectedId ? "intx-page--interface" : "intx-page--empty"}`}>
@@ -741,6 +746,7 @@ export function AppsPage({
               <Tabs.Panel value="settings" className="intx-interface-tab">
                 <AppSettings
                   key={selectedId}
+                  appId={selectedId}
                   name={record?.name ?? apps.find((item) => item.id === selectedId)?.name ?? ""}
                   inputSchema={record?.inputSchema ?? ""}
                   publicHref={publicHref}
@@ -873,5 +879,6 @@ export function AppsPage({
         )}
       </Box>
     </IntxShell>
+    </>
   );
 }
