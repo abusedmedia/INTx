@@ -44,13 +44,35 @@ A person who can open an app can run its checked tools, agent turns, and databas
 
 ## Settings and deployment config
 
-**Settings** (D1): Users (sign-in allowlist), Groups (including a monthly USD limit per member for agents, apps, and workflows), Agents (default prompt and model for new agents), Model (catalogs, USD per 1M input and output tokens, and tokens added per call), and Cost (organization monthly caps on models, tools, and the deployment, plus alert addresses). A group limit is the tightest limit among the groups a person belongs to, and it covers every item in that category, including ones they create. Organization caps live only in Settings → Cost. Tool and model pages set the price, not the ceiling. A call that cannot be priced does not run when a blocking cap applies. Build chats count toward the model cap. A public app spends as its owner. Tool Test, Schedule, and API are limited only by the tool's organization cap.
+**Settings** (D1): Users (sign-in allowlist), Groups (section access and monthly USD limits per member), Agents (default prompt and model for new agents), Model (catalogs and token prices), and Cost (organization caps and alert addresses). Prices and limits are described under [Cost](#cost).
 
 **Worker vars** (not edited in Settings): `ACCENT_COLOR`, `LIVE_DICTATION` (`true` for Live Nova-3), `COMPANY_NAME`, `COMPANY_LOGO`, `EMAIL_FROM`, `AI_MODEL` (fallback when the Cloudflare model list is empty).
 
 **Worker secrets**: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `ADMIN_EMAILS`, optional `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, plus tool-named secrets.
 
 Until Settings → Agents saves a prompt, a new agent starts with a short helpful default. Until it saves a model, a new agent uses the app/tools model, then the first Cloudflare model. Cloudflare needs no key; OpenAI and Anthropic need their secret and at least one listed model.
+
+## Cost
+
+A model and a tool share one price: USD per 1M input tokens, USD per 1M output tokens, and a whole number of tokens added to the input on every call. Both rates must be set before a call has a cost. On a tool, the tokens per call are the whole charge. On a model, they are added to the tokens the provider reports. Settings → Model and each tool's Settings store that price. Settings → Cost is the only place that sets a ceiling.
+
+Each priced call is one row on the ledger. Activities → Cost shows USD and token totals for any time range, and can narrow them by group, user, tool, model, agent, app, or workflow.
+
+| Call | Whose month it uses |
+| --- | --- |
+| Agent, app, or workflow | That category, for the person who started it. A schedule or an API call with no person uses the owner. A public page uses the app owner. |
+| A workflow step started from an agent or an app | Workflows, for that same person. |
+| Build (app, tool, follow-up, workflow, or agent Assist) | The model cap only. |
+| Tool Test, Schedule, or API | The tool cap only. |
+
+Limits use the UTC calendar month.
+
+- A group can set an optional USD amount per member for Agents, for Apps, and for Workflows. Someone in more than one group gets the lowest amount that is set. The amount covers every item in that category, including ones they create. An empty field means that group sets no limit for the category. A person in no group has no category limit.
+- Settings → Cost can set an optional USD amount for one model, one tool, or the whole deployment. Each amount can block further calls or only notify, and can warn at a percent of the amount.
+- When a blocking limit applies, a call that cannot be priced does not run. A tool with both rates set and zero tokens per call is treated the same way. When no blocking limit applies, that call runs and stays off the ledger.
+- The check runs before the call. The next call stops once this month's total plus that call's known charge would meet the limit.
+
+A warn and a limit each send one email per month, to the addresses in Settings → Cost, or to `ADMIN_EMAILS` when that list is empty. Mail uses `EMAIL_FROM`. Admins also see the open alerts on Activities → Cost.
 
 ## How a turn runs
 
@@ -64,7 +86,7 @@ The agent stores the input and starts a Workflow. Chat and schedule read message
 | UI | React, Mantine |
 | App and API | One Cloudflare Worker + static assets |
 | Agent / schedule | Agents SDK Durable Object + turn Workflow; private SQLite on the object; runs in D1 |
-| Data | D1 for people, groups, apps, tools, workflows, MCP grants, activity |
+| Data | D1 for people, groups, apps, tools, workflows, MCP grants, activity, and the cost ledger |
 | Models | Workers AI (no key); optional OpenAI and Anthropic |
 | Auth | Google OAuth; INTx groups for access |
 | License | MIT |
