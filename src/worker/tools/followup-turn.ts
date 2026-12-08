@@ -20,11 +20,12 @@ export async function replyToolBuilder(
   content: string,
   messageId?: string,
   signal?: AbortSignal,
+  personId = "",
 ): Promise<{ ok: true } | { error: string }> {
   if (!workerLoadersEnabled(env)) return { error: WORKER_LOADERS_REQUIRED };
   const crafted = await readCraftedTool(env, key);
-  if (crafted) return replyCraftedTool(env, key, content, messageId, signal);
-  return replyFollowup(env, key, content, messageId, signal);
+  if (crafted) return replyCraftedTool(env, key, content, messageId, signal, personId);
+  return replyFollowup(env, key, content, messageId, signal, personId);
 }
 
 async function replyFollowup(
@@ -33,6 +34,7 @@ async function replyFollowup(
   content: string,
   messageId?: string,
   signal?: AbortSignal,
+  personId = "",
 ): Promise<{ ok: true } | { error: string }> {
   const owned = await followupToolExists(env, key);
   if (!owned) return { error: "That tool is not on this deployment." };
@@ -59,7 +61,11 @@ async function replyFollowup(
         { role: "user", content: content.slice(0, MAX_CONTENT) },
       ],
       model,
-      { maxTokens: 4096, signal },
+      {
+        maxTokens: 4096,
+        signal,
+        spend: { consumerKind: "build", consumerId: key, personId, trigger: "build" },
+      },
     );
   } catch (error) {
     return { error: error instanceof Error ? error.message : "The follow-up could not be written." };

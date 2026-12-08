@@ -72,7 +72,11 @@ export async function replyWorkflowChat(
         { role: "user", content: content.slice(0, MAX_CONTENT) },
       ],
       model,
-      { maxTokens: 4096, signal },
+      {
+        maxTokens: 4096,
+        signal,
+        spend: { consumerKind: "build", consumerId: workflowId, personId: userId, trigger: "build" },
+      },
     );
   } catch (error) {
     if (signal?.aborted) return { error: "Stopped." };

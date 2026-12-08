@@ -3,6 +3,7 @@ import { mountAccessRoutes } from "./access/access-http";
 import { mountAppRoutes } from "./apps/apps-http";
 import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
+import { mountCostRoutes } from "./cost/cost-http";
 import { mountWorkflowRoutes } from "./workflows/http";
 import { mountSidebarOrderRoutes } from "./shell/sidebar-order-http";
 import { parseAdminEmails } from "./auth/admins";
@@ -152,6 +153,7 @@ app.use("/api/*", async (c, next) => {
 mountAccessRoutes(app);
 mountAppRoutes(app);
 mountActivityRoutes(app);
+mountCostRoutes(app);
 mountWorkflowRoutes(app);
 mountSidebarOrderRoutes(app);
 
@@ -206,6 +208,7 @@ app.post("/api/agents/prompt-assist", async (c) => {
       history,
     },
     c.req.raw.signal,
+    c.get("user").id,
   );
   if ("error" in result) return c.json({ error: result.error }, 400);
   return c.json({ reply: result.reply, instructions: result.instructions ?? undefined });
@@ -984,7 +987,7 @@ app.post("/api/admin/tools/:key/messages", async (c) => {
   }
   const edit = editMessageId(body?.messageId);
   if (edit && typeof edit !== "string") return c.json({ error: edit.error }, 400);
-  const turned = await replyToolBuilder(c.env, key, content, edit ?? undefined, c.req.raw.signal);
+  const turned = await replyToolBuilder(c.env, key, content, edit ?? undefined, c.req.raw.signal, c.get("user").id);
   if ("error" in turned) {
     const status = turned.error === "That tool is not on this deployment." ? 404 : 400;
     return c.json({ error: turned.error }, status);
@@ -1028,7 +1031,7 @@ app.put("/api/admin/settings", async (c) => {
     llm?: {
       provider?: string;
       model?: string;
-      models?: Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown }>;
+      models?: Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown; tokensPerCall?: unknown }>;
     };
     appModel?: { provider?: string; model?: string };
     agentPrompt?: string;
@@ -1036,7 +1039,7 @@ app.put("/api/admin/settings", async (c) => {
   }>();
   if (body.llm !== undefined) {
     const models = Array.isArray(body.llm.models)
-      ? body.llm.models.flatMap((item): Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown }> => {
+      ? body.llm.models.flatMap((item): Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown; tokensPerCall?: unknown }> => {
           if (typeof item === "string") return [item];
           if (!item || typeof item !== "object") return [];
           return [
@@ -1045,6 +1048,7 @@ app.put("/api/admin/settings", async (c) => {
               model: item.model,
               inputPerMillion: item.inputPerMillion,
               outputPerMillion: item.outputPerMillion,
+              tokensPerCall: item.tokensPerCall,
             },
           ];
         })

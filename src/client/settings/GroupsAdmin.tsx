@@ -51,9 +51,14 @@ type GroupDetail = {
   agents: { id: string; name: string; ownerEmail: string; granted: boolean }[];
   apps: { id: string; name: string; ownerEmail: string | null; granted: boolean }[];
   widgets: { type: string; label: string; granted: boolean; required: boolean }[];
+  costLimits?: { agent: number | null; app: number | null; workflow: number | null };
 };
 
 type OwnedItem = { id: string; name: string; ownerEmail: string | null };
+
+function limitField(value: number | null | undefined): string {
+  return value === null || value === undefined ? "" : String(value);
+}
 
 function ownerLabel(email: string | null): string {
   return email?.trim() ? email : "No owner";
@@ -155,6 +160,9 @@ export function GroupEditor({
   const [appIds, setAppIds] = useState<string[]>([]);
   const [widgetTypes, setWidgetTypes] = useState<string[]>([]);
   const [appBuilderMcp, setAppBuilderMcp] = useState(false);
+  const [agentLimit, setAgentLimit] = useState("");
+  const [appLimit, setAppLimit] = useState("");
+  const [workflowLimit, setWorkflowLimit] = useState("");
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -174,6 +182,9 @@ export function GroupEditor({
           (body.widgets ?? []).filter((widget) => widget.granted && !widget.required).map((widget) => widget.type),
         );
         setAppBuilderMcp(body.group.appBuilderMcp === true);
+        setAgentLimit(limitField(body.costLimits?.agent));
+        setAppLimit(limitField(body.costLimits?.app));
+        setWorkflowLimit(limitField(body.costLimits?.workflow));
       })
       .catch((err: unknown) => setError(messageOf(err)));
   }, [groupId]);
@@ -194,6 +205,11 @@ export function GroupEditor({
           appIds,
           widgetTypes,
           appBuilderMcp,
+          costLimits: {
+            agent: agentLimit.trim() === "" ? null : Number(agentLimit.trim()),
+            app: appLimit.trim() === "" ? null : Number(appLimit.trim()),
+            workflow: workflowLimit.trim() === "" ? null : Number(workflowLimit.trim()),
+          },
         }),
       });
       setDetail(body);
@@ -256,6 +272,17 @@ export function GroupEditor({
     <form onSubmit={(event) => void onSave(event)}>
       <Stack gap="md">
         <TextInput label="Name" value={name} onChange={(event) => setName(event.currentTarget.value)} />
+        <Stack gap="xs">
+          <Text fw={600}>Monthly limits per member</Text>
+          <Text size="sm" c="dimmed">
+            Each person in this group can spend this much in a UTC month on every agent, every app, or every workflow,
+            including ones they create. Empty means this group sets no limit for that category. Someone in more than
+            one group gets the lowest limit that is set.
+          </Text>
+          <TextInput label="Agents (USD)" value={agentLimit} onChange={(event) => { setAgentLimit(event.currentTarget.value); setSaved(false); }} />
+          <TextInput label="Apps (USD)" value={appLimit} onChange={(event) => { setAppLimit(event.currentTarget.value); setSaved(false); }} />
+          <TextInput label="Workflows (USD)" value={workflowLimit} onChange={(event) => { setWorkflowLimit(event.currentTarget.value); setSaved(false); }} />
+        </Stack>
         <Stack gap="xs">
           <Text fw={600}>Sections</Text>
           <Text size="sm" c="dimmed">

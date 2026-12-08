@@ -1,5 +1,6 @@
 import { Button, Group, Modal, ScrollArea, Stack, Checkbox, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
+import { api, messageOf } from "../api";
 import { CODE_SECRET_PREFIX } from "../../tools/types";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
@@ -17,6 +18,7 @@ export function ToolSettings({
   onPlacement,
   onToggleEnabled,
   onDelete,
+  toolKey,
 }: {
   name: string;
   description: string;
@@ -30,6 +32,7 @@ export function ToolSettings({
   onPlacement?: (placement: SidebarPlacementValue) => Promise<void>;
   onToggleEnabled: (enabled: boolean) => Promise<void>;
   onDelete?: () => Promise<void>;
+  toolKey?: string;
 }) {
   const [name, setName] = useState(savedName);
   const [description, setDescription] = useState(savedDescription);
@@ -119,6 +122,7 @@ export function ToolSettings({
             />
           ) : null}
           <SecretNameList names={secrets} disabled={locked} onChange={setSecrets} />
+          {toolKey ? <ToolPricing key={toolKey} toolKey={toolKey} disabled={locked} /> : null}
           <Group justify="flex-end">
             <Button loading={saving} disabled={locked || trimmed.length < 1 || !dirty} onClick={() => void save()}>
               Save
@@ -179,6 +183,71 @@ export function PrivateToolSettings({ name, description }: { name: string; descr
         </Text>
       </Stack>
     </ScrollArea>
+  );
+}
+
+function ToolPricing({ toolKey, disabled }: { toolKey: string; disabled: boolean }) {
+  const [inputPerMillion, setInputPerMillion] = useState("");
+  const [outputPerMillion, setOutputPerMillion] = useState("");
+  const [tokensPerCall, setTokensPerCall] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api<{ pricing: { inputPerMillion: number | null; outputPerMillion: number | null; tokensPerCall: number } }>(
+      `/api/admin/tools/${toolKey}/pricing`,
+    )
+      .then((body) => {
+        setInputPerMillion(body.pricing.inputPerMillion === null ? "" : String(body.pricing.inputPerMillion));
+        setOutputPerMillion(body.pricing.outputPerMillion === null ? "" : String(body.pricing.outputPerMillion));
+        setTokensPerCall(body.pricing.tokensPerCall ? String(body.pricing.tokensPerCall) : "");
+      })
+      .catch((err: unknown) => setError(messageOf(err)));
+  }, [toolKey]);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/api/admin/tools/${toolKey}/pricing`, {
+        method: "PUT",
+        body: JSON.stringify({
+          inputPerMillion: inputPerMillion.trim() === "" ? null : Number(inputPerMillion.trim()),
+          outputPerMillion: outputPerMillion.trim() === "" ? null : Number(outputPerMillion.trim()),
+          tokensPerCall: tokensPerCall.trim() === "" ? 0 : Number(tokensPerCall.trim()),
+        }),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : messageOf(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const priced =
+    inputPerMillion.trim() !== "" && outputPerMillion.trim() !== "" && Number(tokensPerCall || "0") > 0
+      ? (Number(tokensPerCall) / 1_000_000) * Number(inputPerMillion)
+      : null;
+
+  return (
+    <Stack gap="xs">
+      <Text size="sm" fw={500}>
+        Cost
+      </Text>
+      <Text size="xs" c="dimmed">
+        USD per 1M input tokens, USD per 1M output tokens, and tokens counted per call (added to input).
+        {priced !== null && Number.isFinite(priced) ? ` About $${priced.toFixed(6)} per call.` : ""}
+      </Text>
+      <TextInput label="Input $/1M" value={inputPerMillion} disabled={disabled} onChange={(event) => setInputPerMillion(event.currentTarget.value)} />
+      <TextInput label="Output $/1M" value={outputPerMillion} disabled={disabled} onChange={(event) => setOutputPerMillion(event.currentTarget.value)} />
+      <TextInput label="Tokens per call" value={tokensPerCall} disabled={disabled} onChange={(event) => setTokensPerCall(event.currentTarget.value)} />
+      {error ? <Text size="sm" c="red">{error}</Text> : null}
+      <Group justify="flex-end">
+        <Button variant="default" loading={saving} disabled={disabled} onClick={() => void save()}>
+          Save cost
+        </Button>
+      </Group>
+    </Stack>
   );
 }
 

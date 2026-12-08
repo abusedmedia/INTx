@@ -37,6 +37,12 @@ export async function callFromApp(
         call.args,
         () => runPlugin(plugin, call.args, env, { userId: storeUserId }),
         storeUserId,
+        {
+          consumerKind: "app",
+          consumerId: appId,
+          personId: launcherUserId || userId,
+          trigger: "app",
+        },
       );
       return { result };
     } catch (error) {
@@ -50,7 +56,7 @@ export async function callFromApp(
     const started = await startWorkflowJob(env, call.workflowId, {
       trigger: "app",
       input: call.args,
-      userId: storeUserId,
+      userId: launcherUserId || userId,
     });
     if ("error" in started) return { error: started.error };
     return { result: await workflowJobJson(env, started.jobId) };

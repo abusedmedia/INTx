@@ -1,4 +1,5 @@
 import { rememberToolRun } from "../activities/tool-runs-db.ts";
+import { assertToolSpend, recordToolSpend } from "../cost/spend.ts";
 import { AGENTS_KEY, runAgentsTool } from "../agents/agents-tool.ts";
 import { mcpCallTool } from "../../tools/mcp/client.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
@@ -24,6 +25,8 @@ export async function testTool(
   }
   const meta = catalog.instances.get(key);
   const startedAt = new Date().toISOString();
+  const spend = { consumerKind: "tool" as const, consumerId: key, personId: userId, trigger: "test" };
+  const pricing = await assertToolSpend(env, spend, key);
   if (meta?.pluginKey === MCP_PLUGIN_KEY) {
     const remote = remoteToolName(name);
     if (!remote) return { error: "Choose a tool." };
@@ -43,7 +46,10 @@ export async function testTool(
         return called;
       }
       const output = await finishService(env, key, called);
+      const toolRunId = crypto.randomUUID();
+      const priced = await recordToolSpend(env, { ...spend, parentToolRunId: toolRunId }, key, pricing);
       await rememberToolRun(env, {
+        id: toolRunId,
         toolKey: key,
         userId,
         trigger: "test",
@@ -52,6 +58,9 @@ export async function testTool(
         input,
         output,
         startedAt,
+        costUsd: priced.costUsd,
+        promptTokens: priced.promptTokens,
+        completionTokens: priced.completionTokens,
       });
       return { output };
     } catch (error) {
@@ -74,7 +83,10 @@ export async function testTool(
         ? await runAgentsTool(env, userId, args)
         : await runPlugin(plugin, args, env, { userId });
     const output = plugin.key === AGENTS_KEY ? await finishService(env, AGENTS_KEY, service) : service;
+    const toolRunId = crypto.randomUUID();
+    const priced = await recordToolSpend(env, { ...spend, parentToolRunId: toolRunId }, key, pricing);
     await rememberToolRun(env, {
+      id: toolRunId,
       toolKey: key,
       userId,
       trigger: "test",
@@ -83,6 +95,9 @@ export async function testTool(
       input: args,
       output,
       startedAt,
+      costUsd: priced.costUsd,
+      promptTokens: priced.promptTokens,
+      completionTokens: priced.completionTokens,
     });
     return { output };
   } catch (error) {

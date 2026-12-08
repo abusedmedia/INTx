@@ -562,6 +562,7 @@ export function ToolsPage({
                       onPlacement={(placement) => onPlacement(selected.key, placement)}
                       onToggleEnabled={(enabled) => onToggleTool(selected, enabled)}
                       onDelete={() => onDelete(selected)}
+                      toolKey={selected.key}
                     />
                   )}
                 </Tabs.Panel>

@@ -70,7 +70,11 @@ export async function reviseApp(
         })),
       ],
       model,
-      { maxTokens: INTERFACE_MAX_TOKENS, signal },
+      {
+        maxTokens: INTERFACE_MAX_TOKENS,
+        signal,
+        spend: { consumerKind: "build", consumerId: appId, personId: ownerId, trigger: "build" },
+      },
     );
   } catch (error) {
     return { error: error instanceof Error ? error.message : "The app could not be generated." };

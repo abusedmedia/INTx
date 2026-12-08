@@ -21,6 +21,7 @@ export async function replyCraftedTool(
   content: string,
   messageId?: string,
   signal?: AbortSignal,
+  personId = "",
 ): Promise<{ ok: true } | { error: string }> {
   const tool = await readCraftedTool(env, key);
   if (!tool) return { error: "That tool is not on this deployment." };
@@ -47,7 +48,11 @@ export async function replyCraftedTool(
         { role: "user", content: content.slice(0, MAX_CONTENT) },
       ],
       model,
-      { maxTokens: 4096, signal },
+      {
+        maxTokens: 4096,
+        signal,
+        spend: { consumerKind: "build", consumerId: key, personId, trigger: "build" },
+      },
     );
   } catch (error) {
     return { error: error instanceof Error ? error.message : "The tool could not be written." };

@@ -3,6 +3,7 @@ import {
   Alert,
   Badge,
   Box,
+  Button,
   Center,
   Code,
   Collapse,
@@ -15,6 +16,7 @@ import {
   Checkbox,
   Tabs,
   Text,
+  TextInput,
   UnstyledButton,
 } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconTool } from "@tabler/icons-react";
@@ -760,6 +762,137 @@ function preview(text: string): string {
   return `${line.slice(0, 139)}…`;
 }
 
+function CostActivity() {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [groupId, setGroupId] = useState("");
+  const [userId, setUserId] = useState("");
+  const [tool, setTool] = useState("");
+  const [model, setModel] = useState("");
+  const [agent, setAgent] = useState("");
+  const [app, setApp] = useState("");
+  const [workflow, setWorkflow] = useState("");
+  const [summary, setSummary] = useState<{
+    usd: number;
+    promptTokens: number;
+    completionTokens: number;
+    byConsumer: { kind: string; usd: number }[];
+    byResource: { kind: string; id: string; usd: number }[];
+  } | null>(null);
+  const [events, setEvents] = useState<
+    {
+      id: string;
+      createdAt: string;
+      amountUsd: number;
+      resourceKind: string;
+      resourceId: string;
+      consumerKind: string;
+      consumerId: string;
+      personId: string;
+      trigger: string;
+    }[]
+  >([]);
+  const [alerts, setAlerts] = useState<{ scopeKind: string; scopeId: string; level: string }[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  function query(): string {
+    const params = new URLSearchParams();
+    if (from) params.set("from", new Date(from).toISOString());
+    if (to) params.set("to", new Date(to).toISOString());
+    if (groupId.trim()) params.set("groupId", groupId.trim());
+    if (userId.trim()) params.set("userId", userId.trim());
+    if (tool.trim()) params.set("tool", tool.trim());
+    if (model.trim()) params.set("model", model.trim());
+    if (agent.trim()) params.set("agent", agent.trim());
+    if (app.trim()) params.set("app", app.trim());
+    if (workflow.trim()) params.set("workflow", workflow.trim());
+    const text = params.toString();
+    return text ? `?${text}` : "";
+  }
+
+  function load() {
+    const suffix = query();
+    setError(null);
+    Promise.all([
+      api<{ summary: NonNullable<typeof summary>; alerts: typeof alerts }>(`/api/activities/cost/summary${suffix}`),
+      api<{ events: typeof events }>(`/api/activities/cost/events${suffix}`),
+    ])
+      .then(([sum, list]) => {
+        setSummary(sum.summary);
+        setAlerts(sum.alerts ?? []);
+        setEvents(list.events);
+      })
+      .catch((err: unknown) => setError(messageOf(err)));
+  }
+
+  useEffect(() => {
+    load();
+    // The first view is the current ledger, before the person narrows it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <ScrollArea className="intx-page" type="auto" offsetScrollbars>
+      <Stack gap="md" p="md">
+        {alerts.length > 0 ? (
+          <Alert color="yellow" title="A monthly limit was crossed">
+            {alerts.map((item) => `${item.level}: ${item.scopeKind} ${item.scopeId}`.trim()).join(" · ")}
+          </Alert>
+        ) : null}
+        {error ? <Alert color="red">{error}</Alert> : null}
+        <Group grow align="flex-end">
+          <TextInput label="From" type="date" value={from} onChange={(event) => setFrom(event.currentTarget.value)} />
+          <TextInput label="To" type="date" value={to} onChange={(event) => setTo(event.currentTarget.value)} />
+          <TextInput label="Group" value={groupId} onChange={(event) => setGroupId(event.currentTarget.value)} />
+          <TextInput label="User" value={userId} onChange={(event) => setUserId(event.currentTarget.value)} />
+        </Group>
+        <Group grow align="flex-end">
+          <TextInput label="Tool" value={tool} onChange={(event) => setTool(event.currentTarget.value)} />
+          <TextInput label="Model" placeholder="provider:model" value={model} onChange={(event) => setModel(event.currentTarget.value)} />
+          <TextInput label="Agent" value={agent} onChange={(event) => setAgent(event.currentTarget.value)} />
+          <TextInput label="App" value={app} onChange={(event) => setApp(event.currentTarget.value)} />
+          <TextInput label="Workflow" value={workflow} onChange={(event) => setWorkflow(event.currentTarget.value)} />
+          <Button onClick={() => load()}>Apply</Button>
+        </Group>
+        {summary ? (
+          <Paper withBorder p="md">
+            <Text fw={600}>Total {formatCostUsd(summary.usd)}</Text>
+            <Text size="sm" c="dimmed">
+              {formatTokenCount(summary.promptTokens)} input tokens · {formatTokenCount(summary.completionTokens)} output tokens
+            </Text>
+            <Text size="sm" mt="xs">
+              {summary.byConsumer.map((item) => `${item.kind} ${formatCostUsd(item.usd)}`).join(" · ") || "No spend in this range."}
+            </Text>
+            <Stack gap={4} mt="sm">
+              {summary.byResource.map((item) => (
+                <Text key={`${item.kind}:${item.id}`} size="sm">
+                  {item.kind} {item.id} · {formatCostUsd(item.usd)}
+                </Text>
+              ))}
+            </Stack>
+          </Paper>
+        ) : (
+          <Loader size="sm" />
+        )}
+        <Stack gap="xs">
+          {events.map((event) => (
+            <Paper key={event.id} withBorder p="sm">
+              <Text size="sm" fw={600}>
+                {formatCostUsd(event.amountUsd)} · {event.resourceKind} {event.resourceId}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {event.consumerKind}
+                {event.consumerId ? ` ${event.consumerId}` : ""} · {event.trigger || "call"} · {event.personId || "No person"} ·{" "}
+                {absoluteTime(event.createdAt)}
+              </Text>
+            </Paper>
+          ))}
+        </Stack>
+      </Stack>
+    </ScrollArea>
+  );
+}
+
 export function ActivitiesPage({
   user,
   admin,
@@ -1067,7 +1200,7 @@ export function ActivitiesPage({
             ? loadedTools
             : true;
   const listItems =
-    kind === "models"
+    kind === "cost"
       ? []
       : kind === "agents"
       ? agents.map((agent) => ({
@@ -1131,8 +1264,8 @@ export function ActivitiesPage({
   const selectedRun = agentDetail?.runs.find((run) => run.id === selectedRunId) ?? null;
   const activeAsideTab = selectedRun ? asideTab : "details";
   const emptyLabel =
-    kind === "models"
-      ? "Model activity is not available yet."
+    kind === "cost"
+      ? "Spending is shown for the filters above the list."
       : kind === "apps"
       ? apps.length === 0
         ? "No app opens yet."
@@ -1190,10 +1323,8 @@ export function ActivitiesPage({
         setAsideOpen(true);
       }}
     >
-      {kind === "models" ? (
-        <Box className="intx-page intx-page--empty">
-          <EmptyBody picture="agent" sentence="Model activity is not available yet." />
-        </Box>
+      {kind === "cost" ? (
+        <CostActivity />
       ) : kind === "workflows" ? (
         <WorkflowActivity
           loaded={listLoaded}

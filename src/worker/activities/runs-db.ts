@@ -1,3 +1,4 @@
+import { rollupRunCost } from "../cost/spend.ts";
 import { parseRunProgress, serializeRunProgress, type RunProgress } from "./run-progress";
 import { agentHasChat } from "../agents/agent-stub";
 import { agentSharing, interactionUserId, runMatchesStore } from "../agents/agent-sharing.ts";
@@ -147,6 +148,13 @@ export async function finishRun(
       runId,
     )
     .run();
+  if ((result.meta.changes ?? 0) > 0) {
+    try {
+      await rollupRunCost(env, runId);
+    } catch {
+      // The run is finished even when the cost rollup cannot be written.
+    }
+  }
   return (result.meta.changes ?? 0) > 0;
 }
 

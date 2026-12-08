@@ -38,6 +38,7 @@ import {
 import { appIdsExist, listDeploymentInterfaces } from "../apps/apps-db";
 import { listAdminTools } from "../tools/tools";
 import { parseSectionList } from "./sections";
+import { readGroupCostLimits, writeGroupCostLimits } from "../cost/spend.ts";
 import { listedUserInput, normalizeEmail } from "./users";
 import { addListedUser, deleteUser, listUserGroupIds, listUsers, readUser, replaceUserGroups } from "./users-db";
 
@@ -48,7 +49,7 @@ function failure(value: object): value is { error: string } {
 async function groupDetail(env: Env, groupId: string) {
   const group = await readGroup(env, groupId);
   if (!group) return null;
-  const [members, toolKeys, agentIds, appIds, widgetTypes, sections, editing, catalog, agents, deploymentApps] =
+  const [members, toolKeys, agentIds, appIds, widgetTypes, sections, editing, catalog, agents, deploymentApps, costLimits] =
     await Promise.all([
       listGroupMembers(env, groupId),
       listGroupToolKeys(env, groupId),
@@ -60,9 +61,11 @@ async function groupDetail(env: Env, groupId: string) {
       listAdminTools(env),
       listDeploymentAgents(env),
       listDeploymentInterfaces(env),
+      readGroupCostLimits(env, groupId),
     ]);
   return {
     group,
+    costLimits,
     members,
     sections,
     editing,
@@ -186,6 +189,7 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       sections?: unknown;
       editing?: unknown;
       appBuilderMcp?: unknown;
+      costLimits?: unknown;
     }>();
     const hasName = body.name !== undefined;
     const hasTools = body.toolKeys !== undefined;
@@ -195,6 +199,7 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
     const hasSections = body.sections !== undefined;
     const hasEditing = body.editing !== undefined;
     const hasAppBuilderMcp = body.appBuilderMcp !== undefined;
+    const hasCostLimits = body.costLimits !== undefined;
     if (
       !hasName &&
       !hasTools &&
@@ -203,7 +208,8 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       !hasWidgets &&
       !hasSections &&
       !hasEditing &&
-      !hasAppBuilderMcp
+      !hasAppBuilderMcp &&
+      !hasCostLimits
     ) {
       return c.json(
         { error: "Send a name, tools, agents, apps, widgets, sections, editing, or App Builder on MCP to update." },
@@ -271,6 +277,11 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       );
       if (grantError) return c.json({ error: grantError }, 400);
       await replaceGroupWidgetTypes(c.env, groupId, storedWidgetGrants(selected));
+    }
+
+    if (hasCostLimits) {
+      const saved = await writeGroupCostLimits(c.env, groupId, body.costLimits);
+      if ("error" in saved) return c.json({ error: saved.error }, 400);
     }
 
     if (hasAppBuilderMcp) {

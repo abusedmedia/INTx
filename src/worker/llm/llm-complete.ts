@@ -6,6 +6,7 @@ import { readLlmRuntime, type LlmRuntimeConfig } from "./llm-config";
 import { readAnthropicContent, readResponsesOutput, splitPartialThink } from "./llm-reasoning";
 import { readAnthropicBlocks, readCloudflareStream, readResponsesStream, streamSource } from "./llm-stream";
 import { extractToolCalls, type ToolCall } from "../tools/tool-calls";
+import { assertModelSpend, recordModelSpend, type SpendContext } from "../cost/spend.ts";
 
 export type LlmTool = AiTextGenerationToolLegacyInput;
 
@@ -38,7 +39,7 @@ export async function completeText(
   env: Env,
   messages: LlmTurnMessage[],
   agent?: { provider: string; model: string } | null,
-  options?: { maxTokens?: number; signal?: AbortSignal },
+  options?: { maxTokens?: number; signal?: AbortSignal; spend?: SpendContext },
 ): Promise<string> {
   const result = await completeLlm(env, messages, [], agent, options);
   return result.text;
@@ -49,7 +50,13 @@ export async function completeLlm(
   messages: LlmTurnMessage[],
   tools: LlmTool[],
   agent?: { provider: string; model: string } | null,
-  options?: { maxTokens?: number; responseSchema?: ResponseSchema; onUpdate?: (update: LlmUpdate) => void; signal?: AbortSignal },
+  options?: {
+    maxTokens?: number;
+    responseSchema?: ResponseSchema;
+    onUpdate?: (update: LlmUpdate) => void;
+    signal?: AbortSignal;
+    spend?: SpendContext;
+  },
 ): Promise<LlmCompletion> {
   const maxTokens = options?.maxTokens ?? MAX_TOKENS;
   const schema = options?.responseSchema;
@@ -57,6 +64,9 @@ export async function completeLlm(
   const signal = options?.signal;
   const datedMessages = injectCurrentDateTime(messages);
   const config = await readLlmRuntime(env, agent ?? { provider: "", model: "" });
+  if (options?.spend) {
+    await assertModelSpend(env, { ...options.spend, provider: config.provider, model: config.model });
+  }
   if (config.provider !== "cloudflare" && !config.apiKey) {
     const secret = llmProviderSecret(config.provider);
     throw new Error(secret ? `Set ${secret} on this Worker.` : "This provider is not available.");
@@ -71,10 +81,28 @@ export async function completeLlm(
     return completeCloudflare(env, config.model, datedMessages, tools, maxTokens, responseSchema, onUpdate, signal);
   };
   try {
-    return await run(schema);
+    const result = await run(schema);
+    if (options?.spend) {
+      await recordModelSpend(env, {
+        ...options.spend,
+        provider: config.provider,
+        model: config.model,
+        measured: result.usage,
+      });
+    }
+    return result;
   } catch (error) {
     if (!schema || !schemaUnsupported(error)) throw error;
-    return run();
+    const result = await run();
+    if (options?.spend) {
+      await recordModelSpend(env, {
+        ...options.spend,
+        provider: config.provider,
+        model: config.model,
+        measured: result.usage,
+      });
+    }
+    return result;
   }
 }
 

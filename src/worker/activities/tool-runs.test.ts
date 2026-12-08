@@ -58,6 +58,40 @@ test("a tool call records who ran it, the payload, and whether it finished", asy
   assert.equal(inserts[1]?.[8], "ok");
 });
 
+test("a priced tool call stores the ledger tokens and the USD", async () => {
+  const inserts: unknown[][] = [];
+  const env = {
+    DB: {
+      prepare(sql: string) {
+        return {
+          bind(...args: unknown[]) {
+            return {
+              async run() {
+                if (sql.includes("INSERT INTO tool_runs")) inserts.push(args);
+              },
+            };
+          },
+        };
+      },
+    },
+  } as unknown as Env;
+  await rememberToolRun(env, {
+    toolKey: "hubspot",
+    userId: "user-1",
+    trigger: "agent",
+    status: "done",
+    error: null,
+    input: {},
+    output: "ok",
+    costUsd: 0.0005,
+    promptTokens: 1000,
+    completionTokens: 0,
+  });
+  assert.equal(inserts[0]?.[11], 0.0005);
+  assert.equal(inserts[0]?.[12], 1000);
+  assert.equal(inserts[0]?.[13], 0);
+});
+
 test("a failed activity write does not throw", async () => {
   const env = {
     DB: {

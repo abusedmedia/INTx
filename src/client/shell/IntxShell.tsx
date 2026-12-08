@@ -145,7 +145,7 @@ type InterfaceShellProps = {
   children: ReactNode;
 };
 
-export type SettingsNavId = "users" | "groups" | "agents" | "model";
+export type SettingsNavId = "users" | "groups" | "agents" | "model" | "cost";
 
 type SettingsGroupItem = { id: string; name: string };
 
@@ -276,7 +276,7 @@ type ActivityAgentItem = {
 
 type ActivityOption = { id: string; label: string };
 
-export type ActivityKind = "agents" | "apps" | "workflows" | "tools" | "models";
+export type ActivityKind = "agents" | "apps" | "workflows" | "tools" | "cost";
 
 type ActivitiesShellProps = {
   section: "activities";
@@ -416,6 +416,7 @@ const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconUser }[
   { id: "groups", label: "Groups", icon: IconUsers },
   { id: "agents", label: "Agents", icon: IconRobot },
   { id: "model", label: "Model", icon: IconCpu },
+  { id: "cost", label: "Cost", icon: IconActivity },
 ];
 
 export function IntxShell(
@@ -977,11 +978,11 @@ export function IntxShell(
                 { label: "Apps", value: "apps" },
                 { label: "Workflows", value: "workflows" },
                 { label: "Tools", value: "tools" },
-                { label: "Models", value: "models", disabled: true },
+                { label: "Cost", value: "cost" },
               ]}
               onChange={(value) => activitiesProps.onKind(value as ActivityKind)}
             />
-            {activitiesProps.admin && activitiesProps.kind !== "tools" && activitiesProps.kind !== "models" ? (
+            {activitiesProps.admin && activitiesProps.kind !== "tools" && activitiesProps.kind !== "cost" ? (
               <Select
                 label="Owner"
                 size="xs"

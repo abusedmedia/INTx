@@ -12,7 +12,7 @@ A person signs in with Google when **Settings → Users** already lists their em
 | **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat, Source, History, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb`), and workflows (`intx.callWorkflow`). |
 | **Tools** | Eleven instantiable kinds: Code, API, Postgres, MCP, Dropbox, Google Drive / Sheets / Docs, Trello, HubSpot, INTx Bridge. Build + Test + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. |
 | **Workflows** | Deterministic steps over tools, agent database calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
-| **Activities** | Agent runs (tokens/cost), app opens, tool calls, workflow jobs. Admins can filter by owner. |
+| **Activities** | Agent runs, app opens, tool calls, workflow jobs, and a Cost view (USD and tokens by model, tool, agent, app, workflow, group, and user). |
 | **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools for apps, workflows, and agents. |
 | **Clients** | Web UI, Chrome side panel (`npm run build:extension`), Mac menu-bar companion (`npm run build:macos`). |
 
@@ -44,7 +44,7 @@ A person who can open an app can run its checked tools, agent turns, and databas
 
 ## Settings and deployment config
 
-**Settings** (D1): Users (sign-in allowlist), Groups, Agents (default prompt and model for new agents), Model (Cloudflare / OpenAI / Anthropic catalogs and optional USD rates per 1M tokens).
+**Settings** (D1): Users (sign-in allowlist), Groups (including a monthly USD limit per member for agents, apps, and workflows), Agents (default prompt and model for new agents), Model (catalogs, USD per 1M input and output tokens, and tokens added per call), and Cost (organization monthly caps on models, tools, and the deployment, plus alert addresses). A group limit is the tightest limit among the groups a person belongs to, and it covers every item in that category, including ones they create. Organization caps live only in Settings → Cost. Tool and model pages set the price, not the ceiling. A call that cannot be priced does not run when a blocking cap applies. Build chats count toward the model cap. A public app spends as its owner. Tool Test, Schedule, and API are limited only by the tool's organization cap.
 
 **Worker vars** (not edited in Settings): `ACCENT_COLOR`, `LIVE_DICTATION` (`true` for Live Nova-3), `COMPANY_NAME`, `COMPANY_LOGO`, `EMAIL_FROM`, `AI_MODEL` (fallback when the Cloudflare model list is empty).
 

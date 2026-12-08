@@ -161,6 +161,7 @@ export async function performTurn(env: Env, runId: string): Promise<TurnOutcome>
       callUserId: turnCallUserId(run.trigger, run.launcherUserId, agent.owner_id),
       storeUserId,
       signal: controller.signal,
+      runId,
       onProgress: (progress) => writer.update(progress),
     });
     return {

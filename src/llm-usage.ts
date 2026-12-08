@@ -15,6 +15,8 @@ export type LlmAllowedModel = {
   id: string;
   inputPerMillion: number | null;
   outputPerMillion: number | null;
+  /** Synthetic input tokens added on every completion. Default 0. */
+  tokensPerCall: number;
 };
 
 function nonNegInt(value: unknown): number | null {

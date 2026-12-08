@@ -27,7 +27,7 @@ export function mountPublicAppRoutes(app: Hono<AppEnv>): void {
     const body = await c.req.json().catch(() => null);
     const result = await callFromApp(c.env, opened.ownerId, opened.appId, body, {
       storeUserId: "",
-      launcherUserId: "",
+      launcherUserId: opened.ownerId,
       database: false,
     });
     if (failure(result)) {

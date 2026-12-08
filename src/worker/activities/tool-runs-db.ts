@@ -52,6 +52,10 @@ export type ToolRunRecord = {
   output?: string;
   /** ISO start time. Defaults to finish time when omitted. */
   startedAt?: string;
+  costUsd?: number | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  id?: string;
 };
 
 type ToolListRow = {
@@ -94,17 +98,19 @@ export function clipToolRunPayload(value: unknown): string {
   return `${text.slice(0, MAX_TOOL_RUN_PAYLOAD)}…`;
 }
 
-export async function recordToolRun(env: Env, input: ToolRunRecord): Promise<void> {
+export async function recordToolRun(env: Env, input: ToolRunRecord): Promise<string> {
   const finishedAt = new Date().toISOString();
   const started = (input.startedAt ?? "").trim();
   const createdAt = started && !Number.isNaN(Date.parse(started)) ? started : finishedAt;
+  const id = input.id?.trim() || crypto.randomUUID();
   await env.DB.prepare(
     `INSERT INTO tool_runs (
-       id, tool_key, user_id, caller, trigger, status, error, input, output, created_at, finished_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       id, tool_key, user_id, caller, trigger, status, error, input, output, created_at, finished_at,
+       cost_usd, prompt_tokens, completion_tokens
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
-      crypto.randomUUID(),
+      id,
       input.toolKey,
       input.userId || null,
       input.caller?.trim() || "",
@@ -115,8 +121,12 @@ export async function recordToolRun(env: Env, input: ToolRunRecord): Promise<voi
       clipToolRunPayload(input.output ?? ""),
       createdAt,
       finishedAt,
+      input.costUsd ?? null,
+      input.promptTokens ?? null,
+      input.completionTokens ?? null,
     )
     .run();
+  return id;
 }
 
 /** A failed activity write does not change the tool result. */

@@ -37,6 +37,7 @@ import type { AppSection } from "../sections";
 import { IntxShell, type SettingsNavId } from "../shell/IntxShell";
 import { GroupEditor, type GroupRecord } from "./GroupsAdmin";
 import { UsersPanel } from "./UsersAdmin";
+import { CostAdmin } from "./CostAdmin";
 
 type User = { id: string; email: string; name: string };
 type ModelRow = {
@@ -44,6 +45,7 @@ type ModelRow = {
   id: string;
   inputPerMillion: string;
   outputPerMillion: string;
+  tokensPerCall: string;
 };
 type ModelDraft = { rows: ModelRow[] };
 
@@ -66,6 +68,7 @@ function draftFromModels(models: LlmAllowedModel[]): ModelDraft {
       id: model.id,
       inputPerMillion: rateField(model.inputPerMillion),
       outputPerMillion: rateField(model.outputPerMillion),
+      tokensPerCall: rateField(model.tokensPerCall),
     })),
   };
 }
@@ -76,12 +79,13 @@ function payloadFromDraft(draft: ModelDraft): LlmAllowedModel[] {
       id: row.id.trim(),
       inputPerMillion: row.inputPerMillion.trim() === "" ? null : Number(row.inputPerMillion.trim()),
       outputPerMillion: row.outputPerMillion.trim() === "" ? null : Number(row.outputPerMillion.trim()),
+      tokensPerCall: row.tokensPerCall.trim() === "" ? 0 : Number(row.tokensPerCall.trim()),
     }))
     .filter((row) => row.id.length > 0);
 }
 
 function emptyModelRow(): ModelRow {
-  return { key: crypto.randomUUID(), id: "", inputPerMillion: "", outputPerMillion: "" };
+  return { key: crypto.randomUUID(), id: "", inputPerMillion: "", outputPerMillion: "", tokensPerCall: "" };
 }
 
 function ModelAllowList({
@@ -162,6 +166,15 @@ function ModelAllowList({
                   placeholder="optional"
                   disabled={disabled}
                   onChange={(event) => patchRow(row.key, { outputPerMillion: event.currentTarget.value })}
+                />
+                <TextInput
+                  label="Tokens per call"
+                  description="Added to input tokens on every completion."
+                  aria-label={`Model ${index + 1} tokens per call`}
+                  value={row.tokensPerCall}
+                  placeholder="0"
+                  disabled={disabled}
+                  onChange={(event) => patchRow(row.key, { tokensPerCall: event.currentTarget.value })}
                 />
               </Group>
             </Stack>
@@ -457,6 +470,7 @@ export function SettingsPage({
               />
             ) : null}
             {nav === "users" ? <UsersPanel selfId={user.id} /> : null}
+            {nav === "cost" ? <CostAdmin /> : null}
             {nav === "agents" ? (
               <Stack gap="md">
                 <Text c="dimmed" size="sm">

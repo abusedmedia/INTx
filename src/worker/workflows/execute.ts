@@ -8,6 +8,7 @@ import { getAgentForOwner } from "../agents/agents-db.ts";
 import { cronMatches, scheduleMinute } from "../triggers/cron.ts";
 import { readMcpCall, readArgumentsObject } from "../tools/tool-triggers.ts";
 import { finishService, loadToolCatalog, runPlugin } from "../tools/tools.ts";
+import { assertToolSpend, recordToolSpend, rollupJobCost } from "../cost/spend.ts";
 import { runMcpCall } from "../tools/mcp-client-oauth.ts";
 import {
   inputObjectError,
@@ -196,7 +197,13 @@ export async function executeWorkflowStep(
       ? await callStepWorkflow(env, step, args.arguments, job, nest)
       : step.agentId
         ? await callStepDatabase(env, step, args.arguments, { ownerId: job.ownerId, userId: job.userId })
-        : await callStepTool(env, step.toolKey, args.arguments, job.userId);
+        : await callStepTool(env, step.toolKey, args.arguments, {
+            consumerKind: "workflow",
+            consumerId: job.workflowId,
+            personId: job.userId || job.ownerId,
+            trigger: job.trigger,
+            parentJobId: job.id,
+          });
     const output = parseToolOutput(text);
     if (!trackTopLevel) return { ok: true, output, steps: running };
     const steps = mark(running, step.id, {
@@ -278,7 +285,12 @@ export async function previewWorkflowStep(
     }
     const text = step.agentId
       ? await callStepDatabase(env, step, args.arguments, { ownerId: userId, userId })
-      : await callStepTool(env, step.toolKey, args.arguments, userId);
+      : await callStepTool(env, step.toolKey, args.arguments, {
+          consumerKind: "workflow",
+          consumerId: step.workflowId ?? "",
+          personId: userId,
+          trigger: "test",
+        });
     return { input: args.arguments, output: parseToolOutput(text) };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The step failed.";
@@ -294,6 +306,11 @@ export async function completeWorkflowJob(
   const current = await readJob(env, jobId);
   if (!current || current.status !== "running") return;
   await finishJobRecord(env, jobId, outcome);
+  try {
+    await rollupJobCost(env, jobId);
+  } catch {
+    // The job is finished even when the cost rollup cannot be written.
+  }
   await deliverWorkflowWebhook(env, current.workflowId, {
     jobId,
     trigger: current.trigger,
@@ -346,21 +363,37 @@ async function callStepWorkflow(
   return JSON.stringify(result.output);
 }
 
-async function callStepTool(env: Env, toolKey: string, args: Record<string, unknown>, userId: string): Promise<string> {
+async function callStepTool(
+  env: Env,
+  toolKey: string,
+  args: Record<string, unknown>,
+  spend: { consumerKind: "workflow"; consumerId: string; personId: string; trigger: string; parentJobId?: string },
+): Promise<string> {
   const catalog = await loadToolCatalog(env);
   const plugin = catalog.tools.find((item) => item.key === toolKey);
   if (!plugin || !isToolEnabled(catalog.enabled, toolKey)) {
     throw new PermanentStepError("Turn this tool on before this step can run.");
   }
-  const meta = catalog.instances.get(toolKey);
-  if (meta?.pluginKey === MCP_PLUGIN_KEY) {
-    const call = readMcpCall(args);
-    if ("error" in call) throw new PermanentStepError(call.error);
-    const called = await runMcpCall(env, toolKey, meta.settings, (auth) => mcpCallTool(auth, call.name, call.arguments));
-    if (typeof called !== "string") throw new PermanentStepError(called.error);
-    return finishService(env, toolKey, called);
+  let pricing;
+  try {
+    pricing = await assertToolSpend(env, spend, toolKey);
+  } catch (error) {
+    throw new PermanentStepError(error instanceof Error ? error.message : "This step is over its spending limit.");
   }
-  return runPlugin(plugin, args, env, { userId });
+  const meta = catalog.instances.get(toolKey);
+  const output =
+    meta?.pluginKey === MCP_PLUGIN_KEY
+      ? await (async () => {
+          const call = readMcpCall(args);
+          if ("error" in call) throw new PermanentStepError(call.error);
+          const called = await runMcpCall(env, toolKey, meta.settings, (auth) => mcpCallTool(auth, call.name, call.arguments));
+          if (typeof called !== "string") throw new PermanentStepError(called.error);
+          return finishService(env, toolKey, called);
+        })()
+      : await runPlugin(plugin, args, env, { userId: spend.personId });
+  const toolRunId = crypto.randomUUID();
+  await recordToolSpend(env, { ...spend, parentToolRunId: toolRunId }, toolKey, pricing);
+  return output;
 }
 
 async function callStepDatabase(

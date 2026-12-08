@@ -154,6 +154,7 @@ export async function deleteGroup(env: Env, groupId: string): Promise<boolean> {
     env.DB.prepare("DELETE FROM group_apps WHERE group_id = ?").bind(groupId),
     env.DB.prepare("DELETE FROM group_widgets WHERE group_id = ?").bind(groupId),
     env.DB.prepare("DELETE FROM group_sections WHERE group_id = ?").bind(groupId),
+    env.DB.prepare("DELETE FROM group_cost_limits WHERE group_id = ?").bind(groupId),
     env.DB.prepare("DELETE FROM groups WHERE id = ?").bind(groupId),
   ]);
   return true;

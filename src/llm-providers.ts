@@ -1,3 +1,4 @@
+import { normalizeTokensPerCall } from "./cost.ts";
 import {
   normalizePerMillion,
   type LlmAllowedModel,
@@ -28,6 +29,7 @@ export type LlmAllowedModelInput = {
   model?: string;
   inputPerMillion?: unknown;
   outputPerMillion?: unknown;
+  tokensPerCall?: unknown;
 };
 
 export const MAX_ALLOWED_MODELS = 24;
@@ -100,7 +102,7 @@ function modelIdError(provider: LlmProviderId): string {
 function parseAllowedEntry(item: unknown): LlmAllowedModel | null {
   if (typeof item === "string") {
     const id = item.trim();
-    return id ? { id, inputPerMillion: null, outputPerMillion: null } : null;
+    return id ? { id, inputPerMillion: null, outputPerMillion: null, tokensPerCall: 0 } : null;
   }
   if (!item || typeof item !== "object") return null;
   const record = item as Record<string, unknown>;
@@ -109,10 +111,12 @@ function parseAllowedEntry(item: unknown): LlmAllowedModel | null {
   if (!id) return null;
   const input = normalizePerMillion(record.inputPerMillion);
   const output = normalizePerMillion(record.outputPerMillion);
+  const tokens = normalizeTokensPerCall(record.tokensPerCall);
   return {
     id,
     inputPerMillion: input.ok ? input.value : null,
     outputPerMillion: output.ok ? output.value : null,
+    tokensPerCall: tokens.ok ? tokens.value : 0,
   };
 }
 
@@ -137,7 +141,9 @@ export function normalizeAllowedModels(
     if (!input.ok) return input;
     const output = normalizePerMillion(typeof raw === "string" ? null : raw.outputPerMillion);
     if (!output.ok) return output;
-    cleaned.push({ id, inputPerMillion: input.value, outputPerMillion: output.value });
+    const tokens = normalizeTokensPerCall(typeof raw === "string" ? null : raw.tokensPerCall);
+    if (!tokens.ok) return tokens;
+    cleaned.push({ id, inputPerMillion: input.value, outputPerMillion: output.value, tokensPerCall: tokens.value });
   }
   return { ok: true, models: cleaned };
 }
@@ -164,7 +170,7 @@ export function parseStoredAllowed(listJson: string | null, legacyModel: string)
     return unique;
   }
   const legacy = legacyModel.trim();
-  return legacy ? [{ id: legacy, inputPerMillion: null, outputPerMillion: null }] : [];
+  return legacy ? [{ id: legacy, inputPerMillion: null, outputPerMillion: null, tokensPerCall: 0 }] : [];
 }
 
 export function allowedModelIds(models: readonly LlmAllowedModel[]): string[] {

@@ -37,6 +37,7 @@ export async function replyAgentInstructionsAssist(
     history?: AgentPromptAssistMessage[];
   },
   signal?: AbortSignal,
+  personId = "",
 ): Promise<{ reply: string; instructions: string | null } | { error: string }> {
   const message = input.message?.trim() ?? "";
   if (message.length < 1) return { error: "Write a message for the assistant." };
@@ -66,7 +67,11 @@ export async function replyAgentInstructionsAssist(
         { role: "user", content: turn.slice(0, MAX_CONTENT) },
       ],
       model,
-      { maxTokens: 2048, signal },
+      {
+        maxTokens: 2048,
+        signal,
+        spend: { consumerKind: "build", consumerId: "assist", personId, trigger: "build" },
+      },
     );
   } catch (error) {
     const msg = error instanceof Error ? error.message : "The model did not respond.";

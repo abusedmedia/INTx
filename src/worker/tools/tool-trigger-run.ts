@@ -27,6 +27,7 @@ import {
   type ToolWebhookBody,
 } from "./tool-triggers.ts";
 import { rememberToolRun } from "../activities/tool-runs-db.ts";
+import { assertToolSpend, recordToolSpend, type SpendContext } from "../cost/spend.ts";
 import { finishService, loadToolCatalog, runPlugin, setToolMcp } from "./tools.ts";
 import { runMcpCall } from "./mcp-client-oauth.ts";
 
@@ -107,6 +108,7 @@ export async function runTriggeredTool(
   if ("error" in body) return { error: body.error, status: 400 };
   const runCaller = trigger === "api" ? caller : "";
   const startedAt = new Date().toISOString();
+  const pricing = await assertToolSpend(env, toolSpend(trigger, key, ""), key);
 
   let input: unknown = body.value;
   try {
@@ -153,7 +155,10 @@ export async function runTriggeredTool(
       output = await runPlugin(plugin, args.arguments, env);
     }
     await deliverToolWebhook(env, key, { trigger, input, output, status: "done", error: null });
+    const toolRunId = crypto.randomUUID();
+    const priced = await recordToolSpend(env, { ...toolSpend(trigger, key, ""), parentToolRunId: toolRunId }, key, pricing);
     await rememberToolRun(env, {
+      id: toolRunId,
       toolKey: key,
       userId: "",
       caller: runCaller,
@@ -163,6 +168,9 @@ export async function runTriggeredTool(
       input,
       output,
       startedAt,
+      costUsd: priced.costUsd,
+      promptTokens: priced.promptTokens,
+      completionTokens: priced.completionTokens,
     });
     return { output };
   } catch (error) {
@@ -189,15 +197,33 @@ export async function noteToolResult(
   input: unknown,
   run: () => Promise<string>,
   userId = "",
+  spend?: SpendContext,
 ): Promise<string> {
   const closed = toolMcpClosed(toolKey);
   const startedAt = new Date().toISOString();
+  const context = spend ?? toolSpend(trigger, toolKey, userId);
+  const pricing = await assertToolSpend(env, context, toolKey);
   try {
     const output = await run();
     if (!closed) {
       await deliverToolWebhook(env, toolKey, { trigger, input, output, status: "done", error: null });
     }
-    await rememberToolRun(env, { toolKey, userId, trigger, status: "done", error: null, input, output, startedAt });
+    const toolRunId = crypto.randomUUID();
+    const priced = await recordToolSpend(env, { ...context, parentToolRunId: toolRunId }, toolKey, pricing);
+    await rememberToolRun(env, {
+      id: toolRunId,
+      toolKey,
+      userId,
+      trigger,
+      status: "done",
+      error: null,
+      input,
+      output,
+      startedAt,
+      costUsd: priced.costUsd,
+      promptTokens: priced.promptTokens,
+      completionTokens: priced.completionTokens,
+    });
     return output;
   } catch (error) {
     const message = (error instanceof Error ? error.message : "The tool call failed.").slice(0, 500);
@@ -205,6 +231,16 @@ export async function noteToolResult(
     await rememberToolRun(env, { toolKey, userId, trigger, status: "error", error: message, input, startedAt });
     throw error;
   }
+}
+
+function toolSpend(trigger: ToolCallTrigger, toolKey: string, userId: string): SpendContext {
+  const direct = trigger === "schedule" || trigger === "api" || trigger === "mcp";
+  return {
+    consumerKind: direct ? "tool" : trigger === "app" ? "app" : "agent",
+    consumerId: direct ? toolKey : "",
+    personId: userId,
+    trigger,
+  };
 }
 
 export async function deliverToolWebhook(env: Env, toolKey: string, payload: ToolWebhookBody): Promise<void> {

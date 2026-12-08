@@ -28,7 +28,8 @@ import { startWorkflowJob, waitForWorkflowJob } from "../workflows/execute";
 import { getAgentById } from "./agents-db";
 import type { ChatStep } from "../chat/chat-steps";
 import { findAllowedModel, ratesForModel } from "../../llm-providers";
-import { costUsdFromUsage, sumCostUsd, sumUsage, type LlmUsage } from "../../llm-usage.ts";
+import { chargeFromPricing } from "../../cost.ts";
+import { sumCostUsd, sumUsage, type LlmUsage } from "../../llm-usage.ts";
 import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "../llm/llm-complete";
 import { readLlmPublic, readLlmRuntime } from "../llm/llm-config";
 import type { RunProgress, RunTurnUsage } from "../activities/run-progress";
@@ -94,6 +95,7 @@ export async function runTurn(
     storeUserId?: string;
     onProgress?: (progress: RunProgress) => void;
     signal?: AbortSignal;
+    runId?: string;
   },
 ): Promise<TurnResult> {
   const plugins = await listToolsForAgent(env, options.agentId);
@@ -179,9 +181,13 @@ export async function runTurn(
     readLlmPublic(env),
     readLlmRuntime(env, agent),
   ]);
-  const runtimeRates = ratesForModel(
-    findAllowedModel(llmPublic.allowed, runtime.provider, runtime.model),
-  );
+  const allowedModel = findAllowedModel(llmPublic.allowed, runtime.provider, runtime.model);
+  const runtimeRates = ratesForModel(allowedModel);
+  const modelPricing = {
+    ...runtimeRates,
+    tokensPerCall: allowedModel?.tokensPerCall ?? 0,
+  };
+  const spendPerson = options.callUserId || options.ownerId;
   const show = (status: string, partial = "") => {
     if (!options.onProgress) return;
     options.onProgress({
@@ -199,7 +205,7 @@ export async function runTurn(
       ...usage,
       provider: runtime.provider,
       model: runtime.model,
-      costUsd: costUsdFromUsage(usage, runtimeRates),
+      costUsd: chargeFromPricing(usage, modelPricing).costUsd,
     };
   };
   const callModel = async (history: LlmTurnMessage[], modelTools: LlmTool[], schema?: ResponseSchema) => {
@@ -207,6 +213,13 @@ export async function runTurn(
       ...(schema ? { responseSchema: schema } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       onUpdate: (update) => note(update.thought),
+      spend: {
+        consumerKind: "agent",
+        consumerId: options.agentId,
+        personId: spendPerson,
+        trigger: "agent",
+        ...(options.runId ? { parentRunId: options.runId } : {}),
+      },
     });
     callUsages.push(priceTurn(result.usage));
     return result;
@@ -281,6 +294,13 @@ export async function runTurn(
           options.agentId,
           options.callUserId ?? "",
           storeUserId,
+          {
+            consumerKind: "agent",
+            consumerId: options.agentId,
+            personId: spendPerson,
+            trigger: "agent",
+            ...(options.runId ? { parentRunId: options.runId } : {}),
+          },
         );
       } catch (error) {
         toolContent = JSON.stringify({
@@ -479,6 +499,7 @@ async function executeToolCall(
   agentId: string,
   callUserId: string,
   storeUserId: string,
+  spend?: import("../cost/spend.ts").SpendContext,
 ): Promise<string> {
   const stored = await runAgentStore(env, ownerId, agentId, call.name, call.arguments, storeUserId);
   if (stored !== null) return stored;
@@ -493,6 +514,7 @@ async function executeToolCall(
       call.arguments,
       () => runPlugin(plugin, call.arguments, env, { userId: callUserId }),
       callUserId,
+      spend,
     );
   }
   const fn = functions.find((item) => item.name === call.name);
