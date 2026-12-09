@@ -2,13 +2,13 @@ import { isToolRunRequest } from "../tools/tool-triggers.ts";
 import { isWorkflowRunRequest } from "../workflows/paths.ts";
 import { isAgentRunRequest } from "../triggers/triggers.ts";
 
-export const MAIN_SECTIONS = ["apps", "agents", "workflows", "tools", "activities", "settings"] as const;
+export const MAIN_SECTIONS = ["apps", "agents", "workflows", "tools", "models", "activities", "settings"] as const;
 
 export type MainSection = (typeof MAIN_SECTIONS)[number];
 
 export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["apps", "agents"];
 
-/** Apps, Agents, and Tools expose an Editing checkbox. Activities never edits. Settings edits when open. */
+/** Apps, Agents, Tools, and Workflows expose an Editing checkbox. Models and Activities never edit. Settings edits when open. */
 export const SECTIONS_WITH_EDITING_OPTION = ["apps", "agents", "tools", "workflows"] as const;
 
 export function isMainSection(value: string): value is MainSection {
@@ -25,7 +25,7 @@ export function parseSectionList(value: unknown): MainSection[] | null {
   return sections;
 }
 
-/** Drop Activities editing. Keep Settings editing whenever Settings is open. */
+/** Drop Models and Activities editing. Keep Settings editing whenever Settings is open. */
 export function normalizeGroupEditing(
   sections: readonly MainSection[],
   editing: readonly MainSection[],
@@ -52,7 +52,7 @@ export function visibleSections(admin: boolean, memberSections: readonly (string
 
 export type MembershipEditing = { section: string | null; editing: boolean };
 
-/** An admin can edit every section. A person in no group edits none. Activities never edits. */
+/** An admin can edit every section. A person in no group edits none. Models and Activities never edit. */
 export function editableSections(admin: boolean, rows: readonly MembershipEditing[]): MainSection[] {
   if (admin) return [...MAIN_SECTIONS];
   const granted = new Set(
@@ -62,7 +62,8 @@ export function editableSections(admin: boolean, rows: readonly MembershipEditin
           row.editing &&
           row.section !== null &&
           isMainSection(row.section) &&
-          row.section !== "activities",
+          row.section !== "activities" &&
+          row.section !== "models",
       )
       .map((row) => row.section as MainSection),
   );

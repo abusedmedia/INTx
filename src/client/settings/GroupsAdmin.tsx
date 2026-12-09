@@ -26,6 +26,7 @@ const GROUP_SECTIONS: { id: AppSection; label: string }[] = [
   { id: "agents", label: "Agents" },
   { id: "workflows", label: "Workflows" },
   { id: "tools", label: "Tools" },
+  { id: "models", label: "Models" },
   { id: "activities", label: "Activities" },
   { id: "settings", label: "Settings" },
 ];
@@ -286,8 +287,9 @@ export function GroupEditor({
         <Stack gap="xs">
           <Text fw={600}>Sections</Text>
           <Text size="sm" c="dimmed">
-            People in this group can open a checked section. Editing on Apps, Agents, and Tools lets
-            them change an item there. Settings is editable when it is open; Activities is view only.
+            People in this group can open a checked section. Editing on Apps, Agents, Tools, and
+            Workflows lets them change an item there. Settings is editable when it is open; Models and
+            Activities are view only.
             Someone in more than one group can open a section, or edit it, when any of their groups
             allows it. An admin can open and edit every section.
           </Text>

@@ -42,7 +42,7 @@ Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_
 | INTx | Groups, allowlist, agents, apps, tools, workflows. |
 | Cloudflare | Worker, Durable Objects, D1, Workflows, Workers AI. |
 
-Groups record section access (Apps, Agents, Tools, Workflows, Activities, Settings) and Editing per section, plus agent/app/widget grants and optional **App Builder exposed in MCP**. A new group gets Agents and Apps with Editing on. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section. Someone in no group sees the home welcome only.
+Groups record section access (Apps, Agents, Workflows, Tools, Models, Activities, Settings) and Editing per section, plus agent/app/widget grants and optional **App Builder exposed in MCP**. A new group gets Agents and Apps with Editing on. Models and Activities have no Editing. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section. Someone in no group sees the home welcome only.
 
 A person who can open an app can run its checked tools, agent turns, and database calls without those items granted on the group. Group tool checks are stored but a run does not consult them yet.
 

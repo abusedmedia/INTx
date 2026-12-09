@@ -13,16 +13,18 @@ test("an admin can open every section", () => {
   assert.deepEqual(visibleSections(true, []), [
     "apps",
     "agents",
-    "tools",
     "workflows",
+    "tools",
+    "models",
     "activities",
     "settings",
   ]);
   assert.deepEqual(visibleSections(true, ["agents"]), [
     "apps",
     "agents",
-    "tools",
     "workflows",
+    "tools",
+    "models",
     "activities",
     "settings",
   ]);
@@ -37,6 +39,7 @@ test("a group member can open the union of checked sections", () => {
   assert.deepEqual(visibleSections(false, ["settings"]), ["settings"]);
   assert.deepEqual(visibleSections(false, ["tables", "settings"]), ["settings"]);
   assert.deepEqual(visibleSections(false, ["activities"]), ["activities"]);
+  assert.deepEqual(visibleSections(false, ["models"]), ["models"]);
   assert.deepEqual(visibleSections(false, [null]), []);
 });
 
@@ -44,8 +47,9 @@ test("editing follows each section a person belongs to", () => {
   assert.deepEqual(editableSections(true, []), [
     "apps",
     "agents",
-    "tools",
     "workflows",
+    "tools",
+    "models",
     "activities",
     "settings",
   ]);
@@ -63,18 +67,20 @@ test("editing follows each section a person belongs to", () => {
   assert.deepEqual(
     editableSections(false, [
       { section: "activities", editing: true },
+      { section: "models", editing: true },
       { section: "settings", editing: true },
     ]),
     ["settings"],
   );
 });
 
-test("group editing skips Activities and follows Settings when open", () => {
+test("group editing skips Models and Activities and follows Settings when open", () => {
   assert.deepEqual(normalizeGroupEditing(["apps", "activities", "settings"], ["apps", "activities"]), [
     "apps",
     "settings",
   ]);
   assert.deepEqual(normalizeGroupEditing(["activities"], ["activities"]), []);
+  assert.deepEqual(normalizeGroupEditing(["models"], ["models"]), []);
   assert.deepEqual(normalizeGroupEditing(["settings"], []), ["settings"]);
   assert.deepEqual(normalizeGroupEditing(["apps"], ["apps", "settings"]), ["apps"]);
 });

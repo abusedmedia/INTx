@@ -306,7 +306,10 @@ export async function readGroupEditing(env: Env, groupId: string): Promise<MainS
     .all<{ section: string }>();
   return result.results
     .map((row) => row.section)
-    .filter((section): section is MainSection => isMainSection(section) && section !== "activities");
+    .filter(
+      (section): section is MainSection =>
+        isMainSection(section) && section !== "activities" && section !== "models",
+    );
 }
 
 export async function replaceGroupSections(

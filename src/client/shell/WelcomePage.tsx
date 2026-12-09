@@ -3,7 +3,7 @@ import { IconActivity, IconLayout, IconRobot, IconRoute, IconSettings, IconTool 
 import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
 import type { AppSection } from "../sections";
-import { HOME_SECTION, homeSections } from "./home-widgets";
+import { HOME_SECTION, homeSections, type HomeSection } from "./home-widgets";
 
 function welcomeName(name: string): string {
   const first = name.trim().split(/\s+/)[0] ?? "";
@@ -44,7 +44,7 @@ export function WelcomePage({ name, sections }: { name: string; sections: AppSec
   );
 }
 
-function SectionWidget({ section }: { section: AppSection }) {
+function SectionWidget({ section }: { section: HomeSection }) {
   const meta = HOME_SECTION[section];
   const Icon = SECTION_ICON[section];
   return (

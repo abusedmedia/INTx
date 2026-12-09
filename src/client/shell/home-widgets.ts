@@ -1,6 +1,8 @@
 import { APP_SECTIONS, type AppSection } from "../sections.ts";
 
-export const HOME_SECTION: Record<AppSection, { label: string; href: string }> = {
+export type HomeSection = Exclude<AppSection, "models">;
+
+export const HOME_SECTION: Record<HomeSection, { label: string; href: string }> = {
   apps: { label: "Apps", href: "/apps" },
   agents: { label: "Agents", href: "/agents" },
   tools: { label: "Tools", href: "/tools" },
@@ -9,7 +11,7 @@ export const HOME_SECTION: Record<AppSection, { label: string; href: string }> =
   settings: { label: "Settings", href: "/settings" },
 };
 
-/** Sections this person can open, in the header order. */
-export function homeSections(open: readonly AppSection[]): AppSection[] {
-  return APP_SECTIONS.filter((id) => open.includes(id));
+/** Sections this person can open, in the header order. Models stays in the header only. */
+export function homeSections(open: readonly AppSection[]): HomeSection[] {
+  return APP_SECTIONS.filter((id): id is HomeSection => id !== "models" && open.includes(id));
 }

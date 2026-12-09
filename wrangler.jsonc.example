@@ -59,7 +59,8 @@
     {
       "binding": "DB",
       "database_name": "intx",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "<REMOTE_D1_DATABASE_ID>",
+      "preview_database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ],
@@ -103,4 +104,5 @@
   // Optional: add env.<name> for another install (own D1, Worker name, secrets).
   // Locally: CLOUDFLARE_ENV=<name> npm run dev, .dev.vars.<name>, and
   // --persist-to .wrangler/<name> on D1 migrate so state stays separate.
+  // Give each env its own preview_database_id (stable local UUID). database_id is the remote D1 UUID.
 }

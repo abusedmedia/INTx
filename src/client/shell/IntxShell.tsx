@@ -311,10 +311,8 @@ type SectionShellProps = {
   children: ReactNode;
 };
 
-type HeaderNavId = AppSection | "models";
-
 type HeaderNavItem = {
-  id: HeaderNavId;
+  id: AppSection;
   label: string;
   href: string | null;
   icon: typeof IconRobot;
@@ -330,8 +328,7 @@ const HEADER_SECTIONS: HeaderNavItem[] = [
   { id: "settings", label: "Settings", href: "/settings", icon: IconSettings },
 ];
 
-function headerNavVisible(id: HeaderNavId, open: readonly AppSection[]): boolean {
-  if (id === "models") return open.length > 0;
+function headerNavVisible(id: AppSection, open: readonly AppSection[]): boolean {
   return open.includes(id);
 }
 
