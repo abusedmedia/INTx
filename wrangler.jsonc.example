@@ -40,6 +40,8 @@
   // SHEETS_CLIENT_ID, SHEETS_CLIENT_SECRET, and SHEETS_REFRESH_TOKEN.
   // A Google Docs tool names secrets that start with DOCS_. A new one uses
   // DOCS_CLIENT_ID, DOCS_CLIENT_SECRET, and DOCS_REFRESH_TOKEN.
+  // A Gmail tool names secrets that start with GMAIL_. A new one uses
+  // GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET. Refresh tokens stay in D1.
   // A Trello tool names secrets that start with TRELLO_. A new one uses
   // TRELLO_API_KEY and TRELLO_TOKEN.
   // A HubSpot tool names secrets that start with HUBSPOT_. A new one uses

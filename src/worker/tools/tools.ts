@@ -51,6 +51,7 @@ import {
   writeInstancePlacement,
   type ToolInstanceRecord,
 } from "./tool-instances-db.ts";
+import { accountMode, connectionRequired, type AccountMode } from "../../tools/connection.ts";
 import { listMcpServer, runMcpCall } from "./mcp-client-oauth.ts";
 import {
   createToolInstance,
@@ -450,7 +451,7 @@ export async function saveAgentTools(env: Env, agentId: string, keys: string[]):
   await writeAgentToolSelection(env, agentId, chosen);
 }
 
-export async function listMcpTools(env: Env): Promise<ToolPlugin[]> {
+export async function listMcpTools(env: Env, userId = ""): Promise<ToolPlugin[]> {
   const catalog = await loadToolCatalog(env);
   const exposed = catalog.tools.filter(
     (plugin) =>
@@ -458,7 +459,7 @@ export async function listMcpTools(env: Env): Promise<ToolPlugin[]> {
       isToolEnabled(catalog.enabled, plugin.key) &&
       catalog.mcp.get(plugin.key) === true,
   );
-  return expandMcpServers(env, exposed, catalog);
+  return expandMcpServers(env, exposed, catalog, userId);
 }
 
 export async function listEnabledTools(env: Env): Promise<ToolPlugin[]> {
@@ -478,16 +479,17 @@ export async function runEnabledTool(
   return runPlugin(plugin, args, env, context);
 }
 
-export async function listToolsForAgent(env: Env, agentId: string): Promise<ToolPlugin[]> {
+export async function listToolsForAgent(env: Env, agentId: string, userId = ""): Promise<ToolPlugin[]> {
   const [catalog, selection] = await Promise.all([loadToolCatalog(env), readAgentToolSelection(env, agentId)]);
   const open = catalog.tools.filter((plugin) => !toolAgentClosed(plugin.key) && !toolPickerClosed(plugin.key));
   const selected = selectAgentTools(open, catalog.enabled, selection.configured, selection.keys);
-  return expandMcpServers(env, selected, catalog);
+  return expandMcpServers(env, selected, catalog, userId);
 }
 
 export async function readMcpServerTools(
   env: Env,
   key: string,
+  userId = "",
 ): Promise<
   | {
       tools: { name: string; title: string; description: string; parameters: ToolParameters }[];
@@ -502,7 +504,7 @@ export async function readMcpServerTools(
     if (catalog.orphans.some((row) => row.key === key)) return { error: "This plugin is no longer installed.", oauth: "off" };
     return { error: "That tool is not an MCP server.", oauth: "off" };
   }
-  const listed = await listMcpServer(env, key, meta.settings);
+  const listed = await listMcpServer(env, key, meta.settings, userId);
   if ("error" in listed) return listed;
   return {
     tools: listed.tools.map((tool) => ({
@@ -516,22 +518,44 @@ export async function readMcpServerTools(
   };
 }
 
-export async function expandMcpServers(env: Env, plugins: ToolPlugin[], catalog: ToolCatalog): Promise<ToolPlugin[]> {
-  const expanded = await Promise.all(plugins.map((plugin) => expandOne(env, plugin, catalog)));
+export async function expandMcpServers(
+  env: Env,
+  plugins: ToolPlugin[],
+  catalog: ToolCatalog,
+  userId = "",
+): Promise<ToolPlugin[]> {
+  const expanded = await Promise.all(plugins.map((plugin) => expandOne(env, plugin, catalog, userId)));
   return expanded.flat();
 }
 
-async function expandOne(env: Env, plugin: ToolPlugin, catalog: ToolCatalog): Promise<ToolPlugin[]> {
+async function expandOne(env: Env, plugin: ToolPlugin, catalog: ToolCatalog, userId: string): Promise<ToolPlugin[]> {
   const meta = catalog.instances.get(plugin.key);
   if (!meta || meta.pluginKey !== MCP_PLUGIN_KEY) return [plugin];
-  const listed = await listMcpServer(env, plugin.key, meta.settings);
-  if ("error" in listed) return [];
+  const mode = accountMode(meta.settings, "shared");
+  const listed = await listMcpServer(env, plugin.key, meta.settings, userId);
+  if ("error" in listed) {
+    if (listed.oauth === "required") return [connectionStub(plugin, mode)];
+    return [];
+  }
   const tools = mcpToolPlugins(plugin.key, plugin.name, plugin.description, listed.tools, async (name, args) => {
-    const output = await runMcpCall(env, plugin.key, meta.settings, (auth) => mcpCallTool(auth, name, args));
+    const output = await runMcpCall(env, plugin.key, meta.settings, (auth) => mcpCallTool(auth, name, args), userId);
     return typeof output === "string" ? output : JSON.stringify({ error: output.error });
   });
   for (const tool of tools) bindFollowKey(tool, plugin.key);
   return tools;
+}
+
+function connectionStub(plugin: ToolPlugin, mode: AccountMode): ToolPlugin {
+  return {
+    key: plugin.key,
+    name: plugin.name,
+    description: `${plugin.description} The account is not connected. A call asks the person to connect.`,
+    parameters: { type: "object", properties: {}, required: [] },
+    code: "",
+    run() {
+      return connectionRequired(plugin.key, plugin.name, mode);
+    },
+  };
 }
 
 export function pluginToLlmTool(plugin: ToolPlugin): AiTextGenerationToolLegacyInput {

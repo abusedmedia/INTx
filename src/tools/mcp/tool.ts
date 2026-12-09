@@ -42,6 +42,14 @@ const tool: ToolPlugin = {
       prefix: MCP_SECRET_PREFIX,
       optional: true,
     },
+    {
+      type: "choice",
+      key: "account",
+      label: "Account",
+      description:
+        "Shared uses one sign-in for everyone. Someone who can edit Tools connects it. Personal lets each person connect their own account from an app or an agent that uses this server.",
+      choices: ["shared", "personal"],
+    },
   ],
   acceptSettings: acceptMcpSettings,
   code: "",

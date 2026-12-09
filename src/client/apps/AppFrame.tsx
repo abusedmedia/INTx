@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { safeBrowserUrl } from "../../tools/mcp/oauth";
+import { api, messageOf } from "../api";
 import {
   INTX_CALL_ACTIVITY,
+  INTX_CALL_CONNECT,
+  INTX_CALL_CONNECTION,
+  INTX_CALL_DISCONNECT,
   INTX_FIT,
   INTX_PICK,
   INTX_PICK_FOCUS,
@@ -18,7 +23,6 @@ import {
   interfaceSrcDoc,
   type InterfaceTokens,
 } from "../../worker/apps/app-source";
-import { api, messageOf } from "../api";
 import { useAccent } from "../theme/AccentProvider";
 
 export function readAppTokens(): InterfaceTokens {
@@ -55,6 +59,47 @@ export function interfaceFrameDoc(
     };
   }
   return null;
+}
+
+async function answerConnection(
+  kind: typeof INTX_CALL_CONNECTION | typeof INTX_CALL_CONNECT | typeof INTX_CALL_DISCONNECT,
+  toolKey: string,
+  appId: string,
+  source: "apps" | "chat" | "public",
+): Promise<{ result: string } | { error: string }> {
+  if (source === "public") {
+    if (kind === INTX_CALL_CONNECTION) {
+      return { result: JSON.stringify({ mode: "personal", connected: false, canConnect: false, name: "", toolKey }) };
+    }
+    return { error: "Sign in to connect this account." };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const payload = {
+    appId,
+    agentId: params.get("a") ?? "",
+    returnPath: `${window.location.pathname}${window.location.search}`,
+  };
+  try {
+    if (kind === INTX_CALL_CONNECTION) {
+      const query = new URLSearchParams({ appId, agentId: payload.agentId });
+      const body = await api<Record<string, unknown>>(`/api/connection/${toolKey}?${query.toString()}`);
+      return { result: JSON.stringify(body) };
+    }
+    if (kind === INTX_CALL_DISCONNECT) {
+      await api(`/api/connection/${toolKey}`, { method: "DELETE", body: JSON.stringify(payload) });
+      return { result: "ok" };
+    }
+    const body = await api<{ url: string }>(`/api/connection/${toolKey}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const url = safeBrowserUrl(body.url);
+    if (!url) return { error: "The sign-in link could not be opened." };
+    window.location.assign(url);
+    return { result: "ok" };
+  } catch (err) {
+    return { error: messageOf(err) };
+  }
 }
 
 export function AppFrame({
@@ -156,6 +201,17 @@ export function AppFrame({
       if (!isInterfaceCallMessage(event.data)) return;
       const call = event.data;
       const target = frame;
+      if (call.kind === INTX_CALL_CONNECTION || call.kind === INTX_CALL_CONNECT || call.kind === INTX_CALL_DISCONNECT) {
+        const id = appIdRef.current;
+        void answerConnection(call.kind, call.name ?? "", id, activitySourceRef.current).then(
+          (result) => {
+            if (frameRef.current?.contentWindow !== target) return;
+            if ("error" in result) target.postMessage({ type: INTX_REPLY, id: call.id, error: result.error }, "*");
+            else target.postMessage({ type: INTX_REPLY, id: call.id, result: result.result }, "*");
+          },
+        );
+        return;
+      }
       const id = appIdRef.current;
       const calls = callsPathRef.current ?? `/api/apps/${id}/calls`;
       const activity = calls.endsWith("/calls") ? `${calls.slice(0, -"calls".length)}activity` : `/api/apps/${id}/activity`;

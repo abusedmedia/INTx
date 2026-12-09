@@ -111,12 +111,15 @@ import { editingForUser, sectionsForUser } from "./access/groups-db";
 import { editSection, sectionForPath } from "./access/sections";
 import { isToolKey } from "../tools/select.ts";
 import { mountMcpRoutes } from "./mcp/mcp";
+import { mountGmailOauth } from "./tools/gmail-oauth";
 import { beginMcpOauth, disconnectMcpOauth, mountMcpClientOauth } from "./tools/mcp-client-oauth";
+import { readConnection, startConnection, stopConnection } from "./tools/tool-connection";
 import { bearerToken, isTriggerInput, MAX_TRIGGER_INPUT, tokenHashMatches } from "./triggers/triggers";
 
 const app = new Hono<AppEnv>();
 mountMcpRoutes(app);
 mountMcpClientOauth(app);
+mountGmailOauth(app);
 
 app.get("/auth/login", (c) => startGoogleLogin(c));
 app.get("/auth/callback", (c) => handleGoogleCallback(c));
@@ -949,12 +952,51 @@ app.post("/api/admin/tools/:key/test", async (c) => {
 app.get("/api/admin/tools/:key/mcp", async (c) => {
   const key = c.req.param("key");
   if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
-  const listed = await readMcpServerTools(c.env, key);
+  const listed = await readMcpServerTools(c.env, key, c.get("user").id);
   if ("error" in listed) {
     const status = listed.error === "That tool is not an MCP server." ? 404 : 400;
     return c.json({ error: listed.error, oauth: listed.oauth }, status);
   }
   return c.json(listed);
+});
+
+app.get("/api/connection/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not available." }, 404);
+  const user = c.get("user");
+  const result = await readConnection(c.env, user, key, c.req.query("appId") ?? "", c.req.query("agentId") ?? "");
+  if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404);
+  return c.json(result);
+});
+
+app.post("/api/connection/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not available." }, 404);
+  const body = await c.req.json<{ appId?: unknown; agentId?: unknown; returnPath?: unknown }>().catch(() => null);
+  const user = c.get("user");
+  const result = await startConnection(c.env, user, key, c.req.url, {
+    appId: typeof body?.appId === "string" ? body.appId : "",
+    agentId: typeof body?.agentId === "string" ? body.agentId : "",
+    returnPath: typeof body?.returnPath === "string" ? body.returnPath : "",
+  });
+  if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404);
+  return c.json(result);
+});
+
+app.delete("/api/connection/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not available." }, 404);
+  const body = await c.req.json<{ appId?: unknown; agentId?: unknown }>().catch(() => null);
+  const user = c.get("user");
+  const result = await stopConnection(
+    c.env,
+    user,
+    key,
+    typeof body?.appId === "string" ? body.appId : "",
+    typeof body?.agentId === "string" ? body.agentId : "",
+  );
+  if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404);
+  return c.json(result);
 });
 
 app.post("/api/admin/tools/:key/oauth", async (c) => {
@@ -971,7 +1013,7 @@ app.post("/api/admin/tools/:key/oauth", async (c) => {
 app.delete("/api/admin/tools/:key/oauth", async (c) => {
   const key = c.req.param("key");
   if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
-  const cleared = await disconnectMcpOauth(c.env, key);
+  const cleared = await disconnectMcpOauth(c.env, key, c.get("user").id);
   if ("error" in cleared) {
     const status = cleared.error === "That tool is not an MCP server." || cleared.error === "That tool is not on this deployment." ? 404 : 400;
     return c.json({ error: cleared.error }, status);

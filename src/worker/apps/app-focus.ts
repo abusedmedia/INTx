@@ -67,7 +67,7 @@ export async function interfaceFocus(
     focus?.toolsConfigured ?? false,
     focus?.toolKeys ?? [],
   );
-  const tools = await expandMcpServers(env, selected, catalog);
+  const tools = await expandMcpServers(env, selected, catalog, userId);
   const plainIds = focus?.agentsConfigured ? focus.agentIds : [];
   const databaseAgentIds = focus?.agentsConfigured ? focus.databaseAgentIds : [];
   const boundIds = [...new Set([...plainIds, ...databaseAgentIds])];

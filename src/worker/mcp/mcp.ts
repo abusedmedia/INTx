@@ -209,7 +209,7 @@ function addTool(server: McpServer, env: Env, userId: string, tool: McpToolView)
 
 async function loadCatalog(env: Env, userId: string) {
   const [tools, agents, workflows] = await Promise.all([
-    listMcpTools(env),
+    listMcpTools(env, userId),
     listMcpAgents(env, userId),
     listMcpWorkflows(env, userId),
   ]);

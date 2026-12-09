@@ -174,6 +174,7 @@ function readChoice(
   raw: unknown,
   label: string,
 ): { value: string } | { error: string } {
+  if (raw === undefined) return { value: choices[0] ?? "" };
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!choices.includes(value)) return { error: `Choose a ${label.toLowerCase()}.` };
   return { value };

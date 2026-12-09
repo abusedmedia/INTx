@@ -31,6 +31,7 @@ import {
   IconDatabase,
   IconFileSpreadsheet,
   IconFileText,
+  IconMail,
   IconLayout,
   IconLogout,
   IconPlugConnected,
@@ -178,6 +179,7 @@ export type ToolListKind =
   | "drive"
   | "sheets"
   | "docs"
+  | "gmail"
   | "trello"
   | "hubspot"
   | "bridge";
@@ -191,6 +193,7 @@ const TOOL_KIND_ICON = {
   drive: IconBrandGoogleDrive,
   sheets: IconFileSpreadsheet,
   docs: IconFileText,
+  gmail: IconMail,
   trello: IconBrandTrello,
   hubspot: IconAddressBook,
   bridge: IconArrowsRightLeft,
@@ -228,6 +231,7 @@ const TOOL_KIND_GROUPS: {
   { id: "drive", label: "Google Drive", match: (tool) => tool.kind === "drive" },
   { id: "sheets", label: "Google Sheets", match: (tool) => tool.kind === "sheets" },
   { id: "docs", label: "Google Docs", match: (tool) => tool.kind === "docs" },
+  { id: "gmail", label: "Gmail", match: (tool) => tool.kind === "gmail" },
   { id: "bridge", label: "Bridges", match: (tool) => tool.kind === "bridge" },
 ];
 
@@ -865,6 +869,15 @@ export function IntxShell(
                     }}
                   >
                     Google Docs Connection
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconMail size={16} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onNewInstance("gmail");
+                    }}
+                  >
+                    Gmail Connection
                   </Menu.Item>
                   <Menu.Item
                     leftSection={<IconArrowsRightLeft size={16} stroke={1.5} />}

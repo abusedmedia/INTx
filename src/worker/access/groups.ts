@@ -1,3 +1,4 @@
+import { CONNECT_WIDGET } from "../../widgets/connect/widget.ts";
 import { TEXT_WIDGET } from "../../widgets/text/widget.ts";
 
 export const MAX_GROUP_NAME = 80;
@@ -44,17 +45,17 @@ export function toolGrantError(
 }
 
 export function widgetGrantError(selected: readonly string[], known: readonly string[]): string | null {
-  const allowed = new Set(known.filter((type) => type !== TEXT_WIDGET));
+  const allowed = new Set(known.filter((type) => type !== TEXT_WIDGET && type !== CONNECT_WIDGET));
   for (const type of selected) {
-    if (type === TEXT_WIDGET) continue;
+    if (type === TEXT_WIDGET || type === CONNECT_WIDGET) continue;
     if (!allowed.has(type)) return "Choose widgets from this deployment.";
   }
   return null;
 }
 
-/** Text is mandatory, so it is not stored on the group. */
+/** Text and Connect are mandatory, so they are not stored on the group. */
 export function storedWidgetGrants(selected: readonly string[]): string[] {
-  return selected.filter((type) => type !== TEXT_WIDGET);
+  return selected.filter((type) => type !== TEXT_WIDGET && type !== CONNECT_WIDGET);
 }
 
 export function mergeToolGrants(existing: string[], enabledKeys: string[], selected: string[]): string[] {

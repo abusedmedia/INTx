@@ -6,12 +6,13 @@ import { SELECTION_WIDGET, selectionWidgetJson, selectionWidgetPrompt } from "./
 import { SELECT_WIDGET, selectWidgetJson, selectWidgetPrompt } from "./select/widget.ts";
 import { tasksPlainText } from "./tasks/model.ts";
 import { TASKS_WIDGET, tasksWidget } from "./tasks/widget.ts";
+import { CONNECT_WIDGET, connectWidget } from "./connect/widget.ts";
 import { TEXT_WIDGET, textWidget, textWidgetReply, type ChatWidgetSpec } from "./text/widget.ts";
 
 export { textWidgetReply, type ChatWidgetSpec };
 
 /** Add a widget here so a reply of that type can be stored. */
-export const chatWidgets: ChatWidgetSpec[] = [textWidget, interfaceWidget, tasksWidget];
+export const chatWidgets: ChatWidgetSpec[] = [textWidget, interfaceWidget, tasksWidget, connectWidget];
 
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/i;
 
@@ -121,6 +122,10 @@ export function replyPlainText(stored: string): string {
   if (reply?.type === TASKS_WIDGET) {
     const plain = tasksPlainText(reply.content);
     if (plain) return plain;
+  }
+  if (reply?.type === CONNECT_WIDGET && reply.content && typeof reply.content === "object" && "label" in reply.content) {
+    const label = (reply.content as { label?: unknown }).label;
+    if (typeof label === "string" && label) return label;
   }
   return stored;
 }

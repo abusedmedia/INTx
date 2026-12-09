@@ -1,3 +1,4 @@
+import { accountMode } from "../connection.ts";
 import { isSecretName, prefixedBinding, readRequestUrl } from "../instance-settings.ts";
 import type { ToolSettingValue, ToolSettingsMode } from "../types.ts";
 import { readOauthClientId } from "./oauth.ts";
@@ -11,14 +12,15 @@ export function acceptMcpSettings(
   const token = typeof values.token === "string" ? values.token.trim() : "";
   const oauthClientId = typeof values.oauth_client_id === "string" ? values.oauth_client_id.trim() : "";
   const oauthClientSecret = typeof values.oauth_client_secret === "string" ? values.oauth_client_secret.trim() : "";
+  const account = accountMode(values, "shared");
   if (!url) {
     if (mode === "enable") return { error: "Enter the server URL." };
-    return { values: { url: "", token, oauth_client_id: oauthClientId, oauth_client_secret: oauthClientSecret } };
+    return { values: { url: "", token, oauth_client_id: oauthClientId, oauth_client_secret: oauthClientSecret, account } };
   }
   const read = readRequestUrl(url);
   if ("error" in read) return read;
   if (read.names.length > 0) return { error: "The server URL stays fixed." };
-  return { values: { url: read.url, token, oauth_client_id: oauthClientId, oauth_client_secret: oauthClientSecret } };
+  return { values: { url: read.url, token, oauth_client_id: oauthClientId, oauth_client_secret: oauthClientSecret, account } };
 }
 
 export function mcpOauthClientId(env: object, stored: string): string {

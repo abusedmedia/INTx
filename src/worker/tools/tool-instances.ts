@@ -16,6 +16,7 @@ import {
 } from "../../tools/instance-settings.ts";
 import type { ToolCallContext, ToolPlugin, ToolSetting, ToolSettingValue } from "../../tools/types.ts";
 import { runBridgeTool } from "./bridge-run.ts";
+import { runGmailTool } from "./gmail-oauth.ts";
 import { listCraftedTools } from "./crafted-db.ts";
 import { generateToolId, normalizeCraftedDescription, normalizeCraftedName } from "./crafted-source.ts";
 import {
@@ -48,6 +49,7 @@ export function instanceAsPlugin(template: ToolPlugin, row: ToolInstanceRecord, 
     code: template.code,
     run(args, env, _settings, context?: ToolCallContext) {
       if (template.key === BRIDGE_PLUGIN_KEY) return runBridgeTool(env, values, args, context);
+      if (template.key === "gmail") return runGmailTool(env, row.key, row.name, values, args, context);
       return template.run(args, env, values, context);
     },
   };

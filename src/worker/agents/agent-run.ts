@@ -98,7 +98,7 @@ export async function runTurn(
     runId?: string;
   },
 ): Promise<TurnResult> {
-  const plugins = await listToolsForAgent(env, options.agentId);
+  const plugins = await listToolsForAgent(env, options.agentId, options.callUserId ?? "");
   const functions = await listSelectedAgentTools(env, options.ownerId, options.agentId, options.visited);
   const taken = new Set<string>([
     ...AGENT_STORE_TOOLS.map((tool) => tool.name),

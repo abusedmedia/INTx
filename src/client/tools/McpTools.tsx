@@ -230,7 +230,10 @@ function McpSignIn({
     setBusy(true);
     setNote(null);
     try {
-      const body = await api<{ url: string }>(`/api/admin/tools/${toolKey}/oauth`, { method: "POST" });
+      const body = await api<{ url: string }>(`/api/connection/${toolKey}`, {
+        method: "POST",
+        body: JSON.stringify({ returnPath: `/tools?t=${toolKey}` }),
+      });
       const url = safeBrowserUrl(body.url);
       if (!url) {
         setNote("The sign-in link could not be opened.");
@@ -248,7 +251,7 @@ function McpSignIn({
     setBusy(true);
     setNote(null);
     try {
-      await api(`/api/admin/tools/${toolKey}/oauth`, { method: "DELETE" });
+      await api(`/api/connection/${toolKey}`, { method: "DELETE", body: "{}" });
       onReload();
     } catch (err) {
       setNote(messageOf(err));
@@ -262,20 +265,18 @@ function McpSignIn({
       <Text size="sm" c={needs && !editing ? "red" : "dimmed"}>
         {signedIn ? "Signed in with this server." : editing ? "This server uses a sign-in." : "This server needs a sign-in."}
       </Text>
-      {editing ? (
-        <Group gap="xs">
-          {needs ? (
-            <Button size="sm" loading={busy} onClick={() => void connect()}>
-              Connect
-            </Button>
-          ) : null}
-          {signedIn ? (
-            <Button size="sm" variant="default" loading={busy} onClick={() => void disconnect()}>
-              Disconnect
-            </Button>
-          ) : null}
-        </Group>
-      ) : null}
+      <Group gap="xs">
+        {needs ? (
+          <Button size="sm" loading={busy} onClick={() => void connect()}>
+            Connect
+          </Button>
+        ) : null}
+        {signedIn ? (
+          <Button size="sm" variant="default" loading={busy} onClick={() => void disconnect()}>
+            Disconnect
+          </Button>
+        ) : null}
+      </Group>
       {note ? (
         <Text size="sm" c="red">
           {note}

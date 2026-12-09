@@ -16,6 +16,9 @@ import { installAppPicker } from "./pick.ts";
 import {
   INTX_CALL,
   INTX_CALL_ACTIVITY,
+  INTX_CALL_CONNECT,
+  INTX_CALL_CONNECTION,
+  INTX_CALL_DISCONNECT,
   INTX_CALL_AGENT,
   INTX_CALL_AGENT_DB,
   INTX_CALL_TOOL,
@@ -56,6 +59,9 @@ type RuntimeGlobals = typeof globalThis & {
       payload?: Record<string, unknown>,
     ) => Promise<string>;
     activity: (name: string) => Promise<string>;
+    connection: (name: string) => Promise<string>;
+    connect: (name: string) => Promise<string>;
+    disconnect: (name: string) => Promise<string>;
     callWorkflow: (workflowId: string, input?: Record<string, unknown>) => Promise<string>;
     Selection: typeof SelectionWidget;
     Select: typeof SelectWidget;
@@ -206,6 +212,15 @@ runtime.intx = {
   },
   activity(name) {
     return callParent({ kind: INTX_CALL_ACTIVITY, name: typeof name === "string" ? name : "" });
+  },
+  connection(name) {
+    return callParent({ kind: INTX_CALL_CONNECTION, name: typeof name === "string" ? name : "" });
+  },
+  connect(name) {
+    return callParent({ kind: INTX_CALL_CONNECT, name: typeof name === "string" ? name : "" });
+  },
+  disconnect(name) {
+    return callParent({ kind: INTX_CALL_DISCONNECT, name: typeof name === "string" ? name : "" });
   },
   callAgentDb(agentId, nameOrPayload, payload) {
     if (typeof nameOrPayload === "string") {

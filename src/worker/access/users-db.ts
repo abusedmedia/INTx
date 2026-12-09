@@ -185,6 +185,8 @@ export async function deleteUser(env: Env, userId: string): Promise<boolean> {
     env.DB.prepare("DELETE FROM workflow_messages WHERE workflow_id IN (SELECT id FROM workflows WHERE owner_id = ?)").bind(userId),
     env.DB.prepare("DELETE FROM workflow_triggers WHERE workflow_id IN (SELECT id FROM workflows WHERE owner_id = ?)").bind(userId),
     env.DB.prepare("DELETE FROM workflows WHERE owner_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM tool_oauth_grants WHERE subject = ?").bind(userId),
+    env.DB.prepare("DELETE FROM tool_oauth_pending WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM mcp_codes WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM mcp_grants WHERE user_id = ?").bind(userId),

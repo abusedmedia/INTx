@@ -39,9 +39,14 @@ import {
   joinDictationDraft,
   novaTranscriptChunk,
 } from "../../worker/chat/nova-transcript";
-import { api } from "../api";
+import { api, messageOf } from "../api";
 import { EmptyBody } from "../shell/EmptyBody";
 import { DatabaseProposal, type DatabaseProposalMode } from "./DatabaseProposal";
+import { ConnectWidget } from "../../widgets/connect/ConnectWidget";
+import { readConnectModel } from "../../widgets/connect/model";
+import { CONNECT_WIDGET } from "../../widgets/connect/widget";
+import { readConnectionRequired } from "../../tools/connection";
+import { safeBrowserUrl } from "../../tools/mcp/oauth";
 import { readDatabaseProposal } from "../../widgets/database/proposal";
 import { isJsonObjectText, readWidgetReply, replyPlainText } from "../../widgets/registry";
 import { renderChatWidget } from "../../widgets/render";
@@ -1417,7 +1422,7 @@ function selectionAskable(message: ChatMessage): boolean {
   if (message.role !== "assistant") return false;
   if (readDatabaseProposal(message.content)) return false;
   const type = readWidgetReply(message.content)?.type;
-  return type !== "app" && type !== SELECTION_WIDGET && type !== SELECT_WIDGET && type !== TASKS_WIDGET;
+  return type !== "app" && type !== SELECTION_WIDGET && type !== SELECT_WIDGET && type !== TASKS_WIDGET && type !== CONNECT_WIDGET;
 }
 
 function MessageBody({
@@ -1465,6 +1470,8 @@ function MessageBody({
     if (selection) return renderChoice(SelectionWidget, selection);
     const select = reply?.type === SELECT_WIDGET ? readSelectModel(reply.content) : null;
     if (select) return renderChoice(SelectWidget, select);
+    const connect = reply?.type === CONNECT_WIDGET ? readConnectModel(reply.content) : null;
+    if (connect) return <ConnectWidget model={connect} />;
     const tasks = reply?.type === TASKS_WIDGET ? readTasksModel(reply.content) : null;
     if (tasks) {
       return (
@@ -1604,6 +1611,51 @@ function ChatThought({ thought }: { thought: string }) {
   );
 }
 
+function ConnectionAsk({ result }: { result: string }) {
+  const needed = readConnectionRequired(result);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  if (!needed) return null;
+  async function connect() {
+    if (!needed) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const body = await api<{ url: string }>(`/api/connection/${needed.toolKey}`, {
+        method: "POST",
+        body: JSON.stringify({
+          appId: params.get("i") ?? "",
+          agentId: params.get("a") ?? "",
+          returnPath: `${window.location.pathname}${window.location.search}`,
+        }),
+      });
+      const url = safeBrowserUrl(body.url);
+      if (!url) {
+        setNote("The sign-in link could not be opened.");
+        return;
+      }
+      window.location.assign(url);
+    } catch (err) {
+      setNote(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Stack gap={4} mt={4}>
+      <Button size="xs" loading={busy} onClick={() => void connect()} w="fit-content">
+        Connect {needed.name}
+      </Button>
+      {note ? (
+        <Text size="xs" c="red">
+          {note}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
+
 function ChatSteps({ steps }: { steps: ChatStep[] }) {
   const [opened, setOpened] = useState<Record<number, boolean>>({});
   if (steps.length === 0) return null;
@@ -1647,6 +1699,7 @@ function ChatSteps({ steps }: { steps: ChatStep[] }) {
               <Code block fz="xs" mt={4}>
                 {step.result}
               </Code>
+              <ConnectionAsk result={step.result} />
             </Collapse>
           </Paper>
         );

@@ -386,7 +386,13 @@ async function callStepTool(
       ? await (async () => {
           const call = readMcpCall(args);
           if ("error" in call) throw new PermanentStepError(call.error);
-          const called = await runMcpCall(env, toolKey, meta.settings, (auth) => mcpCallTool(auth, call.name, call.arguments));
+          const called = await runMcpCall(
+            env,
+            toolKey,
+            meta.settings,
+            (auth) => mcpCallTool(auth, call.name, call.arguments),
+            spend.personId,
+          );
           if (typeof called !== "string") throw new PermanentStepError(called.error);
           return finishService(env, toolKey, called);
         })()

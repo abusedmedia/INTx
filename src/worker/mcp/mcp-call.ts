@@ -79,7 +79,7 @@ export async function callMcpTool(
     }).slice(0, MAX_RESULT);
   }
   if (call.kind === "tool") {
-    const tool = (await listMcpTools(env)).find((item) => item.key === call.key);
+    const tool = (await listMcpTools(env, userId)).find((item) => item.key === call.key);
     if (!tool) throw new Error("That tool is not available.");
     const result = await noteToolResult(
       env,

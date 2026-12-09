@@ -13,6 +13,9 @@ export const INTX_CALL_AGENT = "agent";
 export const INTX_CALL_AGENT_DB = "agent-db";
 export const INTX_CALL_WORKFLOW = "workflow";
 export const INTX_CALL_ACTIVITY = "activity";
+export const INTX_CALL_CONNECTION = "connection";
+export const INTX_CALL_CONNECT = "connect";
+export const INTX_CALL_DISCONNECT = "disconnect";
 
 export type InterfaceCallMessage = {
   type: typeof INTX_CALL;
@@ -22,7 +25,10 @@ export type InterfaceCallMessage = {
     | typeof INTX_CALL_AGENT
     | typeof INTX_CALL_AGENT_DB
     | typeof INTX_CALL_WORKFLOW
-    | typeof INTX_CALL_ACTIVITY;
+    | typeof INTX_CALL_ACTIVITY
+    | typeof INTX_CALL_CONNECTION
+    | typeof INTX_CALL_CONNECT
+    | typeof INTX_CALL_DISCONNECT;
   name?: string;
   args?: Record<string, unknown>;
   agentId?: string;
@@ -60,7 +66,10 @@ export function isInterfaceCallMessage(value: unknown): value is InterfaceCallMe
       data.kind === INTX_CALL_AGENT ||
       data.kind === INTX_CALL_AGENT_DB ||
       data.kind === INTX_CALL_WORKFLOW ||
-      data.kind === INTX_CALL_ACTIVITY)
+      data.kind === INTX_CALL_ACTIVITY ||
+      data.kind === INTX_CALL_CONNECTION ||
+      data.kind === INTX_CALL_CONNECT ||
+      data.kind === INTX_CALL_DISCONNECT)
   );
 }
 

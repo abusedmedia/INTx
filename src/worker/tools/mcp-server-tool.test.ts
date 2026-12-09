@@ -19,7 +19,7 @@ test("an MCP server needs a fixed https URL and an MCP_ secret name", () => {
     "enable",
   );
   assert.deepEqual(local, {
-    values: { url: "http://127.0.0.1:9/mcp", token: "MCP_APP", oauth_client_id: "", oauth_client_secret: "" },
+    values: { url: "http://127.0.0.1:9/mcp", token: "MCP_APP", oauth_client_id: "", oauth_client_secret: "", account: "shared" },
   });
   assert.equal(mcpOauthClientId({ MCP_X_CLIENT_ID: "x-oauth-client-id" }, "MCP_X_CLIENT_ID"), "x-oauth-client-id");
   assert.equal(mcpOauthClientId({}, "MCP_X_CLIENT_ID"), "");

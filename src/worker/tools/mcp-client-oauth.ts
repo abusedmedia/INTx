@@ -26,14 +26,17 @@ import {
   type McpOauthState,
   type ProtectedResource,
 } from "../../tools/mcp/oauth.ts";
+import { accountMode, connectionRequired, grantSubject, SHARED_SUBJECT } from "../../tools/connection.ts";
 import { mcpAuth, mcpOauthClientId, mcpOauthClientSecret } from "../../tools/mcp/settings.ts";
 import type { ToolSettingValue } from "../../tools/types.ts";
 import { readToolInstance } from "./tool-instances-db.ts";
+import { deleteStoredGrant, deleteToolOauth, readStoredGrant, replacePending, takePending, writeStoredGrant } from "./tool-oauth-store.ts";
 
 const PENDING_SECONDS = 10 * 60;
 const MAX_BODY = 65_000;
 
 type GrantRow = {
+  subject: string;
   resource: string;
   issuer: string;
   token_endpoint: string;
@@ -43,22 +46,6 @@ type GrantRow = {
   access_token: string;
   access_expires_at: string;
   scope: string;
-};
-
-type PendingRow = {
-  state: string;
-  tool_key: string;
-  user_id: string;
-  verifier: string;
-  resource: string;
-  issuer: string;
-  authorization_endpoint: string;
-  token_endpoint: string;
-  client_id: string;
-  client_secret: string;
-  redirect_uri: string;
-  scope: string;
-  expires_at: string;
 };
 
 export function mountMcpClientOauth(app: Hono<AppEnv>): void {
@@ -79,6 +66,7 @@ export async function beginMcpOauth(
   userId: string,
   toolKey: string,
   requestUrl: string,
+  returnPath = "",
 ): Promise<{ url: string } | { error: string }> {
   if (!env.SESSION_SECRET) return { error: "Set SESSION_SECRET on the Worker." };
   const loaded = await loadMcpInstance(env, toolKey);
@@ -109,31 +97,26 @@ export async function beginMcpOauth(
   const pkce = await createPkce();
   const state = randomToken(32);
   const now = Date.now();
-  await env.DB.prepare("DELETE FROM mcp_client_oauth WHERE expires_at <= ? OR tool_key = ?")
-    .bind(new Date(now).toISOString(), toolKey)
-    .run();
-  await env.DB.prepare(
-    `INSERT INTO mcp_client_oauth (
-       state, tool_key, user_id, verifier, resource, issuer, authorization_endpoint, token_endpoint,
-       client_id, client_secret, redirect_uri, scope, expires_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      state,
-      toolKey,
-      userId,
-      await seal(env, pkce.verifier),
-      discovered.resource.resource,
-      discovered.server.issuer,
-      discovered.server.authorizationEndpoint,
-      discovered.server.tokenEndpoint,
-      registered.clientId,
-      await seal(env, registered.clientSecret),
-      client.redirectUri,
-      discovered.scope,
-      new Date(now + PENDING_SECONDS * 1000).toISOString(),
-    )
-    .run();
+  const mode = accountMode(loaded, "shared");
+  const subject = grantSubject(mode, userId);
+  await replacePending(env, {
+    state,
+    tool_key: toolKey,
+    user_id: userId,
+    subject,
+    provider: "mcp",
+    verifier: await seal(env, pkce.verifier),
+    resource: discovered.resource.resource,
+    issuer: discovered.server.issuer,
+    authorization_endpoint: discovered.server.authorizationEndpoint,
+    token_endpoint: discovered.server.tokenEndpoint,
+    client_id: registered.clientId,
+    client_secret: await seal(env, registered.clientSecret),
+    redirect_uri: client.redirectUri,
+    scope: discovered.scope,
+    return_path: returnPath,
+    expires_at: new Date(now + PENDING_SECONDS * 1000).toISOString(),
+  });
   const url = authorizationRequest({
     endpoint: discovered.server.authorizationEndpoint,
     clientId: registered.clientId,
@@ -147,34 +130,45 @@ export async function beginMcpOauth(
   return { url };
 }
 
-export async function disconnectMcpOauth(env: Env, toolKey: string): Promise<{ oauth: "off" } | { error: string }> {
+export async function disconnectMcpOauth(
+  env: Env,
+  toolKey: string,
+  userId: string,
+): Promise<{ oauth: "off" } | { error: string }> {
   const instance = await readToolInstance(env, toolKey);
   if (!instance) return { error: "That tool is not on this deployment." };
   if (instance.pluginKey !== MCP_PLUGIN_KEY) return { error: "That tool is not an MCP server." };
-  await clearMcpClientAuth(env, toolKey);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(instance.settings);
+  } catch {
+    parsed = {};
+  }
+  const mode = accountMode(parsed && typeof parsed === "object" ? (parsed as { account?: unknown }) : undefined, "shared");
+  await deleteStoredGrant(env, toolKey, grantSubject(mode, userId));
   return { oauth: "off" };
 }
 
 export async function clearMcpClientAuth(env: Env, toolKey: string): Promise<void> {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM mcp_client_grants WHERE tool_key = ?").bind(toolKey),
-    env.DB.prepare("DELETE FROM mcp_client_oauth WHERE tool_key = ?").bind(toolKey),
-  ]);
+  await deleteToolOauth(env, toolKey);
 }
 
 export async function listMcpServer(
   env: Env,
   toolKey: string,
   settings: Record<string, ToolSettingValue>,
+  userId = "",
 ): Promise<{ tools: RemoteTool[]; truncated: boolean; oauth: McpOauthState } | { error: string; oauth: McpOauthState }> {
-  const opened = await openMcpAuth(env, toolKey, settings);
+  const mode = accountMode(settings, "shared");
+  if (mode === "personal" && !userId.trim()) return { error: MCP_CONNECT, oauth: "required" };
+  const opened = await openMcpAuth(env, toolKey, settings, grantSubject(mode, userId.trim()));
   if ("error" in opened) {
     return { error: opened.error, oauth: opened.error === MCP_RECONNECT ? "required" : "off" };
   }
   let auth = opened.auth;
   let listed = await mcpListTools(auth);
   if ("error" in listed && listed.error === MCP_TOKEN_REFUSED && opened.oauth === "connected") {
-    const next = await refreshMcpAccess(env, toolKey, auth.url);
+    const next = await refreshMcpAccess(env, toolKey, auth.url, grantSubject(mode, userId.trim()));
     if (!("error" in next)) {
       auth = next;
       listed = await mcpListTools(auth);
@@ -192,12 +186,19 @@ export async function runMcpCall(
   toolKey: string,
   settings: Record<string, ToolSettingValue>,
   run: (auth: McpAuth) => Promise<string>,
+  userId = "",
 ): Promise<string | { error: string }> {
-  const opened = await openMcpAuth(env, toolKey, settings);
-  if ("error" in opened) return opened;
+  const mode = accountMode(settings, "shared");
+  if (mode === "personal" && !userId.trim()) return connectionRequired(toolKey, "MCP server", mode);
+  const subject = grantSubject(mode, userId.trim());
+  const opened = await openMcpAuth(env, toolKey, settings, subject);
+  if ("error" in opened) {
+    if (opened.error === MCP_CONNECT || opened.error === MCP_RECONNECT) return connectionRequired(toolKey, "MCP server", mode);
+    return opened;
+  }
   let output = await run(opened.auth);
   if (opened.oauth === "connected" && output.includes(MCP_TOKEN_REFUSED)) {
-    const next = await refreshMcpAccess(env, toolKey, opened.auth.url);
+    const next = await refreshMcpAccess(env, toolKey, opened.auth.url, subject);
     if (!("error" in next)) output = await run(next);
   }
   return output;
@@ -207,11 +208,12 @@ export async function openMcpAuth(
   env: Env,
   toolKey: string,
   settings: Record<string, ToolSettingValue>,
+  subject = "shared",
 ): Promise<{ auth: McpAuth; oauth: Exclude<McpOauthState, "required"> } | { error: string }> {
   const base = mcpAuth(env, settings);
   if ("error" in base) return base;
   if (base.token) return { auth: base, oauth: "bearer" };
-  const grant = await readGrant(env, toolKey);
+  const grant = await readGrant(env, toolKey, subject);
   const resource = canonicalUrl(base.url);
   if (!grant || !resource || grant.resource !== resource) return { auth: base, oauth: "off" };
   const token = await usableAccess(env, toolKey, grant, false);
@@ -224,37 +226,30 @@ async function finishMcpOauth(c: Context<AppEnv>): Promise<Response> {
   const state = url.searchParams.get("state") ?? "";
   const oauthError = url.searchParams.get("error");
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(state)) return leave(c, toolsReturnPath(null, "state"));
-  const row = await c.env.DB.prepare(
-    `SELECT state, tool_key, user_id, verifier, resource, issuer, authorization_endpoint, token_endpoint,
-            client_id, client_secret, redirect_uri, scope, expires_at
-     FROM mcp_client_oauth WHERE state = ?`,
-  )
-    .bind(state)
-    .first<PendingRow>();
-  await c.env.DB.prepare("DELETE FROM mcp_client_oauth WHERE state = ?").bind(state).run();
-  if (!row || row.expires_at <= new Date().toISOString()) return leave(c, toolsReturnPath(row?.tool_key ?? null, "state"));
-  if (oauthError) return leave(c, toolsReturnPath(row.tool_key, oauthError === "access_denied" ? "denied" : "failed"));
+  const row = await takePending(c.env, state);
+  if (!row || row.provider !== "mcp") return leave(c, toolsReturnPath(row?.tool_key ?? null, "state"));
+  const back = (result: "ok" | "denied" | "failed" | "state" | "editing", detail?: string) =>
+    leave(c, oauthReturn(row.return_path, row.tool_key, result, detail));
+  if (oauthError) return back(oauthError === "access_denied" ? "denied" : "failed");
   const code = url.searchParams.get("code")?.trim() ?? "";
   if (!code || code.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(code)) {
-    return leave(c, toolsReturnPath(row.tool_key, "failed", "The authorization server did not return a code."));
+    return back("failed", "The authorization server did not return a code.");
   }
   const user = await getSessionUser(c);
-  if (!user || user.id !== row.user_id) return leave(c, toolsReturnPath(row.tool_key, "state"));
-  const admin = userIsAdmin(c.env, user.email);
-  const editing = await editingForUser(c.env, user.id, admin);
-  if (!editing.includes("tools")) return leave(c, toolsReturnPath(row.tool_key, "editing"));
+  if (!user || user.id !== row.user_id) return back("state");
+  if (row.subject === SHARED_SUBJECT) {
+    const admin = userIsAdmin(c.env, user.email);
+    const editing = await editingForUser(c.env, user.id, admin);
+    if (!editing.includes("tools")) return back("editing");
+  }
   const loaded = await loadMcpInstance(c.env, row.tool_key);
   if ("error" in loaded || loaded.token || canonicalUrl(loaded.url) !== row.resource) {
-    return leave(c, toolsReturnPath(row.tool_key, "failed", "The MCP tool changed during sign-in."));
+    return back("failed", "The MCP tool changed during sign-in.");
   }
   const verifier = await openSeal(c.env, row.verifier);
   const secret = await openSeal(c.env, row.client_secret);
-  if (verifier === null || !verifier) {
-    return leave(c, toolsReturnPath(row.tool_key, "failed", "The saved sign-in could not be read."));
-  }
-  if (row.client_secret && secret === null) {
-    return leave(c, toolsReturnPath(row.tool_key, "failed", "The OAuth client secret could not be read."));
-  }
+  if (verifier === null || !verifier) return back("failed", "The saved sign-in could not be read.");
+  if (row.client_secret && secret === null) return back("failed", "The OAuth client secret could not be read.");
   const clientSecret = secret ?? "";
   const token = await requestToken(
     row.token_endpoint,
@@ -267,14 +262,19 @@ async function finishMcpOauth(c: Context<AppEnv>): Promise<Response> {
     },
     clientSecret,
   );
-  if ("error" in token) return leave(c, toolsReturnPath(row.tool_key, "failed", token.error));
-  const saved = await writeGrant(c.env, row, clientSecret, token);
-  if ("error" in saved) return leave(c, toolsReturnPath(row.tool_key, "failed", saved.error));
-  return leave(c, toolsReturnPath(row.tool_key, "ok"));
+  if ("error" in token) return back("failed", token.error);
+  const saved = await writeGrant(c.env, { ...row, subject: row.subject }, clientSecret, token);
+  if ("error" in saved) return back("failed", saved.error);
+  return back("ok");
 }
 
-async function refreshMcpAccess(env: Env, toolKey: string, serverUrl: string): Promise<McpAuth | { error: string }> {
-  const grant = await readGrant(env, toolKey);
+async function refreshMcpAccess(
+  env: Env,
+  toolKey: string,
+  serverUrl: string,
+  subject: string,
+): Promise<McpAuth | { error: string }> {
+  const grant = await readGrant(env, toolKey, subject);
   const resource = canonicalUrl(serverUrl);
   if (!grant || !resource || grant.resource !== resource) return { error: MCP_RECONNECT };
   const token = await usableAccess(env, toolKey, grant, true);
@@ -304,6 +304,7 @@ async function usableAccess(
     env,
     {
       tool_key: toolKey,
+      subject: grant.subject,
       resource: grant.resource,
       issuer: grant.issuer,
       token_endpoint: grant.token_endpoint,
@@ -508,73 +509,74 @@ async function fetchJson(url: string): Promise<{ json: unknown } | { miss: true 
   }
 }
 
+function oauthReturn(
+  stored: string,
+  toolKey: string,
+  result: "ok" | "denied" | "failed" | "state" | "editing",
+  detail?: string,
+): string {
+  if (!stored.startsWith("/") || stored.startsWith("//")) return toolsReturnPath(toolKey, result, detail);
+  if (result === "ok") return stored;
+  const url = new URL(stored, "https://intx.local");
+  url.searchParams.set("oauth", result);
+  if (detail) url.searchParams.set("oauth_detail", detail.slice(0, 240));
+  return `${url.pathname}${url.search}`;
+}
+
 async function writeGrant(
   env: Env,
-  row: { tool_key: string; resource: string; issuer: string; token_endpoint: string; client_id: string; scope: string },
+  row: {
+    tool_key: string;
+    subject: string;
+    resource: string;
+    issuer: string;
+    token_endpoint: string;
+    client_id: string;
+    scope: string;
+  },
   secret: string,
   token: { accessToken: string; refreshToken: string; expiresIn: number },
 ): Promise<{ ok: true } | { error: string }> {
   if (!env.SESSION_SECRET) return { error: "Set SESSION_SECRET on the Worker." };
   const expires = new Date(Date.now() + token.expiresIn * 1000).toISOString();
-  await env.DB.prepare(
-    `INSERT INTO mcp_client_grants (
-       tool_key, resource, issuer, token_endpoint, client_id, client_secret, refresh_token, access_token, access_expires_at, scope, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(tool_key) DO UPDATE SET
-       resource = excluded.resource,
-       issuer = excluded.issuer,
-       token_endpoint = excluded.token_endpoint,
-       client_id = excluded.client_id,
-       client_secret = excluded.client_secret,
-       refresh_token = excluded.refresh_token,
-       access_token = excluded.access_token,
-       access_expires_at = excluded.access_expires_at,
-       scope = excluded.scope,
-       updated_at = excluded.updated_at`,
-  )
-    .bind(
-      row.tool_key,
-      row.resource,
-      row.issuer,
-      row.token_endpoint,
-      row.client_id,
-      await seal(env, secret),
-      await seal(env, token.refreshToken),
-      await seal(env, token.accessToken),
-      expires,
-      row.scope,
-      new Date().toISOString(),
-    )
-    .run();
+  await writeStoredGrant(env, row.tool_key, row.subject, {
+    provider: "mcp",
+    resource: row.resource,
+    issuer: row.issuer,
+    token_endpoint: row.token_endpoint,
+    client_id: row.client_id,
+    client_secret: await seal(env, secret),
+    refresh_token: await seal(env, token.refreshToken),
+    access_token: await seal(env, token.accessToken),
+    access_expires_at: expires,
+    scope: row.scope,
+  });
   return { ok: true };
 }
 
 async function readGrant(
   env: Env,
   toolKey: string,
+  subject: string,
 ): Promise<(GrantRow & { access: string; refresh: string; secret: string }) | null> {
-  const row = await env.DB.prepare(
-    `SELECT resource, issuer, token_endpoint, client_id, client_secret, refresh_token, access_token, access_expires_at, scope
-     FROM mcp_client_grants WHERE tool_key = ?`,
-  )
-    .bind(toolKey)
-    .first<GrantRow>();
-  if (!row) return null;
+  const row = await readStoredGrant(env, toolKey, subject);
+  if (!row || row.provider !== "mcp") return null;
   const access = await openSeal(env, row.access_token);
   const refresh = await openSeal(env, row.refresh_token);
   const secret = await openSeal(env, row.client_secret);
   if (access === null || refresh === null || secret === null) {
-    await clearMcpClientAuth(env, toolKey);
+    await deleteStoredGrant(env, toolKey, subject);
     return null;
   }
-  return { ...row, access, refresh, secret };
+  return { ...row, subject, access, refresh, secret };
 }
 
 async function loadMcpInstance(
   env: Env,
   toolKey: string,
 ): Promise<
-  { url: string; token: string; oauthClientId: string; oauthClientSecret: string } | { error: string }
+  | { url: string; token: string; oauthClientId: string; oauthClientSecret: string; account?: unknown }
+  | { error: string }
 > {
   const instance = await readToolInstance(env, toolKey);
   if (!instance) return { error: "That tool is not on this deployment." };
@@ -587,13 +589,14 @@ async function loadMcpInstance(
   }
   const record =
     parsed && typeof parsed === "object"
-      ? (parsed as { url?: unknown; token?: unknown; oauth_client_id?: unknown; oauth_client_secret?: unknown })
+      ? (parsed as { url?: unknown; token?: unknown; oauth_client_id?: unknown; oauth_client_secret?: unknown; account?: unknown })
       : {};
   return {
     url: typeof record.url === "string" ? record.url.trim() : "",
     token: typeof record.token === "string" ? record.token.trim() : "",
     oauthClientId: typeof record.oauth_client_id === "string" ? record.oauth_client_id : "",
     oauthClientSecret: typeof record.oauth_client_secret === "string" ? record.oauth_client_secret.trim() : "",
+    account: record.account,
   };
 }
 

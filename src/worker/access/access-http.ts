@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { CONNECT_WIDGET } from "../../widgets/connect/widget.ts";
 import { chatWidgets } from "../../widgets/registry.ts";
 import { TEXT_WIDGET } from "../../widgets/text/widget.ts";
 import { listDeploymentAgents } from "../agents/agents-db";
@@ -91,8 +92,8 @@ async function groupDetail(env: Env, groupId: string) {
     widgets: chatWidgets.map((widget) => ({
       type: widget.type,
       label: widget.label,
-      granted: widget.type === TEXT_WIDGET || widgetTypes.includes(widget.type),
-      required: widget.type === TEXT_WIDGET,
+      granted: widget.type === TEXT_WIDGET || widget.type === CONNECT_WIDGET || widgetTypes.includes(widget.type),
+      required: widget.type === TEXT_WIDGET || widget.type === CONNECT_WIDGET,
     })),
   };
 }

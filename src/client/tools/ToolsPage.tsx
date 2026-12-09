@@ -13,6 +13,7 @@ import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell, type ToolListKind } from "../shell/IntxShell";
 import { sidebarFolderNames } from "../shell/sidebar-list";
 import type { SidebarPlacementValue } from "../shell/SidebarPlacement";
+import { ConnectionPanel } from "./ConnectionPanel";
 import { InstanceSettings, type InstanceField, type InstanceValues } from "./InstanceSettings";
 import { McpServerTools, McpToolTest } from "./McpTools";
 import { PrivateToolSettings, ToolSettings } from "./ToolSettings";
@@ -55,6 +56,7 @@ function toolKind(tool: AdminTool): ToolListKind | null {
   if (tool.pluginKey === "drive") return "drive";
   if (tool.pluginKey === "sheets") return "sheets";
   if (tool.pluginKey === "docs") return "docs";
+  if (tool.pluginKey === "gmail") return "gmail";
   if (tool.pluginKey === "trello") return "trello";
   if (tool.pluginKey === "hubspot") return "hubspot";
   if (tool.pluginKey === BRIDGE_PLUGIN_KEY) return "bridge";
@@ -616,6 +618,7 @@ export function ToolsPage({
                       <Stack gap="md">
                         <Text fw={600}>{selected.name}</Text>
                         {selected.description ? <Text size="sm">{selected.description}</Text> : null}
+                        {selected.pluginKey === "gmail" ? <ConnectionPanel toolKey={selected.key} /> : null}
                         <Stack gap="xs">
                           <Text size="sm" fw={500}>
                             Payload

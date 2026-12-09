@@ -32,7 +32,7 @@ export async function testTool(
     if (!remote) return { error: "Choose a tool." };
     const input = { name: remote, arguments: args };
     try {
-      const called = await runMcpCall(env, key, meta.settings, (auth) => mcpCallTool(auth, remote, args));
+      const called = await runMcpCall(env, key, meta.settings, (auth) => mcpCallTool(auth, remote, args), userId);
       if (typeof called !== "string") {
         await rememberToolRun(env, {
           toolKey: key,
