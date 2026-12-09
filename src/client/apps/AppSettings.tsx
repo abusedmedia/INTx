@@ -190,7 +190,7 @@ export function AppSettings({
           </Group>
           <Checkbox
             label="Editing locked"
-            description="Hides Build and History, freezes Tools and Agents, and refuses Source saves and MCP edits. Turn this off to edit again."
+            description="Hides Build, freezes Tools and Agents, and refuses Source saves and MCP edits. Turn this off to edit again."
             checked={editingLocked}
             disabled={busy || !publicReady}
             onChange={(event) => void lockEditing(event.currentTarget.checked)}

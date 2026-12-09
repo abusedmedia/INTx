@@ -1,4 +1,4 @@
-/** Error when Build, Source, History, Tools, Agents, or MCP must not change this app. */
+/** Error when Build, Source, Tools, Agents, or MCP must not change this app. */
 export function appEditingLockedError(app: {
   editingLocked: boolean;
 }): { error: string } | null {

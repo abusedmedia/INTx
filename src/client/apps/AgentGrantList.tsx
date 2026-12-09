@@ -1,4 +1,4 @@
-import { Center, Checkbox, Collapse, Group, Loader, ScrollArea, Stack, Text, UnstyledButton } from "@mantine/core";
+import { Center, Checkbox, Collapse, Divider, Group, Loader, ScrollArea, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronRight } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { messageOf } from "../api";
@@ -144,6 +144,66 @@ export function AgentGrantList({
     );
   }
 
+  const enabled = rows.filter(hasGrant);
+  const rest = rows.filter((item) => !hasGrant(item));
+
+  function renderGrant(item: AgentGrant) {
+    const open = opened[item.id] === true;
+    const counts = channelCount(item);
+    return (
+      <Stack key={item.id} gap={6}>
+        <UnstyledButton
+          onClick={() => setOpened((current) => ({ ...current, [item.id]: !open }))}
+          aria-expanded={open}
+          w="100%"
+        >
+          <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+            <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+              <Text size="sm" fw={600} truncate style={{ minWidth: 0 }}>
+                {item.name}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {counts.selected}/{counts.total}
+              </Text>
+            </Group>
+            <IconChevronRight
+              size={14}
+              stroke={1.5}
+              aria-hidden
+              style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
+            />
+          </Group>
+        </UnstyledButton>
+        {item.description ? (
+          <Text size="xs" c="dimmed" pl={2}>
+            {item.description}
+          </Text>
+        ) : null}
+        <Collapse expanded={open}>
+          <Stack gap={4} pl="md">
+            <Checkbox
+              label="Plain language"
+              description="Ask this agent in a model turn"
+              checked={item.plainLanguage}
+              disabled={disabled}
+              onChange={(event) => togglePlainLanguage(item.id, event.currentTarget.checked)}
+            />
+            {item.calls.map((call) => (
+              <Checkbox
+                key={call.name || "__default"}
+                label={call.name || "Database call"}
+                description={call.name ? "Database call" : "Unnamed database call"}
+                checked={call.selected}
+                disabled={disabled}
+                onChange={(event) => toggleCall(item.id, call.name, event.currentTarget.checked)}
+              />
+            ))}
+          </Stack>
+        </Collapse>
+      </Stack>
+    );
+  }
+
   return (
     <ScrollArea className="intx-interface-picks" type="auto" offsetScrollbars>
       <Stack gap="sm" p="sm">
@@ -155,62 +215,9 @@ export function AgentGrantList({
             {empty}
           </Text>
         ) : null}
-        {rows.map((item) => {
-          const open = opened[item.id] === true;
-          const counts = channelCount(item);
-          return (
-            <Stack key={item.id} gap={6}>
-              <UnstyledButton
-                onClick={() => setOpened((current) => ({ ...current, [item.id]: !open }))}
-                aria-expanded={open}
-                w="100%"
-              >
-                <Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
-                  <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-                    <Text size="sm" fw={600} truncate style={{ minWidth: 0 }}>
-                      {item.name}
-                    </Text>
-                    <Text size="xs" c="dimmed">
-                      {counts.selected}/{counts.total}
-                    </Text>
-                  </Group>
-                  <IconChevronRight
-                    size={14}
-                    stroke={1.5}
-                    aria-hidden
-                    style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : undefined }}
-                  />
-                </Group>
-              </UnstyledButton>
-              {item.description ? (
-                <Text size="xs" c="dimmed" pl={2}>
-                  {item.description}
-                </Text>
-              ) : null}
-              <Collapse expanded={open}>
-                <Stack gap={4} pl="md">
-                  <Checkbox
-                    label="Plain language"
-                    description="Ask this agent in a model turn"
-                    checked={item.plainLanguage}
-                    disabled={disabled}
-                    onChange={(event) => togglePlainLanguage(item.id, event.currentTarget.checked)}
-                  />
-                  {item.calls.map((call) => (
-                    <Checkbox
-                      key={call.name || "__default"}
-                      label={call.name || "Database call"}
-                      description={call.name ? "Database call" : "Unnamed database call"}
-                      checked={call.selected}
-                      disabled={disabled}
-                      onChange={(event) => toggleCall(item.id, call.name, event.currentTarget.checked)}
-                    />
-                  ))}
-                </Stack>
-              </Collapse>
-            </Stack>
-          );
-        })}
+        {enabled.map(renderGrant)}
+        {enabled.length > 0 && rest.length > 0 ? <Divider /> : null}
+        {rest.map(renderGrant)}
       </Stack>
     </ScrollArea>
   );

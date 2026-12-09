@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Box, Button, Center, Loader, SegmentedControl, Tabs, Text } from "@mantine/core";
+import { ActionIcon, Alert, Box, Button, Center, Group, Loader, SegmentedControl, Tabs, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconPointer } from "@tabler/icons-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { focusParts, pickedLabel, pickedPrompt, type PickedPart } from "../../app-runtime/pick";
@@ -28,6 +28,7 @@ const CodeToolEditor = lazy(() =>
 );
 
 type StageView = "preview" | "source";
+type BuildPane = "chat" | "history";
 
 type AppSummary = {
   id: string;
@@ -186,6 +187,7 @@ export function AppsPage({
   const [asideOpen, setAsideOpen] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
   const [stageView, setStageView] = useState<StageView>("preview");
+  const [buildPane, setBuildPane] = useState<BuildPane>("chat");
   const [picking, setPicking] = useState(false);
   const [pagePick, setPagePick] = useState<PagePick | null>(null);
   const creating = useRef(false);
@@ -308,6 +310,10 @@ export function AppsPage({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [picking]);
+
+  useEffect(() => {
+    setBuildPane("chat");
+  }, [selectedId]);
 
   function selectInterface(id: string | null) {
     setSelectedId(id);
@@ -640,7 +646,6 @@ export function AppsPage({
               <div className="intx-interface-aside-bar">
                 <Tabs.List>
                   {showBuildTabs ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
-                  {showBuildTabs ? <Tabs.Tab value="history">History</Tabs.Tab> : null}
                   <Tabs.Tab value="tools">Tools</Tabs.Tab>
                   <Tabs.Tab value="agents">Agents</Tabs.Tab>
                   <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
@@ -659,46 +664,68 @@ export function AppsPage({
               </div>
               {showBuildTabs ? (
               <Tabs.Panel value="build" className="intx-interface-tab">
-                {!headIsLatest ? (
-                  <Text size="xs" c="dimmed" px="sm" pt="xs" className="intx-interface-version-warn">
-                    A new message, an edit, or saving the source removes later versions.
-                  </Text>
-                ) : null}
-                <ChatPanel
-                  key={selectedId}
-                  messages={messagesById[selectedId] ?? []}
-                  loading={loadingChat}
-                  busy={runningById[selectedId] === true}
-                  onSend={onSend}
-                  onConfirmDatabase={onConfirmDatabase}
-                  onEdit={onEdit}
-                  onStop={async () => {
-                    submitAbort.current?.abort();
-                  }}
-                  onError={setError}
-                  placeholder="Describe the page, or ask for a change…"
-                  emptyLabel="Describe the page. Later messages revise it."
-                  pick={
-                    pagePick
-                      ? { labels: pagePick.parts.map((part) => pickedLabel(part)), index: pagePick.index }
-                      : null
-                  }
-                  onPickIndex={(index) =>
-                    setPagePick((current) =>
-                      current && index >= 0 && index < current.parts.length ? { ...current, index } : current,
-                    )
-                  }
-                  onClearPick={() => setPagePick(null)}
-                />
-              </Tabs.Panel>
-              ) : null}
-              {showBuildTabs ? (
-              <Tabs.Panel value="history" className="intx-interface-tab">
-                <AppVersions
-                  versions={versions}
-                  disabled={runningById[selectedId] === true}
-                  onSelect={(versionId) => void onRestoreVersion(versionId)}
-                />
+                <div className={`intx-build-pane${buildPane === "chat" ? "" : " intx-build-pane--hidden"}`}>
+                  {!headIsLatest ? (
+                    <Text size="xs" c="dimmed" px="sm" pt="xs" className="intx-interface-version-warn">
+                      A new message, an edit, or saving the source removes later versions.
+                    </Text>
+                  ) : null}
+                  <ChatPanel
+                    key={selectedId}
+                    messages={messagesById[selectedId] ?? []}
+                    loading={loadingChat}
+                    busy={runningById[selectedId] === true}
+                    onSend={onSend}
+                    onConfirmDatabase={onConfirmDatabase}
+                    onEdit={onEdit}
+                    onStop={async () => {
+                      submitAbort.current?.abort();
+                    }}
+                    onError={setError}
+                    placeholder="Describe the page, or ask for a change…"
+                    emptyLabel="Describe the page. Later messages revise it."
+                    pick={
+                      pagePick
+                        ? { labels: pagePick.parts.map((part) => pickedLabel(part)), index: pagePick.index }
+                        : null
+                    }
+                    onPickIndex={(index) =>
+                      setPagePick((current) =>
+                        current && index >= 0 && index < current.parts.length ? { ...current, index } : current,
+                      )
+                    }
+                    onClearPick={() => setPagePick(null)}
+                  />
+                  <div className="intx-build-history-link">
+                    <UnstyledButton onClick={() => setBuildPane("history")}>
+                      <Text size="xs" c="dimmed" span>
+                        History
+                      </Text>
+                    </UnstyledButton>
+                  </div>
+                </div>
+                <div className={`intx-build-pane${buildPane === "history" ? "" : " intx-build-pane--hidden"}`}>
+                  <Group gap={4} className="intx-build-history-bar">
+                    <UnstyledButton
+                      className="intx-build-history-back"
+                      onClick={() => setBuildPane("chat")}
+                      aria-label="Back to Build"
+                    >
+                      <IconChevronLeft size={14} stroke={1.5} />
+                      <Text size="xs" span>
+                        Back
+                      </Text>
+                    </UnstyledButton>
+                    <Text size="xs" c="dimmed" span>
+                      History
+                    </Text>
+                  </Group>
+                  <AppVersions
+                    versions={versions}
+                    disabled={runningById[selectedId] === true}
+                    onSelect={(versionId) => void onRestoreVersion(versionId)}
+                  />
+                </div>
               </Tabs.Panel>
               ) : null}
               <Tabs.Panel value="tools" className="intx-interface-tab">
@@ -708,7 +735,7 @@ export function AppsPage({
                   hint={
                     editingLocked
                       ? "Editing is locked. Tools stay as they are until you turn Editing locked off in Settings."
-                      : "Checked tools are named in the prompt and can be called from this page. Persist state with a checked agent's database calls."
+                      : "Enable tools that can be executed from the current app."
                   }
                   empty="No tools are enabled."
                   disabled={editingLocked}
@@ -722,7 +749,7 @@ export function AppsPage({
                   hint={
                     editingLocked
                       ? "Editing is locked. Agents stay as they are until you turn Editing locked off in Settings."
-                      : "Open an agent and choose each way to call it. Plain language uses intx.callAgent and returns plain text. Turn on that agent's API with a JSON reply schema when the page needs structured JSON. Each database call uses intx.callAgentDb on its own."
+                      : "Enable agents that can be executed from the current app."
                   }
                   empty="No agents are open to you."
                   disabled={editingLocked}
@@ -736,7 +763,7 @@ export function AppsPage({
                   hint={
                     editingLocked
                       ? "Editing is locked. Workflows stay as they are until you turn Editing locked off in Settings."
-                      : "A checked workflow can be started with intx.callWorkflow. The page waits a short time, then receives the job id when the job is still running."
+                      : "Enable workflows that can be executed from the current app."
                   }
                   empty="No workflows are enabled."
                   disabled={editingLocked}

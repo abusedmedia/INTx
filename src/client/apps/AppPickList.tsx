@@ -1,4 +1,4 @@
-import { Center, Checkbox, Loader, ScrollArea, Stack, Text } from "@mantine/core";
+import { Center, Checkbox, Divider, Loader, ScrollArea, Stack, Text } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { messageOf } from "../api";
 
@@ -95,6 +95,22 @@ export function AppPickList({
     );
   }
 
+  const enabled = rows.filter((item) => item.selected);
+  const rest = rows.filter((item) => !item.selected);
+
+  function renderPick(item: AppPick) {
+    return (
+      <Checkbox
+        key={item.id}
+        label={item.name}
+        description={item.description || undefined}
+        checked={item.selected}
+        disabled={disabled || item.locked === true}
+        onChange={(event) => toggle(item.id, event.currentTarget.checked)}
+      />
+    );
+  }
+
   return (
     <ScrollArea className="intx-interface-picks" type="auto" offsetScrollbars>
       <Stack gap="sm" p="sm">
@@ -106,16 +122,9 @@ export function AppPickList({
             {empty}
           </Text>
         ) : null}
-        {rows.map((item) => (
-          <Checkbox
-            key={item.id}
-            label={item.name}
-            description={item.description || undefined}
-            checked={item.selected}
-            disabled={disabled || item.locked === true}
-            onChange={(event) => toggle(item.id, event.currentTarget.checked)}
-          />
-        ))}
+        {enabled.map(renderPick)}
+        {enabled.length > 0 && rest.length > 0 ? <Divider /> : null}
+        {rest.map(renderPick)}
       </Stack>
     </ScrollArea>
   );

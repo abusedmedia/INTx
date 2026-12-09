@@ -331,8 +331,8 @@ function AgentWorkspace({
             <Tabs.List>
               <Tabs.Tab value="settings">Settings</Tabs.Tab>
               <Tabs.Tab value="tools">Tools</Tabs.Tab>
-              <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
               <Tabs.Tab value="agents">Agents</Tabs.Tab>
+              <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
               <Tabs.Tab value="triggers">Triggers</Tabs.Tab>
               <Tabs.Tab value="database">Database</Tabs.Tab>
             </Tabs.List>
@@ -360,17 +360,8 @@ function AgentWorkspace({
             <AppPickList
               load={() => loadAgentTools(agent.id)}
               save={(ids) => saveAgentTools(agent.id, ids)}
-              hint="Checked tools are the ones this agent can call. Only tools enabled in Tools are listed."
+              hint="Enable tools that can be executed from the current agent."
               empty="No tools are enabled."
-              onError={onError}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel value="workflows" className="intx-interface-tab">
-            <AppPickList
-              load={() => loadAgentWorkflows(agent.id)}
-              save={(ids) => saveAgentWorkflows(agent.id, ids)}
-              hint="A checked workflow starts a job. The turn waits a short time, then returns the job id when the job is still running."
-              empty="No workflows are enabled."
               onError={onError}
             />
           </Tabs.Panel>
@@ -378,8 +369,17 @@ function AgentWorkspace({
             <AgentGrantList
               load={() => loadAgentAgents(agent.id)}
               save={(agents) => saveAgentAgents(agent.id, agents)}
-              hint="Open an agent and choose each way to call it. Plain language starts a model turn. Each database call runs on its own without a turn."
+              hint="Enable agents that can be executed from the current agent."
               empty="No other agents are open to you."
+              onError={onError}
+            />
+          </Tabs.Panel>
+          <Tabs.Panel value="workflows" className="intx-interface-tab">
+            <AppPickList
+              load={() => loadAgentWorkflows(agent.id)}
+              save={(ids) => saveAgentWorkflows(agent.id, ids)}
+              hint="Enable workflows that can be executed from the current agent."
+              empty="No workflows are enabled."
               onError={onError}
             />
           </Tabs.Panel>

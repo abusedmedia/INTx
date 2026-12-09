@@ -8,8 +8,8 @@ A person signs in with Google when **Settings → Users** already lists their em
 
 | Area | What it does |
 | --- | --- |
-| **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Workflows, Agents, Triggers, Database. |
-| **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat, Source, History, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb`), and workflows (`intx.callWorkflow`). |
+| **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database. |
+| **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb`), and workflows (`intx.callWorkflow`). |
 | **Tools** | Eleven instantiable kinds: Code, API, Postgres, MCP, Dropbox, Google Drive / Sheets / Docs, Trello, HubSpot, INTx Bridge. Build + Test + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. |
 | **Workflows** | Deterministic steps over tools, agent database calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
 | **Activities** | Agent runs, app opens, tool calls, workflow jobs, and a Cost view (USD and tokens by model, tool, agent, app, workflow, group, and user). |
