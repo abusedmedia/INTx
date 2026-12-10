@@ -2,8 +2,13 @@ import type { Hono } from "hono";
 import { normalizePerMillion } from "../../llm-usage.ts";
 import { normalizeTokensPerCall } from "../../cost.ts";
 import { userIsAdmin, type AppEnv } from "../auth/auth";
+import { listGroups, listGroupsForUser } from "../access/groups-db.ts";
+import { listUsers, readUser } from "../access/users-db.ts";
+import { listAgentsForUser } from "../agents/agents-db.ts";
+import { listBridgeApps } from "../apps/apps-db.ts";
 import { readLlmPublic } from "../llm/llm-config.ts";
 import { listAdminTools } from "../tools/tools.ts";
+import { listWorkflowsForOwner } from "../workflows/store.ts";
 import {
   costAlertsOpen,
   listCostBudgets,
@@ -74,6 +79,12 @@ export function mountCostRoutes(app: Hono<AppEnv>): void {
     return c.json({ pricing });
   });
 
+  app.get("/api/activities/cost/filters", async (c) => {
+    const user = c.get("user");
+    const admin = userIsAdmin(c.env, user.email);
+    return c.json(await listCostFilterOptions(c.env, user.id, admin));
+  });
+
   app.get("/api/activities/cost/summary", async (c) => {
     const user = c.get("user");
     const admin = userIsAdmin(c.env, user.email);
@@ -91,6 +102,43 @@ export function mountCostRoutes(app: Hono<AppEnv>): void {
     if ("error" in filter) return c.json({ error: filter.error }, 400);
     return c.json({ events: await listCostEvents(c.env, filter) });
   });
+}
+
+async function listCostFilterOptions(env: Env, userId: string, admin: boolean) {
+  const [groups, users, llm, tools, agents, apps, workflows] = await Promise.all([
+    admin ? listGroups(env) : listGroupsForUser(env, userId),
+    admin ? listUsers(env) : readUser(env, userId),
+    readLlmPublic(env),
+    listAdminTools(env),
+    admin
+      ? env.DB.prepare("SELECT id, name FROM agents ORDER BY created_at").all<{ id: string; name: string }>()
+      : listAgentsForUser(env, userId).then((rows) => ({ results: rows.map((row) => ({ id: row.id, name: row.name })) })),
+    admin
+      ? env.DB.prepare("SELECT id, name FROM apps ORDER BY created_at").all<{ id: string; name: string }>()
+      : listBridgeApps(env, userId).then((rows) => ({ results: rows.map((row) => ({ id: row.id, name: row.name })) })),
+    admin
+      ? env.DB.prepare("SELECT id, name FROM workflows ORDER BY created_at").all<{ id: string; name: string }>()
+      : listWorkflowsForOwner(env, userId).then((rows) => ({ results: rows.map((row) => ({ id: row.id, name: row.name })) })),
+  ]);
+  const models = (["cloudflare", "openai", "anthropic"] as const).flatMap((provider) =>
+    llm.allowed[provider].map((model) => ({
+      id: `${provider}:${model.id}`,
+      label: `${provider} ${model.id}`,
+    })),
+  );
+  return {
+    lockedUserId: admin ? "" : userId,
+    groups: groups.map((group) => ({ id: group.id, name: group.name })),
+    users: (Array.isArray(users) ? users : users ? [users] : []).map((person) => ({
+      id: person.id,
+      label: person.name?.trim() ? `${person.name} (${person.email})` : person.email,
+    })),
+    tools: tools.filter((tool) => !tool.private).map((tool) => ({ key: tool.key, name: tool.name })),
+    models,
+    agents: agents.results,
+    apps: apps.results,
+    workflows: workflows.results,
+  };
 }
 
 type CostFilter = {

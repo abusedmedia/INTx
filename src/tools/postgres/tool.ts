@@ -43,7 +43,6 @@ return { rows: result.rows.slice(0, 100), rowCount: result.rowCount };`,
   run(args, env, values) {
     const name = typeof values?.connection === "string" ? values.connection : "";
     const look = describeConnection(env, name, POSTGRES_PREFIX);
-    console.log(`postgres ${look.detail}`);
     if (!look.connectionString) return JSON.stringify({ error: look.detail });
     return runPostgresQuery(args, look.connectionString, (sql, params) =>
       queryWithPg(look.connectionString ?? "", sql, params),

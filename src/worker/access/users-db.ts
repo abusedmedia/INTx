@@ -96,16 +96,26 @@ export async function addListedUser(
   return { id, email: input.email, name: input.name, createdAt: now, signedIn: false, lastLoginAt: "" };
 }
 
+function normalizePictureUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 2048) return "";
+  if (!/^https:\/\//i.test(trimmed)) return "";
+  return trimmed;
+}
+
 /** Signs in an address already on the list. An admin who is not listed yet is added. */
 export async function admitGoogleUser(
   env: Env,
-  input: { googleSub: string; email: string; googleName: string; admin: boolean },
+  input: { googleSub: string; email: string; googleName: string; pictureUrl: string; admin: boolean },
 ): Promise<{ id: string } | { error: string }> {
   const now = new Date().toISOString();
+  const pictureUrl = normalizePictureUrl(input.pictureUrl);
   const existing = await findUserByEmail(env, input.email);
   if (existing) {
-    await env.DB.prepare("UPDATE users SET last_login_at = ?, last_access_at = ?, signed_in = 1 WHERE id = ?")
-      .bind(now, now, existing.id)
+    await env.DB.prepare(
+      "UPDATE users SET last_login_at = ?, last_access_at = ?, signed_in = 1, picture_url = ? WHERE id = ?",
+    )
+      .bind(now, now, pictureUrl, existing.id)
       .run();
     return { id: existing.id };
   }
@@ -114,10 +124,10 @@ export async function admitGoogleUser(
   const id = taken ? randomToken(16) : input.googleSub;
   const name = input.googleName.trim().replace(/[\r\n]+/g, " ").slice(0, 80);
   await env.DB.prepare(
-    `INSERT INTO users (id, email, name, created_at, last_login_at, last_access_at, signed_in)
-     VALUES (?, ?, ?, ?, ?, ?, 1)`,
+    `INSERT INTO users (id, email, name, created_at, last_login_at, last_access_at, signed_in, picture_url)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
   )
-    .bind(id, input.email, name, now, now, now)
+    .bind(id, input.email, name, now, now, now, pictureUrl)
     .run();
   return { id };
 }

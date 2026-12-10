@@ -762,6 +762,43 @@ function preview(text: string): string {
   return `${line.slice(0, 139)}…`;
 }
 
+type CostFilterCatalog = {
+  lockedUserId: string;
+  groups: { id: string; name: string }[];
+  users: { id: string; label: string }[];
+  tools: { key: string; name: string }[];
+  models: { id: string; label: string }[];
+  agents: { id: string; name: string }[];
+  apps: { id: string; name: string }[];
+  workflows: { id: string; name: string }[];
+};
+
+function CostFilterSelect({
+  label,
+  data,
+  value,
+  onChange,
+}: {
+  label: string;
+  data: { value: string; label: string }[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Select
+      label={label}
+      placeholder="All"
+      data={data}
+      value={value || null}
+      searchable={data.length > 8}
+      clearable
+      nothingFoundMessage={`No ${label.toLowerCase()}`}
+      comboboxProps={{ withinPortal: true }}
+      onChange={(next) => onChange(next ?? "")}
+    />
+  );
+}
+
 function CostActivity() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -772,6 +809,7 @@ function CostActivity() {
   const [agent, setAgent] = useState("");
   const [app, setApp] = useState("");
   const [workflow, setWorkflow] = useState("");
+  const [filters, setFilters] = useState<CostFilterCatalog | null>(null);
   const [summary, setSummary] = useState<{
     usd: number;
     promptTokens: number;
@@ -810,7 +848,14 @@ function CostActivity() {
     return text ? `?${text}` : "";
   }
 
-  function load() {
+  useEffect(() => {
+    api<CostFilterCatalog>("/api/activities/cost/filters")
+      .then((body) => setFilters(body))
+      .catch((err: unknown) => setError(messageOf(err)));
+  }, []);
+
+  useEffect(() => {
+    let cancel = false;
     const suffix = query();
     setError(null);
     Promise.all([
@@ -818,18 +863,19 @@ function CostActivity() {
       api<{ events: typeof events }>(`/api/activities/cost/events${suffix}`),
     ])
       .then(([sum, list]) => {
+        if (cancel) return;
         setSummary(sum.summary);
         setAlerts(sum.alerts ?? []);
         setEvents(list.events);
       })
-      .catch((err: unknown) => setError(messageOf(err)));
-  }
-
-  useEffect(() => {
-    load();
-    // The first view is the current ledger, before the person narrows it.
+      .catch((err: unknown) => {
+        if (!cancel) setError(messageOf(err));
+      });
+    return () => {
+      cancel = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [from, to, groupId, userId, tool, model, agent, app, workflow]);
 
   return (
     <ScrollArea className="intx-page" type="auto" offsetScrollbars>
@@ -843,16 +889,66 @@ function CostActivity() {
         <Group grow align="flex-end">
           <TextInput label="From" type="date" value={from} onChange={(event) => setFrom(event.currentTarget.value)} />
           <TextInput label="To" type="date" value={to} onChange={(event) => setTo(event.currentTarget.value)} />
-          <TextInput label="Group" value={groupId} onChange={(event) => setGroupId(event.currentTarget.value)} />
-          <TextInput label="User" value={userId} onChange={(event) => setUserId(event.currentTarget.value)} />
+          <CostFilterSelect
+            label="Group"
+            data={(filters?.groups ?? []).map((item) => ({ value: item.id, label: item.name }))}
+            value={groupId}
+            onChange={setGroupId}
+          />
+          {filters?.lockedUserId ? (
+            <Select
+              label="User"
+              data={[
+                {
+                  value: filters.lockedUserId,
+                  label:
+                    filters.users.find((item) => item.id === filters.lockedUserId)?.label ?? filters.lockedUserId,
+                },
+              ]}
+              value={filters.lockedUserId}
+              allowDeselect={false}
+              disabled
+            />
+          ) : (
+            <CostFilterSelect
+              label="User"
+              data={(filters?.users ?? []).map((item) => ({ value: item.id, label: item.label }))}
+              value={userId}
+              onChange={setUserId}
+            />
+          )}
         </Group>
         <Group grow align="flex-end">
-          <TextInput label="Tool" value={tool} onChange={(event) => setTool(event.currentTarget.value)} />
-          <TextInput label="Model" placeholder="provider:model" value={model} onChange={(event) => setModel(event.currentTarget.value)} />
-          <TextInput label="Agent" value={agent} onChange={(event) => setAgent(event.currentTarget.value)} />
-          <TextInput label="App" value={app} onChange={(event) => setApp(event.currentTarget.value)} />
-          <TextInput label="Workflow" value={workflow} onChange={(event) => setWorkflow(event.currentTarget.value)} />
-          <Button onClick={() => load()}>Apply</Button>
+          <CostFilterSelect
+            label="Tool"
+            data={(filters?.tools ?? []).map((item) => ({ value: item.key, label: item.name }))}
+            value={tool}
+            onChange={setTool}
+          />
+          <CostFilterSelect
+            label="Model"
+            data={(filters?.models ?? []).map((item) => ({ value: item.id, label: item.label }))}
+            value={model}
+            onChange={setModel}
+          />
+          <CostFilterSelect
+            label="Agent"
+            data={(filters?.agents ?? []).map((item) => ({ value: item.id, label: item.name }))}
+            value={agent}
+            onChange={setAgent}
+          />
+          <CostFilterSelect
+            label="App"
+            data={(filters?.apps ?? []).map((item) => ({ value: item.id, label: item.name }))}
+            value={app}
+            onChange={setApp}
+          />
+          <CostFilterSelect
+            label="Workflow"
+            data={(filters?.workflows ?? []).map((item) => ({ value: item.id, label: item.name }))}
+            value={workflow}
+            onChange={setWorkflow}
+          />
         </Group>
         {summary ? (
           <Paper withBorder p="md">

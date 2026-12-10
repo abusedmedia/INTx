@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   AppShell,
+  Avatar,
   Box,
   Burger,
   Button,
@@ -15,6 +16,7 @@ import {
   Stack,
   Text,
   TextInput,
+  UnstyledButton,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import {
@@ -44,7 +46,6 @@ import {
   IconStarFilled,
   IconTool,
   IconTrash,
-  IconUpload,
   IconUser,
   IconUsers,
   IconWebhook,
@@ -65,6 +66,7 @@ import {
   sidebarStatus,
   type SidebarGroupDef,
 } from "./sidebar-list";
+import { SidebarCreateImportRow } from "./SidebarCreateImportRow";
 import { renderSidebarSections, SidebarOrderNav } from "./SidebarOrderNav";
 import { MOBILE_NAV, useShellNav } from "./ShellNavProvider";
 
@@ -107,7 +109,52 @@ function AgentTriggerMarks({ triggers }: { triggers: AgentTriggerFlags }) {
   );
 }
 
-type ShellUser = { email: string; name: string };
+type ShellUser = { email: string; name: string; pictureUrl?: string };
+
+function userInitials(label: string): string {
+  const parts = label.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0]![0]!}${parts[parts.length - 1]![0]!}`.toUpperCase();
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return "?";
+}
+
+function HeaderUserMenu({ user, displayName }: { user: ShellUser; displayName: string }) {
+  const pictureUrl = (user.pictureUrl ?? "").trim() || null;
+  const showEmail = user.email.trim() && user.email !== displayName;
+
+  return (
+    <Menu position="bottom-end" width={220} withinPortal>
+      <Menu.Target>
+        <UnstyledButton className="intx-header-user-btn" aria-label="Account menu">
+          <Avatar src={pictureUrl} alt="" radius="xl" size={32}>
+            {userInitials(displayName)}
+          </Avatar>
+        </UnstyledButton>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label className="intx-header-menu-name">{displayName}</Menu.Label>
+        {showEmail ? (
+          <Menu.Label className="intx-header-menu-email" c="dimmed">
+            {user.email}
+          </Menu.Label>
+        ) : null}
+        <Menu.Item leftSection={<IconUser size={16} stroke={1.5} />} disabled>
+          Profile
+        </Menu.Item>
+        <Menu.Divider />
+        <Menu.Item
+          component="button"
+          type="submit"
+          form="intx-header-logout"
+          leftSection={<IconLogout size={16} stroke={1.5} />}
+          color="red"
+        >
+          Sign out
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
 
 type AgentShellProps = {
   section: "agents";
@@ -487,7 +534,7 @@ export function IntxShell(
       ? mobileOpened
       : false;
   const sectionItems = HEADER_SECTIONS.filter((item) => headerNavVisible(item.id, sections));
-  const accountLine = extension.active ? null : displayName;
+  const accountLine = null;
 
   function closeNavIfMobile() {
     closeMobile();
@@ -580,34 +627,8 @@ export function IntxShell(
             </Button>
           ) : (
             <Group gap="xs" wrap="nowrap" className="intx-header-actions">
-              <Text size="sm" c="dimmed" className="intx-header-user" visibleFrom="sm">
-                {displayName}
-              </Text>
-              <form method="post" action="/auth/logout" className="intx-header-signout">
-                <Button
-                  type="submit"
-                  className="intx-header-signout-full"
-                  visibleFrom="sm"
-                  variant="subtle"
-                  color="gray"
-                  size="compact-sm"
-                  aria-label="Sign out"
-                  leftSection={<IconLogout size={16} stroke={1.5} />}
-                >
-                  Sign out
-                </Button>
-                <ActionIcon
-                  type="submit"
-                  className="intx-header-signout-icon"
-                  hiddenFrom="sm"
-                  variant="subtle"
-                  color="gray"
-                  size="lg"
-                  aria-label="Sign out"
-                >
-                  <IconLogout size={18} stroke={1.5} />
-                </ActionIcon>
-              </form>
+              <HeaderUserMenu user={user} displayName={displayName} />
+              <form method="post" action="/auth/logout" id="intx-header-logout" hidden aria-hidden="true" />
             </Group>
           )}
         </Group>
@@ -622,22 +643,13 @@ export function IntxShell(
           onNavigate={closeNavIfMobile}
         >
           {agentsProps.editing ? (
-            <NavLink
-              className="intx-navlink"
-              label="New agent"
-              leftSection={<IconPlus size={18} stroke={1.5} />}
-              onClick={() => {
+            <SidebarCreateImportRow
+              newLabel="New agent"
+              onNew={() => {
                 closeNavIfMobile();
                 agentsProps.onNewAgent();
               }}
-            />
-          ) : null}
-          {agentsProps.editing ? (
-            <NavLink
-              className="intx-navlink"
-              label="Import"
-              leftSection={<IconUpload size={18} stroke={1.5} />}
-              onClick={() => {
+              onImport={() => {
                 closeNavIfMobile();
                 agentsProps.onImport();
               }}
@@ -700,22 +712,13 @@ export function IntxShell(
             onNavigate={closeNavIfMobile}
           >
             {appsProps.editing ? (
-              <NavLink
-                className="intx-navlink"
-                label="New app"
-                leftSection={<IconPlus size={18} stroke={1.5} />}
-                onClick={() => {
+              <SidebarCreateImportRow
+                newLabel="New app"
+                onNew={() => {
                   closeNavIfMobile();
                   appsProps.onNewInterface();
                 }}
-              />
-            ) : null}
-            {appsProps.editing ? (
-              <NavLink
-                className="intx-navlink"
-                label="Import"
-                leftSection={<IconUpload size={18} stroke={1.5} />}
-                onClick={() => {
+                onImport={() => {
                   closeNavIfMobile();
                   appsProps.onImport();
                 }}
@@ -948,22 +951,13 @@ export function IntxShell(
         <AppShell.Navbar className="intx-navbar" p={8}>
           <NavbarBody sectionItems={sectionItems} section={section} account={accountLine} onNavigate={closeNavIfMobile}>
             {workflowsProps.editing ? (
-              <NavLink
-                className="intx-navlink"
-                label="New workflow"
-                leftSection={<IconPlus size={18} stroke={1.5} />}
-                onClick={() => {
+              <SidebarCreateImportRow
+                newLabel="New workflow"
+                onNew={() => {
                   closeNavIfMobile();
                   workflowsProps.onNewWorkflow();
                 }}
-              />
-            ) : null}
-            {workflowsProps.editing ? (
-              <NavLink
-                className="intx-navlink"
-                label="Import"
-                leftSection={<IconUpload size={18} stroke={1.5} />}
-                onClick={() => {
+                onImport={() => {
                   closeNavIfMobile();
                   workflowsProps.onImport();
                 }}

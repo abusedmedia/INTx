@@ -15,7 +15,7 @@ import { SignIn } from "./SignIn";
 import { ToolsPage } from "./tools/ToolsPage";
 import { WorkflowsPage } from "./workflows/WorkflowsPage";
 
-type User = { id: string; email: string; name: string };
+type User = { id: string; email: string; name: string; pictureUrl: string };
 type Session = {
   user: User;
   admin: boolean;

@@ -26,6 +26,7 @@ export type AuthedUser = {
   id: string;
   email: string;
   name: string;
+  pictureUrl: string;
 };
 
 type AppVars = { user: AuthedUser };
@@ -53,13 +54,13 @@ export async function getSessionUser(c: Context<AppEnv>): Promise<AuthedUser | n
 
   const now = new Date().toISOString();
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.last_access_at
+    `SELECT u.id, u.email, u.name, u.picture_url, u.last_access_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.expires_at > ?`,
   )
     .bind(sessionId, now)
-    .first<{ id: string; email: string; name: string; last_access_at: string }>();
+    .first<{ id: string; email: string; name: string; picture_url: string; last_access_at: string }>();
   if (!row) return null;
 
   const lastAccess = row.last_access_at ? Date.parse(row.last_access_at) : NaN;
@@ -68,7 +69,7 @@ export async function getSessionUser(c: Context<AppEnv>): Promise<AuthedUser | n
     c.executionCtx.waitUntil(touch);
   }
 
-  return { id: row.id, email: row.email, name: row.name };
+  return { id: row.id, email: row.email, name: row.name, pictureUrl: row.picture_url ?? "" };
 }
 
 export async function requireAuth(c: Context<AppEnv>, next: Next) {
@@ -245,6 +246,7 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
     sub?: string;
     email?: string;
     name?: string;
+    picture?: string;
   };
   if (!profile.sub || !profile.email) {
     return companionReturn(c, null, "profile_incomplete") ?? c.redirect("/?error=profile_incomplete");
@@ -255,6 +257,7 @@ export async function handleGoogleCallback(c: Context<AppEnv>) {
     googleSub: profile.sub,
     email,
     googleName: profile.name ?? "",
+    pictureUrl: profile.picture ?? "",
     admin: userIsAdmin(c.env, email),
   });
   if ("error" in admitted) {
