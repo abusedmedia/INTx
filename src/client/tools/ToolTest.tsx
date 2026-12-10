@@ -1,18 +1,21 @@
 import { Button, NativeSelect, ScrollArea, Stack, Checkbox, Text, Textarea } from "@mantine/core";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, messageOf } from "../api";
 import { CodeField } from "./CodeField";
+import type { ToolPresetView } from "./ToolPresets";
 import { argsFromTestInput, prettyTestOutput, type TestParameters } from "./test-input";
 
 export function ToolTest({
   toolKey,
   parameters,
   callName,
+  presetName,
   leading,
 }: {
   toolKey: string;
   parameters: TestParameters;
   callName?: string;
+  presetName?: string;
   leading?: ReactNode;
 }) {
   const names = Object.keys(parameters.properties);
@@ -32,9 +35,12 @@ export function ToolTest({
     setRunning(true);
     setError(null);
     try {
+      const payload: Record<string, unknown> = { input: built.args };
+      if (callName) payload.name = callName;
+      if (presetName) payload.preset = presetName;
       const body = await api<{ output: string }>(`/api/admin/tools/${toolKey}/test`, {
         method: "POST",
-        body: JSON.stringify(callName ? { name: callName, input: built.args } : { input: built.args }),
+        body: JSON.stringify(payload),
       });
       setOutput(prettyTestOutput(body.output));
     } catch (err) {
@@ -134,7 +140,7 @@ export function ToolTest({
           ) : (
             <CodeField
               label="Output"
-              path={`tool-test://${toolKey}/${callName ?? "run"}/output.json`}
+              path={`tool-test://${toolKey}/${callName ?? presetName ?? "run"}/output.json`}
               language={outputLanguage(output)}
               value={output}
               readOnly
@@ -153,4 +159,83 @@ export function ToolTest({
 function outputLanguage(output: string): string {
   const trimmed = output.trim();
   return trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : "plaintext";
+}
+
+function parametersFromInputSchema(schema: string): TestParameters {
+  try {
+    const parsed = JSON.parse(schema) as {
+      properties?: Record<string, { type?: string; description?: string; enum?: readonly string[] }>;
+      required?: unknown;
+    };
+    const properties: TestParameters["properties"] = {};
+    if (parsed && typeof parsed === "object" && parsed.properties && typeof parsed.properties === "object") {
+      for (const [name, prop] of Object.entries(parsed.properties)) {
+        properties[name] = {
+          type: typeof prop?.type === "string" ? prop.type : "string",
+          ...(typeof prop?.description === "string" ? { description: prop.description } : {}),
+          ...(Array.isArray(prop?.enum) ? { enum: prop.enum } : {}),
+        };
+      }
+    }
+    const required = Array.isArray(parsed?.required)
+      ? parsed.required.filter((item): item is string => typeof item === "string" && item in properties)
+      : [];
+    return { type: "object", properties, required };
+  } catch {
+    return { type: "object", properties: {}, required: [] };
+  }
+}
+
+export function PresetToolTest({
+  toolKey,
+  parameters,
+}: {
+  toolKey: string;
+  parameters: TestParameters;
+}) {
+  const [presets, setPresets] = useState<ToolPresetView[]>([]);
+  const [selectedPreset, setSelectedPreset] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    setSelectedPreset("");
+    api<{ presets: ToolPresetView[] }>(`/api/admin/tools/${toolKey}/presets`)
+      .then((body) => {
+        if (!cancelled) setPresets(body.presets ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setPresets([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [toolKey]);
+
+  const activePreset = presets.find((item) => item.name === selectedPreset);
+  const activeParameters = activePreset ? parametersFromInputSchema(activePreset.inputSchema) : parameters;
+
+  return (
+    <ToolTest
+      key={`${toolKey}:${selectedPreset}`}
+      toolKey={toolKey}
+      parameters={activeParameters}
+      presetName={activePreset ? activePreset.name : undefined}
+      leading={
+        presets.length > 0 ? (
+          <NativeSelect
+            label="Target"
+            value={selectedPreset}
+            data={[
+              { value: "", label: "Full tool" },
+              ...presets.map((preset) => ({
+                value: preset.name,
+                label: preset.enabled ? preset.name : `${preset.name} (off)`,
+              })),
+            ]}
+            onChange={(event) => setSelectedPreset(event.currentTarget.value)}
+          />
+        ) : undefined
+      }
+    />
+  );
 }

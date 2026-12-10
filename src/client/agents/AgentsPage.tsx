@@ -19,6 +19,7 @@ import {
   prependChatPage,
 } from "../chat/chat-page";
 import { AgentGrantList, type AgentGrant, type AgentGrantSave } from "../apps/AgentGrantList";
+import { ToolGrantList, type ToolGrant, type ToolGrantSave } from "../apps/ToolGrantList";
 import { AppPickList, type AppPick } from "../apps/AppPickList";
 import { applyPermalink, permalinkId } from "../permalink";
 import type { AppSection } from "../sections";
@@ -48,26 +49,34 @@ type Agent = {
   triggers?: AgentTriggerFlags;
 };
 
-type AgentTool = { key: string; name: string; description: string; selected: boolean };
+type AgentTool = {
+  key: string;
+  name: string;
+  description: string;
+  selected: boolean;
+  full: boolean;
+  presets: { name: string; key: string; description: string; selected: boolean }[];
+};
 
-function toolPick(tool: AgentTool): AppPick {
+function toolGrant(tool: AgentTool): ToolGrant {
   return {
-    id: tool.key,
+    key: tool.key,
     name: tool.name,
-    description: "",
-    selected: tool.selected,
+    description: tool.description,
+    full: tool.full,
+    presets: tool.presets ?? [],
   };
 }
 
-function loadAgentTools(agentId: string): Promise<AppPick[]> {
-  return api<{ tools: AgentTool[] }>(`/api/agents/${agentId}/tools`).then((body) => body.tools.map(toolPick));
+function loadAgentTools(agentId: string): Promise<ToolGrant[]> {
+  return api<{ tools: AgentTool[] }>(`/api/agents/${agentId}/tools`).then((body) => body.tools.map(toolGrant));
 }
 
-function saveAgentTools(agentId: string, ids: string[]): Promise<AppPick[]> {
+function saveAgentTools(agentId: string, tools: ToolGrantSave[]): Promise<ToolGrant[]> {
   return api<{ tools: AgentTool[] }>(`/api/agents/${agentId}/tools`, {
     method: "PUT",
-    body: JSON.stringify({ keys: ids }),
-  }).then((body) => body.tools.map(toolPick));
+    body: JSON.stringify({ tools }),
+  }).then((body) => body.tools.map(toolGrant));
 }
 
 function workflowPick(workflow: { id: string; name: string; description: string; selected: boolean }): AppPick {
@@ -357,10 +366,10 @@ function AgentWorkspace({
             />
           </Tabs.Panel>
           <Tabs.Panel value="tools" className="intx-interface-tab">
-            <AppPickList
+            <ToolGrantList
               load={() => loadAgentTools(agent.id)}
-              save={(ids) => saveAgentTools(agent.id, ids)}
-              hint="Enable tools that can be executed from the current agent."
+              save={(tools) => saveAgentTools(agent.id, tools)}
+              hint="Enable tools or presets that can be executed from the current agent."
               empty="No tools are enabled."
               onError={onError}
             />

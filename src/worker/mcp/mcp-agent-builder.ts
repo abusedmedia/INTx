@@ -98,9 +98,20 @@ function agentSaveSchema() {
     model: z.string().optional().describe("Model id from models. Send with provider, or omit both."),
     sharing: z.string().optional().describe("shared or personal. A new agent is shared when omitted."),
     tools: z
-      .array(z.string())
+      .array(
+        z.union([
+          z.string(),
+          z.object({
+            key: z.string().describe("Tool key from tools."),
+            full: z.boolean().optional().describe("Grant the full tool. Defaults to true when presets is omitted or empty, false otherwise."),
+            presets: z.array(z.string()).optional().describe("Enabled preset names on that tool instance."),
+          }),
+        ]),
+      )
       .optional()
-      .describe("Tool keys from tools. Sending this replaces the selection. An empty list clears it. Omit to keep the current tools."),
+      .describe(
+        "Tool grants from tools: objects { key, full?, presets? } or bare tool key strings (full tool). Sending this replaces the selection. An empty list clears it. Omit to keep the current tools.",
+      ),
   });
 }
 

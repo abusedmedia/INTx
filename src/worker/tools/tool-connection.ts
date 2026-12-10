@@ -13,6 +13,8 @@ import {
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import type { ToolSettingValue } from "../../tools/types.ts";
 import { readAgentToolSelection } from "./tools-db.ts";
+import { readToolPresets } from "./tool-preset.ts";
+import { readAgentToolPresets, readAppToolPresets } from "./tool-preset-grants.ts";
 import { readToolInstance, type ToolInstanceRecord } from "./tool-instances-db.ts";
 import { beginGmailOauth, gmailConnected, gmailMode } from "./gmail-oauth.ts";
 import { beginMcpOauth } from "./mcp-client-oauth.ts";
@@ -142,11 +144,21 @@ async function mayUse(env: Env, user: Caller, toolKey: string, appId: string, ag
     const opened = await openInterface(env, user.id, appId);
     if (!opened || !("record" in opened)) return false;
     const focus = await readAppFocus(env, appId);
-    return Boolean(focus?.toolsConfigured && focus.toolKeys.includes(toolKey));
+    if (!focus?.toolsConfigured) return false;
+    if (focus.toolKeys.includes(toolKey)) return true;
+    const granted = (await readAppToolPresets(env, appId)).get(toolKey) ?? [];
+    if (granted.length === 0) return false;
+    const enabled = new Set((await readToolPresets(env, toolKey)).filter((p) => p.enabled).map((p) => p.name));
+    return granted.some((name) => enabled.has(name));
   }
   if (agentId) {
     const selection = await readAgentToolSelection(env, agentId);
-    return selection.configured && selection.keys.includes(toolKey);
+    if (!selection.configured) return false;
+    if (selection.keys.includes(toolKey)) return true;
+    const granted = (await readAgentToolPresets(env, agentId)).get(toolKey) ?? [];
+    if (granted.length === 0) return false;
+    const enabled = new Set((await readToolPresets(env, toolKey)).filter((p) => p.enabled).map((p) => p.name));
+    return granted.some((name) => enabled.has(name));
   }
   const admin = userIsAdmin(env, user.email);
   const sections = await sectionsForUser(env, user.id, admin);

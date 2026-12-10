@@ -5,12 +5,14 @@ import { findOffer, type LlmModelRef } from "../../llm-providers.ts";
 import { isToolEnabled, toolAgentClosed, toolPickerClosed } from "../../tools/select.ts";
 import { readLlmOffers } from "../llm/llm-config.ts";
 import { listAgentToolViews, loadToolCatalog, saveAgentTools } from "../tools/tools.ts";
+import { listAllToolPresets, presetCallableKey, presetCapable } from "../tools/tool-preset.ts";
+import type { ToolGrantInput } from "../tools/tool-preset-grants.ts";
 import { readAgentDbCalls, writeAgentDbCalls } from "./agent-db-call-db.ts";
 import type { AgentDbCall } from "./agent-db-call.ts";
 import { deleteOwnedAgent, ensureAgentChat, readAgentStoreTables } from "./agent-stub.ts";
 import {
   agentSavePlan,
-  agentToolKeysError,
+  agentToolGrantsError,
   readAgentCallsArgs,
   type AgentSavePlan,
 } from "./agent-builder-plan.ts";
@@ -19,7 +21,8 @@ import type { AgentSharing } from "./agent-sharing.ts";
 import { createAgent, getAgentForOwner, updateAgentForOwner, listAgentsForOwner, type AgentRow } from "./agents-db.ts";
 import type { OwnedTable } from "./agent-store.ts";
 
-type ToolChoice = { key: string; name: string; description: string };
+type ToolPresetInfo = { name: string; key: string; description: string };
+type ToolChoice = { key: string; name: string; description: string; presets: ToolPresetInfo[] };
 
 export async function listOwnedAgents(
   env: Env,
@@ -77,12 +80,27 @@ export async function readOwnedAgentForBuilder(
   return {
     agent: agentDetailView(
       agent,
-      toolViews.filter((tool) => tool.selected).map((tool) => tool.key),
+      toolViews
+        .filter((tool) => tool.selected)
+        .map((tool) => ({
+          key: tool.key,
+          full: tool.full,
+          presets: tool.presets.filter((preset) => preset.selected).map((preset) => preset.name),
+        })),
       calls,
       tables,
     ),
     models,
-    tools: toolViews.map((tool) => ({ key: tool.key, name: tool.name, description: tool.description })),
+    tools: toolViews.map((tool) => ({
+      key: tool.key,
+      name: tool.name,
+      description: tool.description,
+      presets: tool.presets.map((preset) => ({
+        name: preset.name,
+        key: preset.key,
+        description: preset.description,
+      })),
+    })),
   };
 }
 
@@ -103,7 +121,8 @@ export async function saveOwnedAgent(
   if (model && "error" in model) return model;
   const tools = await offeredTools(env);
   if (plan.tools) {
-    const invalid = agentToolKeysError(plan.tools, new Set(tools.map((tool) => tool.key)));
+    const allowed = new Map(tools.map((tool) => [tool.key, new Set(tool.presets.map((preset) => preset.name))]));
+    const invalid = agentToolGrantsError(plan.tools, allowed);
     if (invalid) return { error: invalid };
   }
   if (!current) return createOwnedAgent(env, userId, plan, model);
@@ -185,7 +204,7 @@ async function updateOwnedAgent(
     saved = updated;
   }
   if (plan.tools) await saveAgentTools(env, saved.id, plan.tools);
-  const tools = plan.tools ?? (await selectedToolKeys(env, saved.id));
+  const tools = plan.tools ?? (await selectedToolGrants(env, saved.id));
   return { agent: agentSaveView(saved, tools), created: false };
 }
 
@@ -201,7 +220,7 @@ async function chosenModel(
 }
 
 async function offeredTools(env: Env): Promise<ToolChoice[]> {
-  const catalog = await loadToolCatalog(env);
+  const [catalog, allPresets] = await Promise.all([loadToolCatalog(env), listAllToolPresets(env)]);
   return catalog.tools
     .filter(
       (plugin) =>
@@ -209,12 +228,32 @@ async function offeredTools(env: Env): Promise<ToolChoice[]> {
         !toolAgentClosed(plugin.key) &&
         !toolPickerClosed(plugin.key),
     )
-    .map((plugin) => ({ key: plugin.key, name: plugin.name, description: plugin.description }));
+    .map((plugin) => {
+      const enabledPresets = presetCapable(catalog.instances.get(plugin.key))
+        ? (allPresets.get(plugin.key) ?? []).filter((preset) => preset.enabled)
+        : [];
+      return {
+        key: plugin.key,
+        name: plugin.name,
+        description: plugin.description,
+        presets: enabledPresets.map((preset) => ({
+          name: preset.name,
+          key: presetCallableKey(plugin.key, preset.name),
+          description: preset.description,
+        })),
+      };
+    });
 }
 
-async function selectedToolKeys(env: Env, agentId: string): Promise<string[]> {
+async function selectedToolGrants(env: Env, agentId: string): Promise<ToolGrantInput[]> {
   const views = await listAgentToolViews(env, agentId);
-  return views.filter((tool) => tool.selected).map((tool) => tool.key);
+  return views
+    .filter((tool) => tool.selected)
+    .map((tool) => ({
+      key: tool.key,
+      full: tool.full,
+      presets: tool.presets.filter((preset) => preset.selected).map((preset) => preset.name),
+    }));
 }
 
 async function agentsOpenError(env: Env, userId: string): Promise<string | null> {
@@ -239,7 +278,7 @@ async function accountAdmin(env: Env, userId: string): Promise<{ admin: boolean 
   return { admin: isAdminEmail(env.ADMIN_EMAILS, user.email) };
 }
 
-function agentSaveView(agent: AgentRow, tools: string[]) {
+function agentSaveView(agent: AgentRow, tools: ToolGrantInput[]) {
   return {
     id: agent.id,
     name: agent.name,
@@ -251,7 +290,7 @@ function agentSaveView(agent: AgentRow, tools: string[]) {
   };
 }
 
-function agentDetailView(agent: AgentRow, tools: string[], calls: AgentDbCall[], tables: OwnedTable[] | null) {
+function agentDetailView(agent: AgentRow, tools: ToolGrantInput[], calls: AgentDbCall[], tables: OwnedTable[] | null) {
   return {
     ...agentSaveView(agent, tools),
     calls,

@@ -52,9 +52,9 @@ describe("entity config shapes", () => {
 
   it("lists selected agent tools in full and disabled tools by name", () => {
     const tools: AgentToolView[] = [
-      { key: "a", name: "Alpha", description: "Does A.", selected: true },
-      { key: "b", name: "Beta", description: "Does B.", selected: false },
-      { key: "c", name: "Clock", description: "Time.", selected: true },
+      { key: "a", name: "Alpha", description: "Does A.", selected: true, full: true, presets: [] },
+      { key: "b", name: "Beta", description: "Does B.", selected: false, full: false, presets: [] },
+      { key: "c", name: "Clock", description: "Time.", selected: true, full: true, presets: [] },
     ];
     const config = agentEntityConfig(
       { name: "Notes", provider: "workers-ai", model: "llama" },
@@ -104,11 +104,14 @@ function sampleTool(): ToolAdminView {
     mcpEnabled: false,
     crafted: true,
     instance: false,
+    presetCapable: false,
     pluginKey: null,
     pluginName: null,
     settings: null,
     fields: null,
     secrets: ["TOOL_API"],
+    folder: "",
+    starred: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     private: false,
   };

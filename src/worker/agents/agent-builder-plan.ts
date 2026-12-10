@@ -1,6 +1,7 @@
 import { readAgentDbCallsInput, type AgentDbCall } from "./agent-db-call.ts";
 import type { AgentSharing } from "./agent-sharing.ts";
 import { MAX_AGENT_INSTRUCTIONS } from "./agents-defaults.ts";
+import { readToolGrantsInput, type ToolGrantInput } from "../tools/tool-preset-grants.ts";
 
 export type AgentSaveCurrent = {
   name: string;
@@ -15,7 +16,7 @@ export type AgentSavePlan = {
   instructions?: string;
   model?: { provider: string; model: string };
   sharing?: AgentSharing;
-  tools?: string[];
+  tools?: ToolGrantInput[];
 };
 
 export function agentSavePlan(
@@ -64,6 +65,20 @@ export function agentToolKeysError(keys: readonly string[], allowed: ReadonlySet
   return null;
 }
 
+export function agentToolGrantsError(
+  grants: readonly ToolGrantInput[],
+  allowed: ReadonlyMap<string, ReadonlySet<string>>,
+): string | null {
+  for (const grant of grants) {
+    const presets = allowed.get(grant.key);
+    if (!presets) return "Choose tools from the enabled list.";
+    for (const name of grant.presets) {
+      if (!presets.has(name)) return `Preset ${name} is not enabled on ${grant.key}.`;
+    }
+  }
+  return null;
+}
+
 /** Database calls from an MCP agent_calls payload. `calls` replaces the whole list. */
 export function readAgentCallsArgs(args: Record<string, unknown>): { calls: AgentDbCall[] } | { error: string } {
   if (args.calls !== undefined && !Array.isArray(args.calls)) return { error: "Send the database calls." };
@@ -91,15 +106,9 @@ function sharingField(value: unknown): { sharing?: AgentSharing } | { error: str
   return { sharing: value };
 }
 
-function toolsField(value: unknown): { tools?: string[] } | { error: string } {
+function toolsField(value: unknown): { tools?: ToolGrantInput[] } | { error: string } {
   if (value === undefined) return {};
-  if (!Array.isArray(value) || value.some((key) => typeof key !== "string" || !key.trim())) {
-    return { error: "Choose tools from the enabled list." };
-  }
-  const tools: string[] = [];
-  for (const key of value) {
-    const trimmed = key.trim();
-    if (!tools.includes(trimmed)) tools.push(trimmed);
-  }
-  return { tools };
+  const grants = readToolGrantsInput(value);
+  if (!grants) return { error: "Choose tools from the enabled list." };
+  return { tools: grants };
 }

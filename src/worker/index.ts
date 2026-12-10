@@ -66,6 +66,7 @@ import {
   deleteCraftedTool,
   listAdminTools,
   listAgentToolViews,
+  loadToolCatalog,
   readCraftedTurn,
   readFollowupTurn,
   saveCraftedToolCode,
@@ -79,6 +80,13 @@ import {
   readMcpServerTools,
 } from "./tools/tools";
 import { readTestArgs, testTool } from "./tools/tool-test";
+import {
+  presetCapable,
+  readToolPresets,
+  readToolPresetsInput,
+  writeToolPresets,
+} from "./tools/tool-preset.ts";
+import { readToolGrantsInput } from "./tools/tool-preset-grants.ts";
 import { readToolInstance } from "./tools/tool-instances-db";
 import { readToolTriggerRow } from "./tools/tool-triggers-db";
 import { readToolCaller, toolApiResponse } from "./tools/tool-triggers";
@@ -359,11 +367,12 @@ app.put("/api/agents/:agentId/tools", async (c) => {
   const agentId = c.req.param("agentId");
   const agent = await getAgentForOwner(c.env, user.id, agentId);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
-  const body = await c.req.json<{ keys?: unknown }>();
-  if (!Array.isArray(body.keys) || body.keys.some((key) => typeof key !== "string")) {
+  const body = await c.req.json<{ tools?: unknown; keys?: unknown }>();
+  const grants = readToolGrantsInput(body.tools !== undefined ? body.tools : body.keys);
+  if (!grants) {
     return c.json({ error: "Choose tools from the enabled list." }, 400);
   }
-  await saveAgentTools(c.env, agentId, body.keys);
+  await saveAgentTools(c.env, agentId, grants);
   return c.json({ tools: await listAgentToolViews(c.env, agentId) });
 });
 
@@ -931,17 +940,47 @@ app.patch("/api/admin/tools/:key", async (c) => {
   return c.json(saved);
 });
 
+app.get("/api/admin/tools/:key/presets", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const catalog = await loadToolCatalog(c.env);
+  const plugin = catalog.tools.find((item) => item.key === key);
+  if (!plugin || !presetCapable(catalog.instances.get(key))) {
+    return c.json({ error: "This tool does not support presets." }, 404);
+  }
+  return c.json({ presets: await readToolPresets(c.env, key) });
+});
+
+app.put("/api/admin/tools/:key/presets", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const catalog = await loadToolCatalog(c.env);
+  const plugin = catalog.tools.find((item) => item.key === key);
+  if (!plugin || !presetCapable(catalog.instances.get(key))) {
+    return c.json({ error: "This tool does not support presets." }, 404);
+  }
+  const body = await c.req.json().catch(() => null);
+  const read = readToolPresetsInput(body, plugin.parameters);
+  if ("error" in read) return c.json({ error: read.error }, 400);
+  await writeToolPresets(c.env, key, read.presets);
+  return c.json({ presets: read.presets });
+});
+
 app.post("/api/admin/tools/:key/test", async (c) => {
   const key = c.req.param("key");
   if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
-  const body = await c.req.json<{ input?: unknown; name?: unknown }>().catch(() => null);
+  const body = await c.req.json<{ input?: unknown; name?: unknown; preset?: unknown }>().catch(() => null);
   if (body && "name" in body && body.name !== undefined && typeof body.name !== "string") {
     return c.json({ error: "Choose a tool." }, 400);
+  }
+  if (body && "preset" in body && body.preset !== undefined && typeof body.preset !== "string") {
+    return c.json({ error: "Choose a preset." }, 400);
   }
   const read = readTestArgs(body?.input);
   if ("error" in read) return c.json({ error: read.error }, 400);
   const name = typeof body?.name === "string" ? body.name : "";
-  const result = await testTool(c.env, c.get("user").id, key, read.args, name);
+  const preset = typeof body?.preset === "string" ? body.preset : "";
+  const result = await testTool(c.env, c.get("user").id, key, read.args, name, preset);
   if ("error" in result) {
     const status = result.error === "That tool is not on this deployment." ? 404 : 400;
     return c.json({ error: result.error }, status);

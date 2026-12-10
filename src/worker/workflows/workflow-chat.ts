@@ -1,8 +1,7 @@
-import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
 import { completeText } from "../llm/llm-complete.ts";
 import { resolveStoredAppModel } from "../llm/llm-config.ts";
 import { editedHistory } from "../chat/edit-message.ts";
-import { loadToolCatalog } from "../tools/tools.ts";
+import { callableToolKeys, listCallableTools } from "../tools/tools.ts";
 import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
 import { workflowSavePlan } from "./workflow-builder-plan.ts";
 import {
@@ -142,19 +141,11 @@ async function workflowChatCatalog(env: Env, ownerId: string): Promise<{
   databaseCalls: Awaited<ReturnType<typeof listWorkflowDatabaseCalls>>;
   workflows: { id: string; name: string; description: string }[];
 }> {
-  const [catalog, databaseCalls, owned] = await Promise.all([
-    loadToolCatalog(env),
+  const [tools, databaseCalls, owned] = await Promise.all([
+    listCallableTools(env),
     listWorkflowDatabaseCalls(env, ownerId),
     listWorkflowsForOwner(env, ownerId),
   ]);
-  const tools = catalog.tools
-    .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-    .map((plugin) => ({
-      key: plugin.key,
-      name: plugin.name,
-      description: plugin.description,
-      parameters: Object.keys(plugin.parameters.properties).slice(0, 24),
-    }));
   const workflows = owned
     .filter((workflow) => workflow.enabled)
     .map((workflow) => ({ id: workflow.id, name: workflow.name, description: workflow.description }));
@@ -169,13 +160,4 @@ function draftArgs(draft: WorkflowChatDraft): Record<string, unknown> {
   if (draft.steps !== undefined) args.steps = draft.steps;
   if (draft.outputMap !== undefined) args.outputMap = draft.outputMap;
   return args;
-}
-
-async function callableToolKeys(env: Env): Promise<Set<string>> {
-  const catalog = await loadToolCatalog(env);
-  return new Set(
-    catalog.tools
-      .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-      .map((plugin) => plugin.key),
-  );
 }

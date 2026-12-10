@@ -396,3 +396,23 @@ test("a definition rejects a step without a tool or database call", () => {
   });
   assert.equal("error" in definition, true);
 });
+
+test("a workflow step accepts a tool preset callable key", () => {
+  const definition = readWorkflowDefinition({
+    name: "Vendor Sync",
+    description: "",
+    inputSchema: "{}",
+    outputMap: "",
+    steps: [
+      {
+        name: "Search Vendor Mail",
+        toolKey: "t0123456789abcdef0123_vendor_search",
+        args: { keywords: "{{input.term}}" },
+        retries: 0,
+      },
+    ],
+  });
+  assert.equal("error" in definition, false);
+  if ("error" in definition) return;
+  assert.equal(definition.steps[0]?.toolKey, "t0123456789abcdef0123_vendor_search");
+});

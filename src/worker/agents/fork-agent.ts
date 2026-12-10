@@ -15,6 +15,7 @@ import {
   writeAgentAgentSelection,
   writeAgentToolSelection,
 } from "../tools/tools-db";
+import { readAgentToolPresets, writeAgentToolPresets } from "../tools/tool-preset-grants.ts";
 
 export type ForkedAgent =
   | { agent: AgentRow; messages: ChatMessage[]; hasMore: boolean }
@@ -51,6 +52,14 @@ export async function forkAgentChat(
         env,
         created.id,
         selection.keys.filter((key) => !toolAgentClosed(key)),
+      );
+      const presets = await readAgentToolPresets(env, agentId);
+      await writeAgentToolPresets(
+        env,
+        created.id,
+        [...presets.entries()]
+          .filter(([key]) => !toolAgentClosed(key))
+          .map(([key, names]) => ({ key, presets: names })),
       );
     }
     const agents = await readAgentAgentSelection(env, agentId);

@@ -9,7 +9,7 @@ import { startWorkflowJob } from "../workflows/execute";
 import { workflowJobJson } from "../workflows/http";
 import { interfaceFocus } from "./app-focus";
 import { readAppCall } from "./app-call-input";
-import { resolveFollowKey } from "../tools/followup-run";
+import { preparePluginCall } from "../tools/tool-preset.ts";
 import { noteToolResult } from "../tools/tool-trigger-run";
 import { runPlugin } from "../tools/tools";
 
@@ -29,13 +29,15 @@ export async function callFromApp(
   if (call.kind === "tool") {
     const plugin = focus.tools.find((item) => item.key === call.name);
     if (!plugin) return { error: "This app cannot call that tool." };
+    const prepared = preparePluginCall(plugin, call.args);
+    if ("error" in prepared) return { error: prepared.error };
     try {
       const result = await noteToolResult(
         env,
-        resolveFollowKey(plugin, plugin.key),
+        prepared.instanceKey,
         "app",
-        call.args,
-        () => runPlugin(plugin, call.args, env, { userId: storeUserId }),
+        prepared.args,
+        () => runPlugin(prepared.plugin, prepared.args, env, { userId: storeUserId }),
         storeUserId,
         {
           consumerKind: "app",

@@ -95,7 +95,11 @@ const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         appId: { type: "string", description: "The app id." },
-        tools: { type: "array", description: "Tool keys from app_read (full list to keep)." },
+        tools: {
+          type: "array",
+          description:
+            "Tool grants from app_read (full list to keep): objects { key, full?: boolean, presets?: string[] } or bare tool key strings for full tool.",
+        },
         agents: {
           type: "array",
           description:

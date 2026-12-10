@@ -1,12 +1,12 @@
 import { mcpCallTool } from "../../tools/mcp/client.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
-import { isToolEnabled } from "../../tools/select.ts";
 import { selectAgentDbCall } from "../agents/agent-db-call.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { runAgentDbContract } from "../agents/agent-db-run.ts";
 import { getAgentForOwner } from "../agents/agents-db.ts";
 import { cronMatches, scheduleMinute } from "../triggers/cron.ts";
 import { readMcpCall, readArgumentsObject } from "../tools/tool-triggers.ts";
+import { preparePluginCall, resolveCallablePlugin } from "../tools/tool-preset.ts";
 import { finishService, loadToolCatalog, runPlugin } from "../tools/tools.ts";
 import { assertToolSpend, recordToolSpend, rollupJobCost } from "../cost/spend.ts";
 import { runMcpCall } from "../tools/mcp-client-oauth.ts";
@@ -370,35 +370,40 @@ async function callStepTool(
   spend: { consumerKind: "workflow"; consumerId: string; personId: string; trigger: string; parentJobId?: string },
 ): Promise<string> {
   const catalog = await loadToolCatalog(env);
-  const plugin = catalog.tools.find((item) => item.key === toolKey);
-  if (!plugin || !isToolEnabled(catalog.enabled, toolKey)) {
+  const resolved = await resolveCallablePlugin(env, catalog, toolKey);
+  if (!resolved) {
     throw new PermanentStepError("Turn this tool on before this step can run.");
+  }
+  const { plugin, instanceKey } = resolved;
+  const prepared = preparePluginCall(plugin, args);
+  if ("error" in prepared) {
+    throw new PermanentStepError(prepared.error);
   }
   let pricing;
   try {
-    pricing = await assertToolSpend(env, spend, toolKey);
+    pricing = await assertToolSpend(env, spend, instanceKey);
   } catch (error) {
     throw new PermanentStepError(error instanceof Error ? error.message : "This step is over its spending limit.");
   }
-  const meta = catalog.instances.get(toolKey);
+  const meta = catalog.instances.get(instanceKey);
   const output =
     meta?.pluginKey === MCP_PLUGIN_KEY
       ? await (async () => {
-          const call = readMcpCall(args);
+          const call = readMcpCall(prepared.args);
           if ("error" in call) throw new PermanentStepError(call.error);
           const called = await runMcpCall(
             env,
-            toolKey,
+            instanceKey,
             meta.settings,
             (auth) => mcpCallTool(auth, call.name, call.arguments),
             spend.personId,
           );
           if (typeof called !== "string") throw new PermanentStepError(called.error);
-          return finishService(env, toolKey, called);
+          return finishService(env, instanceKey, called);
         })()
-      : await runPlugin(plugin, args, env, { userId: spend.personId });
+      : await runPlugin(prepared.plugin, prepared.args, env, { userId: spend.personId });
   const toolRunId = crypto.randomUUID();
-  await recordToolSpend(env, { ...spend, parentToolRunId: toolRunId }, toolKey, pricing);
+  await recordToolSpend(env, { ...spend, parentToolRunId: toolRunId }, instanceKey, pricing);
   return output;
 }
 

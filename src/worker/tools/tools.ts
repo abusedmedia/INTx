@@ -64,6 +64,27 @@ import {
   storedInstanceValues,
   type InstanceMeta,
 } from "./tool-instances.ts";
+import {
+  buildPresetPlugin,
+  listAllToolPresets,
+  listEnabledToolPresets,
+  presetCallableKey,
+  presetCapable,
+  presetInputParameters,
+} from "./tool-preset.ts";
+import {
+  readAgentToolPresets,
+  writeAgentToolPresets,
+  type ToolGrantInput,
+} from "./tool-preset-grants.ts";
+
+export type ToolPresetChoice = {
+  name: string;
+  key: string;
+  description: string;
+  selected: boolean;
+};
+
 export type ToolAdminView = {
   key: string;
   name: string;
@@ -74,6 +95,7 @@ export type ToolAdminView = {
   mcpEnabled: boolean;
   crafted: boolean;
   instance: boolean;
+  presetCapable: boolean;
   pluginKey: string | null;
   pluginName: string | null;
   settings: Record<string, ToolSettingValue> | null;
@@ -90,6 +112,8 @@ export type AgentToolView = {
   name: string;
   description: string;
   selected: boolean;
+  full: boolean;
+  presets: ToolPresetChoice[];
 };
 
 export type ToolCatalog = {
@@ -180,6 +204,7 @@ export async function listAdminTools(env: Env): Promise<ToolAdminView[]> {
       mcpEnabled: false,
       crafted: false,
       instance: true,
+      presetCapable: false,
       pluginKey: row.pluginKey,
       pluginName: null,
       settings: null,
@@ -208,6 +233,7 @@ function adminView(plugin: ToolPlugin, catalog: ToolCatalog): ToolAdminView {
     mcpEnabled: catalog.mcp.get(plugin.key) ?? false,
     crafted: catalog.crafted.has(plugin.key),
     instance: Boolean(instance),
+    presetCapable: presetCapable(instance),
     pluginKey: instance?.pluginKey ?? null,
     pluginName: instance?.pluginName ?? null,
     settings: instance?.settings ?? null,
@@ -413,8 +439,13 @@ export async function deleteCraftedTool(env: Env, key: string): Promise<{ tools:
 }
 
 export async function listAgentToolViews(env: Env, agentId: string): Promise<AgentToolView[]> {
-  const [catalog, selection] = await Promise.all([loadToolCatalog(env), readAgentToolSelection(env, agentId)]);
-  const selected = new Set(
+  const [catalog, selection, allPresets, grantedPresets] = await Promise.all([
+    loadToolCatalog(env),
+    readAgentToolSelection(env, agentId),
+    listAllToolPresets(env),
+    readAgentToolPresets(env, agentId),
+  ]);
+  const fullSelected = new Set(
     selectAgentTools(catalog.tools, catalog.enabled, selection.configured, selection.keys).map((plugin) => plugin.key),
   );
   return catalog.tools
@@ -424,16 +455,36 @@ export async function listAgentToolViews(env: Env, agentId: string): Promise<Age
         !toolAgentClosed(plugin.key) &&
         !toolPickerClosed(plugin.key),
     )
-    .map((plugin) => ({
-      key: plugin.key,
-      name: plugin.name,
-      description: plugin.description,
-      selected: selected.has(plugin.key),
-    }));
+    .map((plugin) => {
+      const meta = catalog.instances.get(plugin.key);
+      const enabledPresets = presetCapable(meta)
+        ? (allPresets.get(plugin.key) ?? []).filter((preset) => preset.enabled)
+        : [];
+      const granted = new Set(selection.configured ? (grantedPresets.get(plugin.key) ?? []) : []);
+      const presets: ToolPresetChoice[] = enabledPresets.map((preset) => ({
+        name: preset.name,
+        key: presetCallableKey(plugin.key, preset.name),
+        description: preset.description,
+        selected: granted.has(preset.name),
+      }));
+      const full = fullSelected.has(plugin.key);
+      return {
+        key: plugin.key,
+        name: plugin.name,
+        description: plugin.description,
+        full,
+        selected: full || presets.some((preset) => preset.selected),
+        presets,
+      };
+    });
 }
 
-export async function saveAgentTools(env: Env, agentId: string, keys: string[]): Promise<void> {
-  const catalog = await loadToolCatalog(env);
+export async function saveAgentTools(
+  env: Env,
+  agentId: string,
+  input: readonly ToolGrantInput[] | readonly string[],
+): Promise<void> {
+  const [catalog, allPresets] = await Promise.all([loadToolCatalog(env), listAllToolPresets(env)]);
   const allowed = new Set(
     catalog.tools
       .filter(
@@ -444,11 +495,30 @@ export async function saveAgentTools(env: Env, agentId: string, keys: string[]):
       )
       .map((plugin) => plugin.key),
   );
-  const chosen: string[] = [];
-  for (const key of keys) {
-    if (allowed.has(key) && !chosen.includes(key)) chosen.push(key);
+  const grants: ToolGrantInput[] = input.map((item) =>
+    typeof item === "string" ? { key: item, full: true, presets: [] } : item,
+  );
+  const fullKeys: string[] = [];
+  const presetGrants: { key: string; presets: string[] }[] = [];
+  const seen = new Set<string>();
+  for (const grant of grants) {
+    if (!allowed.has(grant.key) || seen.has(grant.key)) continue;
+    seen.add(grant.key);
+    if (grant.full) fullKeys.push(grant.key);
+    const meta = catalog.instances.get(grant.key);
+    if (presetCapable(meta) && grant.presets.length > 0) {
+      const enabledNames = new Set(
+        (allPresets.get(grant.key) ?? []).filter((preset) => preset.enabled).map((preset) => preset.name),
+      );
+      const chosenPresets: string[] = [];
+      for (const name of grant.presets) {
+        if (enabledNames.has(name) && !chosenPresets.includes(name)) chosenPresets.push(name);
+      }
+      if (chosenPresets.length > 0) presetGrants.push({ key: grant.key, presets: chosenPresets });
+    }
   }
-  await writeAgentToolSelection(env, agentId, chosen);
+  await writeAgentToolSelection(env, agentId, fullKeys);
+  await writeAgentToolPresets(env, agentId, presetGrants);
 }
 
 export async function listMcpTools(env: Env, userId = ""): Promise<ToolPlugin[]> {
@@ -467,6 +537,41 @@ export async function listEnabledTools(env: Env): Promise<ToolPlugin[]> {
   return catalog.tools.filter((plugin) => isToolEnabled(catalog.enabled, plugin.key));
 }
 
+export async function listCallableTools(
+  env: Env,
+): Promise<{ key: string; name: string; description: string; parameters: string[] }[]> {
+  const [catalog, enabledPresets] = await Promise.all([loadToolCatalog(env), listEnabledToolPresets(env)]);
+  const byKey = new Map<string, ToolPlugin>();
+  const rows: { key: string; name: string; description: string; parameters: string[] }[] = [];
+  for (const plugin of catalog.tools) {
+    if (!isToolEnabled(catalog.enabled, plugin.key) || toolPickerClosed(plugin.key)) continue;
+    byKey.set(plugin.key, plugin);
+    rows.push({
+      key: plugin.key,
+      name: plugin.name,
+      description: plugin.description,
+      parameters: Object.keys(plugin.parameters.properties).slice(0, 24),
+    });
+  }
+  for (const preset of enabledPresets) {
+    const base = byKey.get(preset.toolKey);
+    if (!base || !presetCapable(catalog.instances.get(preset.toolKey))) continue;
+    const params = presetInputParameters(preset.inputSchema);
+    rows.push({
+      key: presetCallableKey(preset.toolKey, preset.name),
+      name: `${base.name} · ${preset.name}`,
+      description: preset.description.trim() || `${base.name} preset ${preset.name}.`,
+      parameters: Object.keys(params.properties).slice(0, 24),
+    });
+  }
+  return rows;
+}
+
+export async function callableToolKeys(env: Env): Promise<Set<string>> {
+  const tools = await listCallableTools(env);
+  return new Set(tools.map((tool) => tool.key));
+}
+
 export async function runEnabledTool(
   env: Env,
   key: string,
@@ -480,10 +585,33 @@ export async function runEnabledTool(
 }
 
 export async function listToolsForAgent(env: Env, agentId: string, userId = ""): Promise<ToolPlugin[]> {
-  const [catalog, selection] = await Promise.all([loadToolCatalog(env), readAgentToolSelection(env, agentId)]);
+  const [catalog, selection, allPresets, grantedPresets] = await Promise.all([
+    loadToolCatalog(env),
+    readAgentToolSelection(env, agentId),
+    listAllToolPresets(env),
+    readAgentToolPresets(env, agentId),
+  ]);
   const open = catalog.tools.filter((plugin) => !toolAgentClosed(plugin.key) && !toolPickerClosed(plugin.key));
   const selected = selectAgentTools(open, catalog.enabled, selection.configured, selection.keys);
-  return expandMcpServers(env, selected, catalog, userId);
+  const expanded = await expandMcpServers(env, selected, catalog, userId);
+  if (!selection.configured) return expanded;
+
+  const openByKey = new Map(
+    open.filter((plugin) => isToolEnabled(catalog.enabled, plugin.key)).map((plugin) => [plugin.key, plugin]),
+  );
+  const presetPlugins: ToolPlugin[] = [];
+  for (const [toolKey, names] of grantedPresets) {
+    const base = openByKey.get(toolKey);
+    if (!base || !presetCapable(catalog.instances.get(toolKey))) continue;
+    const available = new Map(
+      (allPresets.get(toolKey) ?? []).filter((preset) => preset.enabled).map((preset) => [preset.name, preset]),
+    );
+    for (const name of names) {
+      const preset = available.get(name);
+      if (preset) presetPlugins.push(buildPresetPlugin(base, preset));
+    }
+  }
+  return [...expanded, ...presetPlugins];
 }
 
 export async function readMcpServerTools(

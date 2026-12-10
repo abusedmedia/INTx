@@ -4,6 +4,7 @@ import { AGENTS_KEY, runAgentsTool } from "../agents/agents-tool.ts";
 import { mcpCallTool } from "../../tools/mcp/client.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { remoteToolName } from "../../tools/mcp/offer.ts";
+import { mergePresetPayload, presetCapable, readToolPresets } from "./tool-preset.ts";
 import { readTestArgs } from "./tool-test-input.ts";
 import { finishService, loadToolCatalog, runPlugin } from "./tools.ts";
 import { runMcpCall } from "./mcp-client-oauth.ts";
@@ -16,6 +17,7 @@ export async function testTool(
   key: string,
   args: Record<string, unknown>,
   name = "",
+  presetName = "",
 ): Promise<{ output: string } | { error: string }> {
   const catalog = await loadToolCatalog(env);
   const plugin = catalog.tools.find((item) => item.key === key);
@@ -24,6 +26,17 @@ export async function testTool(
     return { error: "That tool is not on this deployment." };
   }
   const meta = catalog.instances.get(key);
+  let effectiveArgs = args;
+  const trimmedPreset = presetName.trim().toLowerCase();
+  if (trimmedPreset) {
+    if (!presetCapable(meta)) return { error: "This tool does not support presets." };
+    const presets = await readToolPresets(env, key);
+    const preset = presets.find((item) => item.name === trimmedPreset);
+    if (!preset) return { error: "Preset not found." };
+    const merged = mergePresetPayload(preset, args, plugin.parameters);
+    if ("error" in merged) return { error: merged.error };
+    effectiveArgs = merged.args;
+  }
   const startedAt = new Date().toISOString();
   const spend = { consumerKind: "tool" as const, consumerId: key, personId: userId, trigger: "test" };
   const pricing = await assertToolSpend(env, spend, key);
@@ -80,8 +93,8 @@ export async function testTool(
   try {
     const service =
       plugin.key === AGENTS_KEY
-        ? await runAgentsTool(env, userId, args)
-        : await runPlugin(plugin, args, env, { userId });
+        ? await runAgentsTool(env, userId, effectiveArgs)
+        : await runPlugin(plugin, effectiveArgs, env, { userId });
     const output = plugin.key === AGENTS_KEY ? await finishService(env, AGENTS_KEY, service) : service;
     const toolRunId = crypto.randomUUID();
     const priced = await recordToolSpend(env, { ...spend, parentToolRunId: toolRunId }, key, pricing);
@@ -92,7 +105,7 @@ export async function testTool(
       trigger: "test",
       status: "done",
       error: null,
-      input: args,
+      input: effectiveArgs,
       output,
       startedAt,
       costUsd: priced.costUsd,
@@ -108,7 +121,7 @@ export async function testTool(
       trigger: "test",
       status: "error",
       error: message.slice(0, 500),
-      input: args,
+      input: effectiveArgs,
       startedAt,
     });
     return { output: JSON.stringify({ error: message.slice(0, 500) }) };

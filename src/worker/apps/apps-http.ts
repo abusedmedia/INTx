@@ -12,7 +12,8 @@ import {
 import { compileInterfaceSource } from "./app-compile";
 import { confirmDatabaseProposal } from "./app-database";
 import { reviseApp } from "./app-generate";
-import { readAgentGrants, readChoiceKeys } from "./app-selection";
+import { readAgentGrants } from "./app-selection";
+import { readToolGrantsInput } from "../tools/tool-preset-grants.ts";
 import { editMessageId } from "../chat/edit-message.ts";
 import {
   commitInterfaceTurn,
@@ -217,10 +218,10 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     if (!current) return c.json({ error: "App not found." }, 404);
     const editing = appEditingLockedError(current);
     if (editing) return c.json({ error: editing.error }, 403);
-    const body = await c.req.json<{ keys?: unknown }>();
-    const keys = readChoiceKeys(body.keys);
-    if (!keys) return c.json({ error: "Choose tools from the enabled list." }, 400);
-    const tools = await saveInterfaceToolChoices(c.env, c.get("user").id, c.req.param("appId"), keys);
+    const body = await c.req.json<{ tools?: unknown; keys?: unknown }>();
+    const grants = readToolGrantsInput(body.tools !== undefined ? body.tools : body.keys);
+    if (!grants) return c.json({ error: "Choose tools from the enabled list." }, 400);
+    const tools = await saveInterfaceToolChoices(c.env, c.get("user").id, c.req.param("appId"), grants);
     if (!tools) return c.json({ error: "App not found." }, 404);
     return c.json({ tools });
   });

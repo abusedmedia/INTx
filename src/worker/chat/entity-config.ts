@@ -76,7 +76,7 @@ export type AgentEntityConfig = {
   provider: string;
   model: string;
   tools: {
-    selected: { name: string; description: string }[];
+    selected: { name: string; description: string; full?: boolean; presets?: string[] }[];
     disabled: string[];
   };
   triggers: ReturnType<typeof publicAgentTriggers>;
@@ -95,7 +95,12 @@ export function agentEntityConfig(
   const disabled: string[] = [];
   for (const tool of tools) {
     if (tool.selected) {
-      selected.push({ name: tool.name, description: tool.description });
+      const grantedPresets = tool.presets.filter((preset) => preset.selected).map((preset) => preset.name);
+      selected.push({
+        name: tool.name,
+        description: tool.description,
+        ...(grantedPresets.length > 0 ? { full: tool.full, presets: grantedPresets } : {}),
+      });
     } else {
       disabled.push(tool.name);
     }

@@ -10,6 +10,7 @@ import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
 import { AppFrame, interfaceFrameDoc } from "./AppFrame";
 import { applyInputToSearch, inputFromSearch } from "./app-input-url";
 import { AgentGrantList, type AgentGrant, type AgentGrantSave } from "./AgentGrantList";
+import { ToolGrantList, type ToolGrant, type ToolGrantSave } from "./ToolGrantList";
 import { AppPickList, type AppPick } from "./AppPickList";
 import { ImportModal } from "../transfer/ImportModal";
 import { AppSettings } from "./AppSettings";
@@ -78,7 +79,14 @@ type AppTurnBody = {
   versions: AppVersionPick[];
 };
 
-type ToolChoice = { key: string; name: string; description: string; selected: boolean };
+type ToolChoice = {
+  key: string;
+  name: string;
+  description: string;
+  selected: boolean;
+  full: boolean;
+  presets: { name: string; key: string; description: string; selected: boolean }[];
+};
 type AgentChoice = {
   id: string;
   name: string;
@@ -87,8 +95,14 @@ type AgentChoice = {
   calls: { name: string; selected: boolean }[];
 };
 
-function toolPick(tool: ToolChoice): AppPick {
-  return { id: tool.key, name: tool.name, description: "", selected: tool.selected };
+function toolGrant(tool: ToolChoice): ToolGrant {
+  return {
+    key: tool.key,
+    name: tool.name,
+    description: tool.description,
+    full: tool.full,
+    presets: tool.presets ?? [],
+  };
 }
 
 function agentGrant(agent: AgentChoice): AgentGrant {
@@ -101,8 +115,8 @@ function agentGrant(agent: AgentChoice): AgentGrant {
   };
 }
 
-function loadTools(appId: string): Promise<AppPick[]> {
-  return api<{ tools: ToolChoice[] }>(`/api/apps/${appId}/tools`).then((body) => body.tools.map(toolPick));
+function loadTools(appId: string): Promise<ToolGrant[]> {
+  return api<{ tools: ToolChoice[] }>(`/api/apps/${appId}/tools`).then((body) => body.tools.map(toolGrant));
 }
 
 function loadAppWorkflows(appId: string): Promise<AppPick[]> {
@@ -132,11 +146,11 @@ function saveAppWorkflows(appId: string, ids: string[]): Promise<AppPick[]> {
   );
 }
 
-function saveTools(appId: string, ids: string[]): Promise<AppPick[]> {
+function saveTools(appId: string, tools: ToolGrantSave[]): Promise<ToolGrant[]> {
   return api<{ tools: ToolChoice[] }>(`/api/apps/${appId}/tools`, {
     method: "PUT",
-    body: JSON.stringify({ keys: ids }),
-  }).then((body) => body.tools.map(toolPick));
+    body: JSON.stringify({ tools }),
+  }).then((body) => body.tools.map(toolGrant));
 }
 
 function loadAgents(appId: string): Promise<AgentGrant[]> {
@@ -729,13 +743,13 @@ export function AppsPage({
               </Tabs.Panel>
               ) : null}
               <Tabs.Panel value="tools" className="intx-interface-tab">
-                <AppPickList
+                <ToolGrantList
                   load={() => loadTools(selectedId)}
-                  save={(ids) => saveTools(selectedId, ids)}
+                  save={(tools) => saveTools(selectedId, tools)}
                   hint={
                     editingLocked
                       ? "Editing is locked. Tools stay as they are until you turn Editing locked off in Settings."
-                      : "Enable tools that can be executed from the current app."
+                      : "Enable tools or presets that can be executed from the current app."
                   }
                   empty="No tools are enabled."
                   disabled={editingLocked}

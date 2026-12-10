@@ -4,7 +4,9 @@ import { selectConfiguredAgents } from "../agents/agent-functions";
 import { getAgentById, listAgentsForUser } from "../agents/agents-db";
 import { isToolEnabled, selectAgentTools, toolPickerClosed } from "../../tools/select.ts";
 import type { ToolPlugin } from "../../tools/types.ts";
-import { expandMcpServers, loadToolCatalog } from "../tools/tools";
+import { expandMcpServers, loadToolCatalog, type ToolPresetChoice } from "../tools/tools";
+import { buildPresetPlugin, listAllToolPresets, presetCallableKey, presetCapable } from "../tools/tool-preset.ts";
+import { readAppToolPresets, writeAppToolPresets, type ToolGrantInput } from "../tools/tool-preset-grants.ts";
 import { readTriggers } from "../triggers/triggers-db";
 import type { AgentGrantInput } from "./app-selection";
 import { openInterface, readApp, readAppFocus, writeAppAgents, writeAppTools } from "./apps-db";
@@ -31,6 +33,8 @@ export type InterfaceToolChoice = {
   name: string;
   description: string;
   selected: boolean;
+  full: boolean;
+  presets: ToolPresetChoice[];
 };
 
 export type InterfaceAgentCallChoice = {
@@ -60,14 +64,39 @@ export async function interfaceFocus(
 } | null> {
   const opened = await openInterface(env, userId, appId);
   if (!opened || !("record" in opened)) return null;
-  const [catalog, focus] = await Promise.all([loadToolCatalog(env), readAppFocus(env, appId)]);
+  const [catalog, focus, allPresets, grantedPresets] = await Promise.all([
+    loadToolCatalog(env),
+    readAppFocus(env, appId),
+    listAllToolPresets(env),
+    readAppToolPresets(env, appId),
+  ]);
   const selected = selectAgentTools(
     catalog.tools,
     catalog.enabled,
     focus?.toolsConfigured ?? false,
     focus?.toolKeys ?? [],
   );
-  const tools = await expandMcpServers(env, selected, catalog, userId);
+  const expanded = await expandMcpServers(env, selected, catalog, userId);
+  const presetPlugins: ToolPlugin[] = [];
+  if (focus?.toolsConfigured) {
+    const enabledByKey = new Map(
+      catalog.tools
+        .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
+        .map((plugin) => [plugin.key, plugin]),
+    );
+    for (const [toolKey, names] of grantedPresets) {
+      const base = enabledByKey.get(toolKey);
+      if (!base || !presetCapable(catalog.instances.get(toolKey))) continue;
+      const available = new Map(
+        (allPresets.get(toolKey) ?? []).filter((preset) => preset.enabled).map((preset) => [preset.name, preset]),
+      );
+      for (const name of names) {
+        const preset = available.get(name);
+        if (preset) presetPlugins.push(buildPresetPlugin(base, preset));
+      }
+    }
+  }
+  const tools = [...expanded, ...presetPlugins];
   const plainIds = focus?.agentsConfigured ? focus.agentIds : [];
   const databaseAgentIds = focus?.agentsConfigured ? focus.databaseAgentIds : [];
   const boundIds = [...new Set([...plainIds, ...databaseAgentIds])];
@@ -115,40 +144,80 @@ async function focusOwned(env: Env, userId: string, appId: string): Promise<bool
 
 export async function interfaceToolChoices(env: Env, userId: string, appId: string): Promise<InterfaceToolChoice[] | null> {
   if (!(await focusOwned(env, userId, appId))) return null;
-  const [catalog, focus] = await Promise.all([loadToolCatalog(env), readAppFocus(env, appId)]);
-  const selected = new Set(
+  const [catalog, focus, allPresets, grantedPresets] = await Promise.all([
+    loadToolCatalog(env),
+    readAppFocus(env, appId),
+    listAllToolPresets(env),
+    readAppToolPresets(env, appId),
+  ]);
+  const fullSelected = new Set(
     selectAgentTools(catalog.tools, catalog.enabled, focus?.toolsConfigured ?? false, focus?.toolKeys ?? []).map(
       (plugin) => plugin.key,
     ),
   );
   return catalog.tools
     .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-    .map((plugin) => ({
-      key: plugin.key,
-      name: plugin.name,
-      description: plugin.description,
-      selected: selected.has(plugin.key),
-    }));
+    .map((plugin) => {
+      const meta = catalog.instances.get(plugin.key);
+      const enabledPresets = presetCapable(meta)
+        ? (allPresets.get(plugin.key) ?? []).filter((preset) => preset.enabled)
+        : [];
+      const granted = new Set(focus?.toolsConfigured ? (grantedPresets.get(plugin.key) ?? []) : []);
+      const presets: ToolPresetChoice[] = enabledPresets.map((preset) => ({
+        name: preset.name,
+        key: presetCallableKey(plugin.key, preset.name),
+        description: preset.description,
+        selected: granted.has(preset.name),
+      }));
+      const full = fullSelected.has(plugin.key);
+      return {
+        key: plugin.key,
+        name: plugin.name,
+        description: plugin.description,
+        full,
+        selected: full || presets.some((preset) => preset.selected),
+        presets,
+      };
+    });
 }
 
 export async function saveInterfaceToolChoices(
   env: Env,
   userId: string,
   appId: string,
-  keys: string[],
+  input: readonly ToolGrantInput[] | readonly string[],
 ): Promise<InterfaceToolChoice[] | null> {
   if (!(await focusOwned(env, userId, appId))) return null;
-  const catalog = await loadToolCatalog(env);
+  const [catalog, allPresets] = await Promise.all([loadToolCatalog(env), listAllToolPresets(env)]);
   const allowed = new Set(
     catalog.tools
       .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
       .map((plugin) => plugin.key),
   );
-  const chosen: string[] = [];
-  for (const key of keys) {
-    if (allowed.has(key) && !chosen.includes(key)) chosen.push(key);
+  const grants: ToolGrantInput[] = input.map((item) =>
+    typeof item === "string" ? { key: item, full: true, presets: [] } : item,
+  );
+  const fullKeys: string[] = [];
+  const presetGrants: { key: string; presets: string[] }[] = [];
+  const seen = new Set<string>();
+  for (const grant of grants) {
+    if (!allowed.has(grant.key) || seen.has(grant.key)) continue;
+    seen.add(grant.key);
+    if (grant.full) fullKeys.push(grant.key);
+    const meta = catalog.instances.get(grant.key);
+    if (presetCapable(meta) && grant.presets.length > 0) {
+      const enabledNames = new Set(
+        (allPresets.get(grant.key) ?? []).filter((preset) => preset.enabled).map((preset) => preset.name),
+      );
+      const chosenPresets: string[] = [];
+      for (const name of grant.presets) {
+        if (enabledNames.has(name) && !chosenPresets.includes(name)) chosenPresets.push(name);
+      }
+      if (chosenPresets.length > 0) presetGrants.push({ key: grant.key, presets: chosenPresets });
+    }
   }
-  await writeAppTools(env, appId, chosen);
+  await writeAppTools(env, appId, fullKeys);
+  await writeAppToolPresets(env, appId, presetGrants);
   return interfaceToolChoices(env, userId, appId);
 }
 

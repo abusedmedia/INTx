@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildMcpCatalog } from "../mcp/mcp-catalog.ts";
-import { agentSavePlan, agentToolKeysError, readAgentCallsArgs } from "./agent-builder-plan.ts";
+import {
+  agentSavePlan,
+  agentToolGrantsError,
+  agentToolKeysError,
+  readAgentCallsArgs,
+} from "./agent-builder-plan.ts";
 import { AGENT_BUILDER_MCP_NAMES, agentsGuideText, isAgentBuilderMcpName } from "./agent-builder-names.ts";
 
 const CURRENT = {
@@ -88,8 +93,24 @@ test("creating an agent requires a name and keeps omitted tools off the plan", (
   assert.equal(created.name, "Notes");
   assert.equal(created.instructions, "Keep them short.");
   assert.equal(created.sharing, "personal");
-  assert.deepEqual(created.tools, ["sheets_read"]);
+  assert.deepEqual(created.tools, [{ key: "sheets_read", full: true, presets: [] }]);
   assert.equal(created.model, undefined);
+
+  const presetOnly = agentSavePlan(null, {
+    name: "Vendor Mail",
+    tools: [{ key: "t11112222333344445555", presets: ["vendor_search"] }],
+  });
+  assert.equal("error" in presetOnly, false);
+  if ("error" in presetOnly) return;
+  assert.deepEqual(presetOnly.tools, [
+    { key: "t11112222333344445555", full: false, presets: ["vendor_search"] },
+  ]);
+  const allowed = new Map([["t11112222333344445555", new Set(["vendor_search"])]]);
+  assert.equal(agentToolGrantsError(presetOnly.tools ?? [], allowed), null);
+  assert.equal(
+    agentToolGrantsError([{ key: "t11112222333344445555", full: false, presets: ["other"] }], allowed),
+    "Preset other is not enabled on t11112222333344445555.",
+  );
 });
 
 test("an update keeps omitted fields and can clear the tool selection", () => {

@@ -17,7 +17,8 @@ import { ConnectionPanel } from "./ConnectionPanel";
 import { InstanceSettings, type InstanceField, type InstanceValues } from "./InstanceSettings";
 import { McpServerTools, McpToolTest } from "./McpTools";
 import { PrivateToolSettings, ToolSettings } from "./ToolSettings";
-import { ToolTest } from "./ToolTest";
+import { ToolPresets } from "./ToolPresets";
+import { PresetToolTest, ToolTest } from "./ToolTest";
 import { ToolTriggers } from "./ToolTriggers";
 
 const CodeToolEditor = lazy(() => import("./CodeToolEditor").then((mod) => ({ default: mod.CodeToolEditor })));
@@ -37,6 +38,7 @@ type AdminTool = {
   mcpEnabled: boolean;
   crafted: boolean;
   instance: boolean;
+  presetCapable?: boolean;
   pluginKey: string | null;
   pluginName: string | null;
   settings: InstanceValues | null;
@@ -93,6 +95,7 @@ export function ToolsPage({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [oauthNote, setOauthNote] = useState<string | null>(null);
+  const [presetsReload, setPresetsReload] = useState(0);
   const creating = useRef(false);
   const selectedKeyRef = useRef(selectedKey);
   const runningRef = useRef(runningByKey);
@@ -473,6 +476,7 @@ export function ToolsPage({
                     {selected.private || (selected.crafted && !showCodeTools) ? null : (
                       <Tabs.Tab value="test">Test</Tabs.Tab>
                     )}
+                    {selected.presetCapable && editing ? <Tabs.Tab value="presets">Presets</Tabs.Tab> : null}
                     {!selected.private && editing ? <Tabs.Tab value="triggers">Triggers</Tabs.Tab> : null}
                     {selected.private || editing ? <Tabs.Tab value="settings">Settings</Tabs.Tab> : null}
                   </Tabs.List>
@@ -491,11 +495,26 @@ export function ToolsPage({
                 <Tabs.Panel value="test" className="intx-interface-tab">
                   {mcpServer ? (
                     <McpToolTest key={mcpReload} toolKey={selected.key} reloadKey={mcpReload} editing={editing} />
+                  ) : selected.presetCapable ? (
+                    <PresetToolTest
+                      key={`${selected.key}:${presetsReload}`}
+                      toolKey={selected.key}
+                      parameters={selected.parameters}
+                    />
                   ) : (
                     <ToolTest key={selected.key} toolKey={selected.key} parameters={selected.parameters} />
                   )}
                 </Tabs.Panel>
                 )}
+                {selected.presetCapable && editing ? (
+                  <Tabs.Panel value="presets" className="intx-interface-tab">
+                    <ToolPresets
+                      key={selected.key}
+                      toolKey={selected.key}
+                      onSaved={() => setPresetsReload((n) => n + 1)}
+                    />
+                  </Tabs.Panel>
+                ) : null}
                 {showBuild ? (
                   <Tabs.Panel value="build" className="intx-interface-tab">
                     <ChatPanel

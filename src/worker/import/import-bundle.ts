@@ -1,5 +1,4 @@
 import { findOffer, type LlmModelRef } from "../../llm-providers.ts";
-import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
 import { editingForUser, sectionsForUser } from "../access/groups-db.ts";
 import { writeAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { saveAgentCallableChoices } from "../agents/agent-callables.ts";
@@ -12,7 +11,7 @@ import { saveInterfaceAgentChoices, saveInterfaceToolChoices } from "../apps/app
 import { planVersionTurn } from "../apps/app-versions.ts";
 import { commitInterfaceTurn, deleteApp, insertInterface, listAppVersions } from "../apps/apps-db.ts";
 import { readAppModel, readLlmOffers } from "../llm/llm-config.ts";
-import { loadToolCatalog, saveAgentTools } from "../tools/tools.ts";
+import { callableToolKeys, loadToolCatalog, saveAgentTools } from "../tools/tools.ts";
 import { workflowStepsError } from "../workflows/database-steps.ts";
 import { saveAgentWorkflowChoices, saveAppWorkflowChoices } from "../workflows/grants.ts";
 import { readSteps } from "../workflows/steps.ts";
@@ -436,15 +435,6 @@ async function chooseModel(
     if (saved && findOffer(offers, saved.provider, saved.model)) return saved;
   }
   return resolveStoredAgentModel(env);
-}
-
-async function callableToolKeys(env: Env): Promise<Set<string>> {
-  const catalog = await loadToolCatalog(env);
-  return new Set(
-    catalog.tools
-      .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-      .map((plugin) => plugin.key),
-  );
 }
 
 async function editingError(

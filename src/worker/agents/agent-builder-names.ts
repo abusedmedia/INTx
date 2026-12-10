@@ -23,7 +23,7 @@ export function agentsGuideText(): string {
     "name is required when creating and is at most 80 characters. instructions are text, at most 8000 characters. Omit instructions on create to use the prompt saved for a new agent.",
     "provider and model come from models. Send both, or omit both. A new agent uses the model saved for new agents when they are omitted.",
     "sharing is shared or personal. A new agent is shared when sharing is omitted.",
-    "Each tool key must be one of tools. Private tools are not offered. Until tools are saved, the agent calls none.",
+    "Each tool grant in tools is either a bare tool key string (full tool) or { key, full?, presets? } where presets lists enabled preset names on that tool instance. Code tools and MCP servers have no presets. Private tools are not offered. Until tools are saved, the agent calls none.",
     "agent_calls replaces every database call on that agent. Send the full list. An empty list removes them. At most 16 calls.",
     "A call has name, enabled, inputSchema, outputSchema, statement, and params. name uses letters, numbers, and underscores, and is empty only when it is the only call. A call stays off until enabled is true.",
     "inputSchema is a JSON object schema, or that schema as text, with at most 16 fields. Each field is string, number, or boolean. outputSchema is one object or a list of objects, or that schema as text.",

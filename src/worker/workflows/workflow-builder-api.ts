@@ -1,8 +1,7 @@
 import { isAdminEmail } from "../auth/admins.ts";
 import { editingForUser, sectionsForUser } from "../access/groups-db.ts";
 import { readUser } from "../access/users-db.ts";
-import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
-import { loadToolCatalog } from "../tools/tools.ts";
+import { callableToolKeys, listCallableTools } from "../tools/tools.ts";
 import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
 import { workflowSavePlan } from "./workflow-builder-plan.ts";
 import type { WorkflowDefinition } from "./steps.ts";
@@ -109,18 +108,10 @@ async function workflowBuilderCatalog(env: Env, ownerId: string): Promise<{
   tools: WorkflowToolChoice[];
   databaseCalls: Awaited<ReturnType<typeof listWorkflowDatabaseCalls>>;
 }> {
-  const [catalog, databaseCalls] = await Promise.all([
-    loadToolCatalog(env),
+  const [tools, databaseCalls] = await Promise.all([
+    listCallableTools(env),
     listWorkflowDatabaseCalls(env, ownerId),
   ]);
-  const tools = catalog.tools
-    .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-    .map((plugin) => ({
-      key: plugin.key,
-      name: plugin.name,
-      description: plugin.description,
-      parameters: Object.keys(plugin.parameters.properties).slice(0, 24),
-    }));
   return { tools, databaseCalls };
 }
 
@@ -132,15 +123,6 @@ async function stepsError(
 ): Promise<string | null> {
   if (!plan.stepsSent) return null;
   return workflowStepsError(env, userId, plan.definition.steps, await callableToolKeys(env), workflowId);
-}
-
-async function callableToolKeys(env: Env): Promise<Set<string>> {
-  const catalog = await loadToolCatalog(env);
-  return new Set(
-    catalog.tools
-      .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-      .map((plugin) => plugin.key),
-  );
 }
 
 async function workflowsOpenError(env: Env, userId: string): Promise<string | null> {

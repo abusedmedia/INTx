@@ -10,7 +10,7 @@ A person signs in with Google when **Settings → Users** already lists their em
 | --- | --- |
 | **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database. |
 | **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb`), and workflows (`intx.callWorkflow`). |
-| **Tools** | Twelve instantiable kinds: Code, API, Postgres, MCP, Dropbox, Google Drive / Sheets / Docs, Gmail, Trello, HubSpot, INTx Bridge. Build + Test + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. Gmail and MCP can be a shared account or a personal connection. |
+| **Tools** | Twelve instantiable kinds: Code, API, Postgres, MCP, Dropbox, Google Drive / Sheets / Docs, Gmail, Trello, HubSpot, INTx Bridge. Build + Test + Presets (on non-Code, non-MCP instances) + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. Gmail and MCP can be a shared account or a personal connection. |
 | **Workflows** | Deterministic steps over tools, agent database calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
 | **Activities** | Agent runs, app opens, tool calls, workflow jobs, and a Cost view (USD and tokens by model, tool, agent, app, workflow, group, and user). |
 | **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools for apps, workflows, and agents. |
@@ -29,6 +29,8 @@ The owner of an app, agent, or workflow can download one JSON file from Settings
 - **Code** — `run(args, secrets)` in a Worker Loader isolate (`LOADER`; needs Workers Paid).
 - **API / PG / MCP / Dropbox / Drive / Sheets / Docs / Gmail / Trello / HubSpot** — call the service, then optional follow-up code. Sheets and Docs Write start off. Gmail Drafts start off. Gmail and MCP Account is Personal or Shared. Personal connects from the tool, from an app that has it checked (`intx.connection` / `intx.connect`), or from an agent chat. Shared is connected by someone who can edit Tools.
 - **INTx Bridge** — Current User, Agents, Apps, Tools, Agent Activity, App Activity, Tool Activity, App Source, or Send Email (`EMAIL_FROM` + Email Routing).
+
+Template instances other than MCP can also define named **presets** (up to 16 per instance): a locked `fixedPayload` JSON object (with optional `{{field}}` placeholders) plus an optional `inputSchema` declaring only the fields the caller may supply. Agents and apps can grant Full tool access and/or individual enabled presets; workflows can call enabled presets directly; the Tools Test tab can test any saved preset.
 
 **INTx Agents** and **document_read** are private channels: not listed in Tools, not exposed to MCP.
 

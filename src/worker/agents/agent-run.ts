@@ -33,7 +33,7 @@ import { sumCostUsd, sumUsage, type LlmUsage } from "../../llm-usage.ts";
 import { completeLlm, type LlmCompletion, type LlmTool, type LlmToolCall, type LlmTurnMessage } from "../llm/llm-complete";
 import { readLlmPublic, readLlmRuntime } from "../llm/llm-config";
 import type { RunProgress, RunTurnUsage } from "../activities/run-progress";
-import { resolveFollowKey } from "../tools/followup-run";
+import { preparePluginCall } from "../tools/tool-preset.ts";
 import { noteToolResult } from "../tools/tool-trigger-run";
 import { listToolsForAgent, pluginToLlmTool, runPlugin } from "../tools/tools";
 import { readTriggers, type FunctionTool } from "../triggers/triggers-db";
@@ -507,12 +507,14 @@ async function executeToolCall(
   if (document !== null) return document;
   const plugin = plugins.find((item) => item.key === call.name);
   if (plugin) {
+    const prepared = preparePluginCall(plugin, call.arguments);
+    if ("error" in prepared) return JSON.stringify({ error: prepared.error });
     return noteToolResult(
       env,
-      resolveFollowKey(plugin, plugin.key),
+      prepared.instanceKey,
       "agent",
-      call.arguments,
-      () => runPlugin(plugin, call.arguments, env, { userId: callUserId }),
+      prepared.args,
+      () => runPlugin(prepared.plugin, prepared.args, env, { userId: callUserId }),
       callUserId,
       spend,
     );

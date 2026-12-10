@@ -4,6 +4,12 @@ import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { readAgentStoreTables } from "../agents/agent-stub.ts";
 import { listAgentsForUser } from "../agents/agents-db.ts";
 import { loadToolCatalog } from "../tools/tools.ts";
+import {
+  listAllToolPresets,
+  presetCapable,
+  presetInputParameters,
+} from "../tools/tool-preset.ts";
+import { readToolGrantsInput } from "../tools/tool-preset-grants.ts";
 import { applyAppDatabaseProposal } from "./app-database.ts";
 import {
   readDatabaseProposalContent,
@@ -16,7 +22,7 @@ import {
   saveInterfaceAgentChoices,
   saveInterfaceToolChoices,
 } from "./app-focus.ts";
-import { readAgentGrants, readChoiceKeys, type AgentGrantInput } from "./app-selection.ts";
+import { readAgentGrants, type AgentGrantInput } from "./app-selection.ts";
 import { listAppWorkflowChoices, saveAppWorkflowChoices } from "../workflows/grants.ts";
 import {
   defaultInterfaceName,
@@ -66,6 +72,14 @@ export async function readOwnedApp(
         description: string;
         parameters: string[];
         selected: boolean;
+        full: boolean;
+        presets: {
+          name: string;
+          key: string;
+          description: string;
+          parameters: string[];
+          selected: boolean;
+        }[];
       }[];
       agents: {
         id: string;
@@ -87,23 +101,37 @@ export async function readOwnedApp(
 > {
   const app = await readApp(env, ownerId, appId);
   if (!app) return { error: "App not found." };
-  const [toolChoices, agentChoices, workflowChoices, catalog, focus] = await Promise.all([
+  const [toolChoices, agentChoices, workflowChoices, catalog, focus, allPresets] = await Promise.all([
     interfaceToolChoices(env, ownerId, appId),
     interfaceAgentChoices(env, ownerId, appId),
     listAppWorkflowChoices(env, ownerId, appId),
     loadToolCatalog(env),
     readAppFocus(env, appId),
+    listAllToolPresets(env),
   ]);
   if (!toolChoices || !agentChoices) return { error: "App not found." };
   const byKey = new Map(catalog.tools.map((plugin) => [plugin.key, plugin]));
   const tools = toolChoices.map((tool) => {
     const plugin = byKey.get(tool.key);
+    const presetDefs = new Map((allPresets.get(tool.key) ?? []).map((preset) => [preset.name, preset]));
     return {
       key: tool.key,
       name: tool.name,
       description: tool.description,
       parameters: plugin ? Object.keys(plugin.parameters.properties).slice(0, 24) : [],
       selected: tool.selected,
+      full: tool.full,
+      presets: tool.presets.map((preset) => {
+        const def = presetDefs.get(preset.name);
+        const params = def ? presetInputParameters(def.inputSchema) : { properties: {} };
+        return {
+          name: preset.name,
+          key: preset.key,
+          description: preset.description,
+          parameters: Object.keys(params.properties).slice(0, 24),
+          selected: preset.selected,
+        };
+      }),
     };
   });
   const grantedAgentIds = new Set(
@@ -299,16 +327,29 @@ export async function bindOwnedApp(
   if (!tools || !agents) return { error: "App not found." };
 
   if (input.tools !== undefined) {
-    const keys = readChoiceKeys(input.tools);
-    if (!keys) return { error: "Choose tools from the enabled list." };
-    const catalog = await loadToolCatalog(env);
+    const grants = readToolGrantsInput(input.tools);
+    if (!grants) return { error: "Choose tools from the enabled list." };
+    const [catalog, allPresets] = await Promise.all([loadToolCatalog(env), listAllToolPresets(env)]);
     const allowed = new Set(
       catalog.tools
         .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
         .map((plugin) => plugin.key),
     );
-    if (keys.some((key) => !allowed.has(key))) return { error: "Choose tools from the enabled list." };
-    tools = await saveInterfaceToolChoices(env, ownerId, appId, keys);
+    for (const grant of grants) {
+      if (!allowed.has(grant.key)) return { error: "Choose tools from the enabled list." };
+      if (grant.presets.length > 0) {
+        if (!presetCapable(catalog.instances.get(grant.key))) {
+          return { error: `Tool ${grant.key} does not support presets.` };
+        }
+        const enabledNames = new Set(
+          (allPresets.get(grant.key) ?? []).filter((preset) => preset.enabled).map((preset) => preset.name),
+        );
+        for (const name of grant.presets) {
+          if (!enabledNames.has(name)) return { error: `Preset ${name} is not enabled on ${grant.key}.` };
+        }
+      }
+    }
+    tools = await saveInterfaceToolChoices(env, ownerId, appId, grants);
     if (!tools) return { error: "App not found." };
   }
 

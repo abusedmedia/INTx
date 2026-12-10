@@ -1,9 +1,8 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../auth/auth.ts";
-import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
 import { appEditingLockedError } from "../apps/app-editing-locked.ts";
 import { bearerToken, tokenHashMatches } from "../triggers/triggers.ts";
-import { loadToolCatalog } from "../tools/tools.ts";
+import { callableToolKeys, listCallableTools } from "../tools/tools.ts";
 import { readApp } from "../apps/apps-db.ts";
 import { getAgentForOwner } from "../agents/agents-db.ts";
 import { previewWorkflowStep, startWorkflowJob, waitForWorkflowJob } from "./execute.ts";
@@ -403,16 +402,4 @@ function jobView(job: WorkflowJobRecord) {
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
   };
-}
-
-async function listCallableTools(env: Env): Promise<{ key: string; name: string; description: string }[]> {
-  const catalog = await loadToolCatalog(env);
-  return catalog.tools
-    .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-    .map((plugin) => ({ key: plugin.key, name: plugin.name, description: plugin.description }));
-}
-
-async function callableToolKeys(env: Env): Promise<Set<string>> {
-  const tools = await listCallableTools(env);
-  return new Set(tools.map((tool) => tool.key));
 }
