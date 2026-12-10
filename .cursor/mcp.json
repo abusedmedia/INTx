@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "intx_local": {
+      "url": "http://localhost:5173/mcp"
+    }
+  }
+}

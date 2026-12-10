@@ -2,8 +2,10 @@
 name: commit
 description: >-
   Stage all changes and create a git commit with a message that matches the
-  current diff. Use when the user runs the commit skill, asks to commit, or
-  wants a quick git add and commit for the latest changes.
+  current diff. Before committing, review README.md and INSTALL.md against the
+  changes and report whether doc updates are needed. Use when the user runs the
+  commit skill, asks to commit, or wants a quick git add and commit for the
+  latest changes.
 disable-model-invocation: true
 ---
 
@@ -37,9 +39,25 @@ Then:
 3. Do not stage secrets (`.env`, `.dev.vars`, credentials, private keys). If those
    are the only changes, warn and stop. If they appear mixed in, leave them out
    and warn.
-4. Stage relevant files: `git add` for the intended paths (prefer `git add -A`
+4. **Documentation review (required before `git commit`)** — Read `README.md` and
+   `INSTALL.md` (at least the sections that match the diff: product behavior,
+   commands, Worker vars and secrets, migrations, OAuth, deploy, and local dev).
+   Compare them to the pending changes. Decide whether a reader would be wrong or
+   incomplete after this commit (new behavior, removed behavior, new env or
+   migration steps, changed npm or wrangler commands, setup prerequisites).
+   - If updates are clearly needed, edit `README.md` and/or `INSTALL.md` to match
+     the repo rules in `AGENTS.md` (generic platform, English, no secrets). Stage
+     those files with the rest of the commit.
+   - If nothing in the diff touches user-facing product or install/deploy surface,
+     no edit is required.
+   - **Always tell the user before committing**, in a short **Documentation** line
+     or bullets: either that README and INSTALL are still accurate, or what you
+     changed (or what still ought to change and why, if you left a gap on purpose).
+   - Do not run `git commit` until this review is done and that Documentation note
+     is ready for the user.
+5. Stage relevant files: `git add` for the intended paths (prefer `git add -A`
    only when the whole tree should go in and no secrets are present).
-5. Commit with a HEREDOC:
+6. Commit with a HEREDOC:
 
 ```bash
 git commit -m "$(cat <<'EOF'
@@ -49,8 +67,9 @@ EOF
 )"
 ```
 
-6. Run `git status` after the commit and report success (hash + message) or the
-   hook failure.
+7. Run `git status` after the commit and report success (hash + message) or the
+   hook failure. Include the **Documentation** summary again in the final reply
+   (same as step 4).
 
 ## Safety
 
