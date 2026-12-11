@@ -12,6 +12,7 @@ src/macos/.build
 worker-configuration.d.ts
 wrangler.jsonc
 !wrangler.jsonc.example
+scripts/cloudflare-env.local.mjs
 .env
 .env.*
 internal/

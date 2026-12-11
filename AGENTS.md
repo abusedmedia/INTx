@@ -17,6 +17,7 @@ Files in `internal/` are raw notes and use cases. They do not narrow the product
 - Match the style of the file you are editing.
 - Name every new OAuth scope in the change, and request it when the feature needs it.
 - Keep secrets out of the repo. Commit example config only. A real account id, OAuth client, or tool credential stays in local Wrangler config, `.dev.vars`, or Wrangler secrets.
+- Keep `package.json` scripts generic. Do not add install-specific or customer-named npm scripts. Extra Wrangler environments use `CLOUDFLARE_ENV`, `wrangler --env`, and optionally `scripts/cloudflare-env.local.mjs` (gitignored; copy from `scripts/cloudflare-env.example.mjs`).
 - Keep tool credentials and Google refresh tokens out of logs, traces, prompts, and the client.
 - Never open a browser to test. Testing the app is a manual activity for the person working in this repo. Verify with `npm test`, `npm run build`, and by reading the change.
 
@@ -289,6 +290,8 @@ npm run db:migrate:local
 npm run db:migrate:remote
 npm test
 ```
+
+Optional extra Wrangler installs (not in `package.json`): copy `scripts/cloudflare-env.example.mjs` to `scripts/cloudflare-env.local.mjs`, define installs there, then e.g. `node scripts/cloudflare-env.local.mjs dev <name>`.
 
 ## Stack
 
