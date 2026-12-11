@@ -13,6 +13,7 @@ worker-configuration.d.ts
 wrangler.jsonc
 !wrangler.jsonc.example
 scripts/cloudflare-env.local.mjs
+scripts/cf-dev.mjs
 .env
 .env.*
 internal/

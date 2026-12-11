@@ -1,6 +1,14 @@
 /** A non-stream Workflows step return can persist 1 MiB. */
 const STEP_RETURN_LIMIT = 1_048_576;
 
+/** Instantiable tools return `{ error: "..." }` when the service refuses the call. */
+export function toolResultError(output: unknown): string | null {
+  if (!output || typeof output !== "object" || Array.isArray(output)) return null;
+  const error = (output as { error?: unknown }).error;
+  if (typeof error !== "string" || !error.trim()) return null;
+  return error.trim().slice(0, 500);
+}
+
 /** The tool JSON is kept whole. Cutting the string leaves a fragment that does not parse. */
 export function parseToolOutput(text: string): unknown {
   try {

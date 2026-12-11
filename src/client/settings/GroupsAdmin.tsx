@@ -18,6 +18,7 @@ import {
   normalizeGroupEditing,
   SECTIONS_WITH_EDITING_OPTION,
 } from "../../worker/access/sections";
+import { normalizeGroupSettingsEditing, type GrantableSettingsPageId } from "../../worker/access/settings-pages";
 
 import type { AppSection } from "../sections";
 
@@ -28,7 +29,14 @@ const GROUP_SECTIONS: { id: AppSection; label: string }[] = [
   { id: "tools", label: "Tools" },
   { id: "models", label: "Models" },
   { id: "activities", label: "Activities" },
-  { id: "settings", label: "Settings" },
+];
+
+const SETTINGS_GROUP_PAGES: { id: GrantableSettingsPageId; label: string }[] = [
+  { id: "users", label: "Users" },
+  { id: "groups", label: "Groups" },
+  { id: "agents", label: "Agents" },
+  { id: "model", label: "Model" },
+  { id: "cost", label: "Cost" },
 ];
 
 const EDITING_OPTION = new Set<string>(SECTIONS_WITH_EDITING_OPTION);
@@ -48,6 +56,8 @@ type GroupDetail = {
   members: GroupMember[];
   sections: AppSection[];
   editing: AppSection[];
+  settingsPages?: GrantableSettingsPageId[];
+  settingsEditing?: GrantableSettingsPageId[];
   tools: { key: string; name: string; granted: boolean }[];
   agents: { id: string; name: string; ownerEmail: string; granted: boolean }[];
   apps: { id: string; name: string; ownerEmail: string | null; granted: boolean }[];
@@ -156,6 +166,8 @@ export function GroupEditor({
   const [name, setName] = useState("");
   const [sections, setSections] = useState<AppSection[]>(["apps", "agents"]);
   const [editing, setEditing] = useState<AppSection[]>(["apps", "agents"]);
+  const [settingsPages, setSettingsPages] = useState<GrantableSettingsPageId[]>([]);
+  const [settingsPageEditing, setSettingsPageEditing] = useState<GrantableSettingsPageId[]>([]);
   const [toolKeys, setToolKeys] = useState<string[]>([]);
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
@@ -176,6 +188,11 @@ export function GroupEditor({
         const nextSections = body.sections ?? ["apps", "agents"];
         setSections(nextSections);
         setEditing(normalizeGroupEditing(nextSections, body.editing ?? body.sections ?? ["apps", "agents"]));
+        const nextSettingsPages = body.settingsPages ?? [];
+        setSettingsPages(nextSettingsPages);
+        setSettingsPageEditing(
+          normalizeGroupSettingsEditing(nextSettingsPages, body.settingsEditing ?? nextSettingsPages),
+        );
         setToolKeys(body.tools.filter((tool) => tool.granted).map((tool) => tool.key));
         setAgentIds(body.agents.filter((agent) => agent.granted).map((agent) => agent.id));
         setAppIds((body.apps ?? []).filter((app) => app.granted).map((app) => app.id));
@@ -201,6 +218,8 @@ export function GroupEditor({
           name,
           sections,
           editing: normalizeGroupEditing(sections, editing),
+          settingsPages,
+          settingsEditing: normalizeGroupSettingsEditing(settingsPages, settingsPageEditing),
           toolKeys,
           agentIds,
           appIds,
@@ -218,6 +237,11 @@ export function GroupEditor({
       const nextSections = body.sections ?? sections;
       setSections(nextSections);
       setEditing(normalizeGroupEditing(nextSections, body.editing ?? editing));
+      const nextSettingsPages = body.settingsPages ?? settingsPages;
+      setSettingsPages(nextSettingsPages);
+      setSettingsPageEditing(
+        normalizeGroupSettingsEditing(nextSettingsPages, body.settingsEditing ?? settingsPageEditing),
+      );
       setAppBuilderMcp(body.group.appBuilderMcp === true);
       setSaved(true);
       onChanged();
@@ -288,10 +312,11 @@ export function GroupEditor({
           <Text fw={600}>Sections</Text>
           <Text size="sm" c="dimmed">
             People in this group can open a checked section. Editing on Apps, Agents, Tools, and
-            Workflows lets them change an item there. Settings is editable when it is open; Models and
-            Activities are view only.
+            Workflows lets them change an item there. Models and Activities are view only. Settings
+            stays open to every signed-in person; Profile is always there. Choose which other
+            settings pages this group may open or edit below.
             Someone in more than one group can open a section, or edit it, when any of their groups
-            allows it. An admin can open and edit every section.
+            allows it. An admin can open and edit every section and every settings page.
           </Text>
           {GROUP_SECTIONS.map((section) => (
             <Group key={section.id} justify="space-between" wrap="nowrap">
@@ -329,6 +354,47 @@ export function GroupEditor({
                   }}
                 />
               ) : null}
+            </Group>
+          ))}
+        </Stack>
+        <Stack gap="xs">
+          <Text fw={600}>Settings pages</Text>
+          <Text size="sm" c="dimmed">
+            Profile is not listed here; every signed-in person can open it. Promote stays with admins
+            only.
+          </Text>
+          {SETTINGS_GROUP_PAGES.map((page) => (
+            <Group key={page.id} justify="space-between" wrap="nowrap">
+              <Checkbox
+                label={page.label}
+                checked={settingsPages.includes(page.id)}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  const nextPages = checked
+                    ? [...settingsPages, page.id]
+                    : settingsPages.filter((id) => id !== page.id);
+                  setSettingsPages(nextPages);
+                  setSettingsPageEditing((current) =>
+                    normalizeGroupSettingsEditing(
+                      nextPages,
+                      checked ? current : current.filter((id) => id !== page.id),
+                    ),
+                  );
+                  setSaved(false);
+                }}
+              />
+              <Checkbox
+                label="Editing"
+                checked={settingsPageEditing.includes(page.id)}
+                disabled={!settingsPages.includes(page.id)}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setSettingsPageEditing((current) =>
+                    checked ? [...current, page.id] : current.filter((id) => id !== page.id),
+                  );
+                  setSaved(false);
+                }}
+              />
             </Group>
           ))}
         </Stack>

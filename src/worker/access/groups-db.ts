@@ -9,6 +9,14 @@ import {
   visibleSections,
   type MainSection,
 } from "./sections";
+import {
+  editableSettingsPages,
+  GRANTABLE_SETTINGS_PAGES,
+  normalizeGroupSettingsEditing,
+  visibleSettingsPages,
+  type GrantableSettingsPageId,
+  type SettingsPageId,
+} from "./settings-pages";
 
 export type GroupRecord = {
   id: string;
@@ -153,6 +161,7 @@ export async function deleteGroup(env: Env, groupId: string): Promise<boolean> {
     env.DB.prepare("DELETE FROM group_agents WHERE group_id = ?").bind(groupId),
     env.DB.prepare("DELETE FROM group_apps WHERE group_id = ?").bind(groupId),
     env.DB.prepare("DELETE FROM group_widgets WHERE group_id = ?").bind(groupId),
+    env.DB.prepare("DELETE FROM group_settings_pages WHERE group_id = ?").bind(groupId),
     env.DB.prepare("DELETE FROM group_sections WHERE group_id = ?").bind(groupId),
     env.DB.prepare("DELETE FROM group_cost_limits WHERE group_id = ?").bind(groupId),
     env.DB.prepare("DELETE FROM groups WHERE id = ?").bind(groupId),
@@ -322,6 +331,7 @@ export async function replaceGroupSections(
   const editable = new Set(normalizeGroupEditing(sections, editing));
   const statements = [env.DB.prepare("DELETE FROM group_sections WHERE group_id = ?").bind(groupId)];
   for (const section of sections) {
+    if (section === "settings") continue;
     statements.push(
       env.DB.prepare(
         "INSERT INTO group_sections (group_id, section, created_at, editing) VALUES (?, ?, ?, ?)",
@@ -331,9 +341,103 @@ export async function replaceGroupSections(
   await env.DB.batch(statements);
 }
 
+export async function readGroupSettingsPages(env: Env, groupId: string): Promise<GrantableSettingsPageId[]> {
+  const result = await env.DB.prepare(
+    "SELECT page FROM group_settings_pages WHERE group_id = ? ORDER BY page",
+  )
+    .bind(groupId)
+    .all<{ page: string }>();
+  return result.results
+    .map((row) => row.page)
+    .filter((page): page is GrantableSettingsPageId =>
+      page === "users" ||
+      page === "groups" ||
+      page === "agents" ||
+      page === "model" ||
+      page === "cost",
+    );
+}
+
+export async function readGroupSettingsEditing(env: Env, groupId: string): Promise<GrantableSettingsPageId[]> {
+  const result = await env.DB.prepare(
+    "SELECT page FROM group_settings_pages WHERE group_id = ? AND editing = 1 ORDER BY page",
+  )
+    .bind(groupId)
+    .all<{ page: string }>();
+  return result.results
+    .map((row) => row.page)
+    .filter((page): page is GrantableSettingsPageId =>
+      page === "users" ||
+      page === "groups" ||
+      page === "agents" ||
+      page === "model" ||
+      page === "cost",
+    );
+}
+
+export async function replaceGroupSettingsPages(
+  env: Env,
+  groupId: string,
+  pages: readonly GrantableSettingsPageId[],
+  editing: readonly GrantableSettingsPageId[],
+): Promise<void> {
+  const now = new Date().toISOString();
+  const editable = new Set(normalizeGroupSettingsEditing(pages, editing));
+  const statements = [env.DB.prepare("DELETE FROM group_settings_pages WHERE group_id = ?").bind(groupId)];
+  for (const page of pages) {
+    statements.push(
+      env.DB.prepare(
+        "INSERT INTO group_settings_pages (group_id, page, created_at, editing) VALUES (?, ?, ?, ?)",
+      ).bind(groupId, page, now, editable.has(page) ? 1 : 0),
+    );
+  }
+  await env.DB.batch(statements);
+}
+
+export async function listMembershipSettingsPages(env: Env, userId: string): Promise<(string | null)[]> {
+  const result = await env.DB.prepare(
+    `SELECT gsp.page AS page
+     FROM group_members gm
+     LEFT JOIN group_settings_pages gsp ON gsp.group_id = gm.group_id
+     WHERE gm.user_id = ?`,
+  )
+    .bind(userId)
+    .all<{ page: string | null }>();
+  return result.results.map((row) => row.page);
+}
+
+async function membershipSettingsEditing(env: Env, userId: string) {
+  const result = await env.DB.prepare(
+    `SELECT gsp.page AS page, gsp.editing AS editing
+     FROM group_members gm
+     LEFT JOIN group_settings_pages gsp ON gsp.group_id = gm.group_id
+     WHERE gm.user_id = ?`,
+  )
+    .bind(userId)
+    .all<{ page: string | null; editing: number | null }>();
+  return result.results.map((row) => ({ page: row.page, editing: row.editing === 1 }));
+}
+
+export async function settingsPagesForUser(env: Env, userId: string, admin: boolean): Promise<SettingsPageId[]> {
+  return visibleSettingsPages(admin, await listMembershipSettingsPages(env, userId));
+}
+
+export async function settingsEditingForUser(
+  env: Env,
+  userId: string,
+  admin: boolean,
+): Promise<GrantableSettingsPageId[]> {
+  if (admin) return [...GRANTABLE_SETTINGS_PAGES];
+  return editableSettingsPages(false, await membershipSettingsEditing(env, userId));
+}
+
+function withSettingsSection(sections: MainSection[]): MainSection[] {
+  return sections.includes("settings") ? sections : [...sections, "settings"];
+}
+
 export async function sectionsForUser(env: Env, userId: string, admin: boolean): Promise<MainSection[]> {
   if (admin) return [...MAIN_SECTIONS];
-  return visibleSections(false, await listMembershipSections(env, userId));
+  return withSettingsSection(visibleSections(false, await listMembershipSections(env, userId)));
 }
 
 export async function editingForUser(env: Env, userId: string, admin: boolean): Promise<MainSection[]> {

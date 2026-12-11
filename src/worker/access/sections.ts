@@ -8,7 +8,7 @@ export type MainSection = (typeof MAIN_SECTIONS)[number];
 
 export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["apps", "agents"];
 
-/** Apps, Agents, Tools, and Workflows expose an Editing checkbox. Models and Activities never edit. Settings edits when open. */
+/** Apps, Agents, Tools, and Workflows expose an Editing checkbox. Models and Activities never edit. Settings pages edit per group. */
 export const SECTIONS_WITH_EDITING_OPTION = ["apps", "agents", "tools", "workflows"] as const;
 
 export function isMainSection(value: string): value is MainSection {
@@ -25,7 +25,7 @@ export function parseSectionList(value: unknown): MainSection[] | null {
   return sections;
 }
 
-/** Drop Models and Activities editing. Keep Settings editing whenever Settings is open. */
+/** Drop Models and Activities editing. */
 export function normalizeGroupEditing(
   sections: readonly MainSection[],
   editing: readonly MainSection[],
@@ -37,7 +37,6 @@ export function normalizeGroupEditing(
     if (!open.has(section) || !option.has(section) || next.includes(section)) continue;
     next.push(section);
   }
-  if (open.has("settings") && !next.includes("settings")) next.push("settings");
   return next;
 }
 

@@ -18,15 +18,19 @@ import {
   readGroup,
   readGroupEditing,
   readGroupSections,
+  readGroupSettingsEditing,
+  readGroupSettingsPages,
   removeGroupMember,
   renameGroup,
   replaceGroupAgentIds,
   replaceGroupAppIds,
   replaceGroupSections,
+  replaceGroupSettingsPages,
   replaceGroupToolKeys,
   replaceGroupWidgetTypes,
   setGroupAppBuilderMcp,
 } from "./groups-db";
+import { parseSettingsPageList } from "./settings-pages";
 import {
   defaultGroupName,
   mergeToolGrants,
@@ -40,7 +44,7 @@ import { appIdsExist, listDeploymentInterfaces } from "../apps/apps-db";
 import { listAdminTools } from "../tools/tools";
 import { parseSectionList } from "./sections";
 import { readGroupCostLimits, writeGroupCostLimits } from "../cost/spend.ts";
-import { listedUserInput, normalizeEmail } from "./users";
+import { listedUserInput, mayChangeListedUser, mayDeleteListedUser, normalizeEmail } from "./users";
 import { addListedUser, deleteUser, listUserGroupIds, listUsers, readUser, replaceUserGroups } from "./users-db";
 
 function failure(value: object): value is { error: string } {
@@ -50,7 +54,21 @@ function failure(value: object): value is { error: string } {
 async function groupDetail(env: Env, groupId: string) {
   const group = await readGroup(env, groupId);
   if (!group) return null;
-  const [members, toolKeys, agentIds, appIds, widgetTypes, sections, editing, catalog, agents, deploymentApps, costLimits] =
+  const [
+    members,
+    toolKeys,
+    agentIds,
+    appIds,
+    widgetTypes,
+    sections,
+    editing,
+    settingsPages,
+    settingsEditing,
+    catalog,
+    agents,
+    deploymentApps,
+    costLimits,
+  ] =
     await Promise.all([
       listGroupMembers(env, groupId),
       listGroupToolKeys(env, groupId),
@@ -59,6 +77,8 @@ async function groupDetail(env: Env, groupId: string) {
       listGroupWidgetTypes(env, groupId),
       readGroupSections(env, groupId),
       readGroupEditing(env, groupId),
+      readGroupSettingsPages(env, groupId),
+      readGroupSettingsEditing(env, groupId),
       listAdminTools(env),
       listDeploymentAgents(env),
       listDeploymentInterfaces(env),
@@ -70,6 +90,8 @@ async function groupDetail(env: Env, groupId: string) {
     members,
     sections,
     editing,
+    settingsPages,
+    settingsEditing,
     tools: catalog
       .filter((tool) => tool.enabled)
       .map((tool) => ({
@@ -125,7 +147,12 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
     const body = await c.req.json<{ groupIds?: unknown }>();
     const groupIds = parseIdList(body.groupIds);
     if (!groupIds) return c.json({ error: "Choose groups from this deployment." }, 400);
-    if (!(await readUser(c.env, userId))) return c.json({ error: "User not found." }, 404);
+    const target = await readUser(c.env, userId);
+    if (!target) return c.json({ error: "User not found." }, 404);
+    const actor = c.get("user");
+    if (!mayChangeListedUser(c.env, actor.id, userId, target.email)) {
+      return c.json({ error: "A super admin can change only their own user entry." }, 403);
+    }
     if (groupIds.length > 0 && !(await groupIdsExist(c.env, groupIds))) {
       return c.json({ error: "Choose groups from this deployment." }, 400);
     }
@@ -139,6 +166,11 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
     const userId = c.req.param("userId");
     if (userId === c.get("user").id) {
       return c.json({ error: "You cannot remove the signed-in account." }, 400);
+    }
+    const target = await readUser(c.env, userId);
+    if (!target) return c.json({ error: "User not found." }, 404);
+    if (!mayDeleteListedUser(c.env, target.email)) {
+      return c.json({ error: "A super admin cannot be removed from the user list." }, 403);
     }
     const deleted = await deleteUser(c.env, userId);
     if (!deleted) return c.json({ error: "User not found." }, 404);
@@ -189,6 +221,8 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       widgetTypes?: unknown;
       sections?: unknown;
       editing?: unknown;
+      settingsPages?: unknown;
+      settingsEditing?: unknown;
       appBuilderMcp?: unknown;
       costLimits?: unknown;
     }>();
@@ -199,6 +233,8 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
     const hasWidgets = body.widgetTypes !== undefined;
     const hasSections = body.sections !== undefined;
     const hasEditing = body.editing !== undefined;
+    const hasSettingsPages = body.settingsPages !== undefined;
+    const hasSettingsEditing = body.settingsEditing !== undefined;
     const hasAppBuilderMcp = body.appBuilderMcp !== undefined;
     const hasCostLimits = body.costLimits !== undefined;
     if (
@@ -209,11 +245,16 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       !hasWidgets &&
       !hasSections &&
       !hasEditing &&
+      !hasSettingsPages &&
+      !hasSettingsEditing &&
       !hasAppBuilderMcp &&
       !hasCostLimits
     ) {
       return c.json(
-        { error: "Send a name, tools, agents, apps, widgets, sections, editing, or App Builder on MCP to update." },
+        {
+          error:
+            "Send a name, tools, agents, apps, widgets, sections, editing, settings pages, settings editing, or App Builder on MCP to update.",
+        },
         400,
       );
     }
@@ -247,6 +288,16 @@ export function mountAccessRoutes(app: Hono<AppEnv>): void {
       const requested = hasEditing ? parseSectionList(body.editing) : sections;
       if (!requested) return c.json({ error: "Choose editing from the open sections." }, 400);
       await replaceGroupSections(c.env, groupId, sections, requested);
+    }
+
+    if (hasSettingsPages || hasSettingsEditing) {
+      const pages = hasSettingsPages
+        ? parseSettingsPageList(body.settingsPages)
+        : await readGroupSettingsPages(c.env, groupId);
+      if (!pages) return c.json({ error: "Choose settings pages from the list." }, 400);
+      const requested = hasSettingsEditing ? parseSettingsPageList(body.settingsEditing) : pages;
+      if (!requested) return c.json({ error: "Choose editing from the open settings pages." }, 400);
+      await replaceGroupSettingsPages(c.env, groupId, pages, requested);
     }
 
     if (hasAgents) {

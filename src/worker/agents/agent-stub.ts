@@ -220,6 +220,22 @@ export async function discardUserAgentStores(env: Env, userId: string): Promise<
   await deleteAgentStoresForUser(env, userId);
 }
 
+/** Creates missing custom tables on the owner's database. Does not copy rows or clear the chat. */
+export async function promoteAgentSchema(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+  statements: readonly string[],
+): Promise<{ created: string[]; mismatched: string[] } | { error: string }> {
+  if (statements.length === 0) return { created: [], mismatched: [] };
+  try {
+    const stub = await agentStub(env, ownerId, agentId);
+    return await stub.promoteOwnedSchema([...statements]);
+  } catch {
+    return { error: "The private database could not be updated." };
+  }
+}
+
 export function agentStub(env: Env, ownerId: string, agentId: string, userId = ownerId) {
   return getAgentByName<Env, PlatformAgent>(env.PLATFORM_AGENT, agentObjectName(ownerId, agentId, userId));
 }

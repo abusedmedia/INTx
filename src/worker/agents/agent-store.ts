@@ -138,18 +138,7 @@ export type OwnedTable = {
 };
 
 export function readOwnedSchema(sql: StoreSql): string {
-  const cursor = sql.exec(
-    `SELECT name, sql FROM sqlite_schema
-     WHERE type IN ('table', 'index') AND sql IS NOT NULL
-     ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name`,
-  );
-  const lines: string[] = [];
-  for (const row of cursor.toArray()) {
-    const name = typeof row.name === "string" ? row.name : "";
-    const create = typeof row.sql === "string" ? row.sql.trim() : "";
-    if (!name || !create || reservedIdent(name)) continue;
-    lines.push(`${create.replace(/;+\s*$/, "")};`);
-  }
+  const lines = ownedCreateStatements(sql).map((create) => `${create.replace(/;+\s*$/, "")};`);
   return clipSchema(lines.join("\n"), PROMPT_SCHEMA_LIMIT);
 }
 
@@ -180,28 +169,175 @@ function quoteIdent(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
-/** CREATE statements for custom tables and indexes. Reserved names stay out. */
+/** CREATE statements for custom tables, indexes, and triggers. Platform names stay out. */
 export function ownedCreateStatements(sql: StoreSql): string[] {
-  const cursor = sql.exec(
-    `SELECT name, sql FROM sqlite_schema
-     WHERE type IN ('table', 'index') AND sql IS NOT NULL
-     ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name`,
-  );
-  const lines: string[] = [];
-  for (const row of cursor.toArray()) {
-    const name = typeof row.name === "string" ? row.name : "";
-    const create = typeof row.sql === "string" ? row.sql.trim().replace(/;+\s*$/, "") : "";
-    if (!name || !create || reservedIdent(name)) continue;
-    lines.push(create);
+  return ownedSchemaEntries(sql).map((row) => row.sql);
+}
+
+export type OwnedSchemaRow = {
+  name: string;
+  sql: string;
+};
+
+/** Custom tables, indexes, and triggers. Reserved chat and platform names stay out. */
+export function readOwnedSchemaRows(sql: StoreSql): OwnedSchemaRow[] {
+  return ownedSchemaEntries(sql);
+}
+
+const SCHEMA_OBJECT =
+  /^\s*create\s+(?:unique\s+)?(?:table|index|trigger)\s+(?:if\s+not\s+exists\s+)?(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w]*))/i;
+
+function ownedSchemaEntries(sql: StoreSql): OwnedSchemaRow[] {
+  const rows: OwnedSchemaRow[] = [];
+  for (const name of customTableNames(sql)) {
+    try {
+      const create = schemaSqlFor(sql, "table", name) || synthesizeCreateTable(sql, name);
+      if (create) rows.push({ name, sql: create });
+      rows.push(...schemaSqlForTable(sql, "index", name));
+      rows.push(...schemaSqlForTable(sql, "trigger", name));
+    } catch {
+      // One table that cannot be read leaves the others in the file.
+    }
   }
-  return lines;
+  return rows;
+}
+
+/** Same listing the database panel uses. One name at a time so a large statement cannot drop the rest. */
+function customTableNames(sql: StoreSql): string[] {
+  try {
+    const names: string[] = [];
+    for (const row of sql
+      .exec(`SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+      .toArray()) {
+      const name = typeof row.name === "string" ? row.name : "";
+      if (name && !reservedIdent(name)) names.push(name);
+    }
+    return names;
+  } catch {
+    return [];
+  }
+}
+
+function schemaSqlFor(sql: StoreSql, type: "table" | "index" | "trigger", name: string): string {
+  try {
+    const row = sql.exec(`SELECT sql FROM sqlite_schema WHERE type = ? AND name = ?`, type, name).toArray()[0];
+    return createText(row?.sql, type);
+  } catch {
+    return "";
+  }
+}
+
+function schemaSqlForTable(sql: StoreSql, type: "index" | "trigger", table: string): OwnedSchemaRow[] {
+  try {
+    const rows: OwnedSchemaRow[] = [];
+    for (const row of sql
+      .exec(`SELECT name, sql FROM sqlite_schema WHERE type = ? AND tbl_name = ? ORDER BY name`, type, table)
+      .toArray()) {
+      const name = typeof row.name === "string" ? row.name : "";
+      const create = createText(row.sql, type);
+      if (!name || reservedIdent(name) || !create) continue;
+      rows.push({ name, sql: create });
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+function createText(value: unknown, type: "table" | "index" | "trigger"): string {
+  const sql = schemaSqlText(value);
+  if (type === "table" && /^\s*create\s+table\b/i.test(sql)) return sql;
+  if (type === "index" && /^\s*create\s+(?:unique\s+)?index\b/i.test(sql)) return sql;
+  if (type === "trigger" && /^\s*create\s+trigger\b/i.test(sql)) return sql;
+  return "";
+}
+
+function schemaSqlText(value: unknown): string {
+  if (typeof value === "string") return value.trim().replace(/;+\s*$/, "");
+  if (typeof value !== "object" || value === null) return "";
+  const decoded = decodeSqlBytes(value);
+  return decoded ? decoded.trim().replace(/;+\s*$/, "") : "";
+}
+
+/** Long CREATE text can come back as bytes, including from another realm where instanceof fails. */
+function decodeSqlBytes(value: object): string {
+  try {
+    const decoded = new TextDecoder().decode(value as ArrayBuffer);
+    return decoded.includes("\u0000") ? "" : decoded;
+  } catch {
+    return "";
+  }
+}
+
+/** Used when the stored CREATE text did not come back as text. Columns only. */
+function synthesizeCreateTable(sql: StoreSql, name: string): string {
+  const columns = sql.exec(`PRAGMA table_info(${quoteIdent(name)})`).toArray();
+  const parts: { order: number; piece: string }[] = [];
+  const primary: { name: string; order: number }[] = [];
+  for (const column of columns) {
+    const colName = typeof column.name === "string" ? column.name : "";
+    if (!colName) continue;
+    const order = typeof column.pk === "number" ? column.pk : Number(column.pk ?? 0);
+    if (order > 0) primary.push({ name: colName, order });
+    const type = typeof column.type === "string" && column.type.trim() ? column.type.trim() : "TEXT";
+    let piece = `${quoteIdent(colName)} ${type}`;
+    const notNull = column.notnull === 1 || column.notnull === "1";
+    if (notNull) piece += " NOT NULL";
+    if (column.dflt_value !== null && column.dflt_value !== undefined) {
+      piece += ` DEFAULT ${String(column.dflt_value)}`;
+    }
+    parts.push({ order, piece });
+  }
+  if (parts.length === 0) return "";
+  const rendered = parts.map((column) =>
+    primary.length === 1 && column.order === 1 ? `${column.piece} PRIMARY KEY` : column.piece,
+  );
+  if (primary.length > 1) {
+    const keys = primary.sort((left, right) => left.order - right.order).map((column) => quoteIdent(column.name));
+    rendered.push(`PRIMARY KEY (${keys.join(", ")})`);
+  }
+  return `CREATE TABLE ${quoteIdent(name)} (${rendered.join(", ")})`;
+}
+
+/**
+ * Tables and indexes to add. A name that already exists is left alone.
+ * A different CREATE for that name is reported and not applied. Rows are not copied.
+ */
+export function planOwnedSchema(
+  existing: readonly OwnedSchemaRow[],
+  statements: readonly string[],
+): { create: string[]; mismatch: string[] } {
+  const present = new Map<string, string>();
+  for (const row of existing) {
+    if (!row.name || reservedIdent(row.name)) continue;
+    present.set(row.name, normalizeSchemaSql(row.sql));
+  }
+  const create: string[] = [];
+  const mismatch: string[] = [];
+  for (const statement of statements) {
+    const name = schemaObjectName(statement);
+    if (!name || reservedIdent(name)) continue;
+    const current = present.get(name);
+    const next = normalizeSchemaSql(statement);
+    if (!current) {
+      create.push(statement.trim().replace(/;+\s*$/, ""));
+      present.set(name, next);
+      continue;
+    }
+    if (current !== next) mismatch.push(name);
+  }
+  return { create, mismatch };
+}
+
+function normalizeSchemaSql(sql: string): string {
+  return sql.trim().replace(/;+\s*$/, "").replace(/\s+/g, " ").toLowerCase();
 }
 
 /** Creates tables and indexes that are not already on this database. Rows are not copied. */
 export function applyMissingSchema(sql: StoreSql, statements: readonly string[]): void {
   const present = new Set<string>();
   const cursor = sql.exec(
-    `SELECT name FROM sqlite_schema WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'`,
+    `SELECT name FROM sqlite_schema WHERE type IN ('table', 'index', 'trigger') AND name NOT LIKE 'sqlite_%'`,
   );
   for (const row of cursor.toArray()) {
     if (typeof row.name === "string" && row.name) present.add(row.name);
@@ -210,7 +346,7 @@ export function applyMissingSchema(sql: StoreSql, statements: readonly string[])
     const name = schemaObjectName(statement);
     if (!name || reservedIdent(name) || present.has(name)) continue;
     try {
-      sql.exec(statement);
+      sql.exec(statement).toArray();
       present.add(name);
     } catch {
       // A statement that does not apply leaves that table for a later change.
@@ -219,9 +355,7 @@ export function applyMissingSchema(sql: StoreSql, statements: readonly string[])
 }
 
 function schemaObjectName(statement: string): string | null {
-  const match = statement.match(
-    /^\s*create\s+(?:unique\s+)?(?:table|index)\s+(?:if\s+not\s+exists\s+)?(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w]*))/i,
-  );
+  const match = statement.match(SCHEMA_OBJECT);
   if (!match) return null;
   return match[1] || match[2] || match[3] || match[4] || null;
 }

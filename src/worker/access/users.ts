@@ -1,4 +1,21 @@
+import { isAdminEmail } from "../auth/admins.ts";
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Super admins (`ADMIN_EMAILS`) are changed on the user list only by that same signed-in account. */
+export function mayChangeListedUser(
+  env: Env,
+  actorUserId: string,
+  targetUserId: string,
+  targetEmail: string,
+): boolean {
+  if (!isAdminEmail(env.ADMIN_EMAILS, targetEmail)) return true;
+  return actorUserId === targetUserId;
+}
+
+export function mayDeleteListedUser(env: Env, targetEmail: string): boolean {
+  return !isAdminEmail(env.ADMIN_EMAILS, targetEmail);
+}
 
 export function normalizeEmail(value: string): string | null {
   const email = value.trim().toLowerCase();

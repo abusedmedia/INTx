@@ -24,6 +24,8 @@ Chat, schedule, API, function, app, and MCP calls start the **same turn** on one
 
 The owner of an app, agent, or workflow can download one JSON file from Settings. The file includes that item and the agents and workflows it uses. Import creates new copies for the signed-in person. It does not copy chat, triggers, tokens, or rows. Custom tables are created empty, with the same database calls. Tools are not in the file. Import attaches a tool only when this deployment has one enabled tool with the same kind and name. Anything it cannot match is listed before you confirm, and left off. A model this deployment does not offer falls back to the default. Editing on each section in the file is required. Import does not add group grants.
 
+An admin can download a promotion file from Settings → Promote and apply it on another deployment. Agents, apps, workflows, and tools keep their ids, so a later apply replaces the same item and creates one that is missing. Items that exist only on the target stay. The owner's email must already be on that deployment's user list. Chat, table rows, group grants, OAuth tokens, API tokens, and Worker secret values stay on the instance where they were created. Secret fields in a tool are names, not values. Custom tables that are missing are created empty. A table that already exists with a different shape is left as it is.
+
 ## Tools at a glance
 
 **New tool** creates an enabled instance with a generated id (hidden; the model calls that id).
@@ -46,13 +48,13 @@ Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_
 | INTx | Groups, allowlist, agents, apps, tools, workflows. |
 | Cloudflare | Worker, Durable Objects, D1, Workflows, Workers AI. |
 
-Groups record section access (Apps, Agents, Workflows, Tools, Models, Activities, Settings) and Editing per section, plus agent/app/widget grants and optional **App Builder exposed in MCP**. A new group gets Agents and Apps with Editing on. Models and Activities have no Editing. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section. Someone in no group sees the home welcome only.
+Groups record section access (Apps, Agents, Workflows, Tools, Models, Activities) and Editing per section, plus which **Settings** pages (Users, Groups, Agents, Model, Cost) members may open or edit, agent/app/widget grants, and optional **App Builder exposed in MCP**. A new group gets Agents and Apps with Editing on. Models and Activities have no Editing. **Settings** is open to every signed-in person; **Profile** is always the first page there. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section and every settings page. Someone in no group still opens Settings → Profile and the home welcome only.
 
 A person who can open an app can run its checked tools, agent turns, and database calls without those items granted on the group. Group tool checks are stored but a run does not consult them yet.
 
 ## Settings and deployment config
 
-**Settings** (D1): Users (sign-in allowlist), Groups (section access and monthly USD limits per member), Agents (default prompt and model for new agents), Model (catalogs and token prices), and Cost (organization caps and alert addresses). Prices and limits are described under [Cost](#cost).
+**Settings** (D1): **Profile** (signed-in identity), Users (sign-in allowlist), Groups (section access, settings page grants, and monthly USD limits per member), Agents (default prompt and model for new agents), Model (catalogs and token prices), and Cost (organization caps and alert addresses). Promote stays admin-only. Prices and limits are described under [Cost](#cost).
 
 **Worker vars** (not edited in Settings): `ACCENT_COLOR`, `LIVE_DICTATION` (`true` for Live Nova-3), `COMPANY_NAME`, `COMPANY_LOGO`, `EMAIL_FROM`, `AI_MODEL` (fallback when the Cloudflare model list is empty).
 

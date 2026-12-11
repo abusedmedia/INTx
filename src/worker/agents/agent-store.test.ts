@@ -5,6 +5,7 @@ import {
   AGENT_STORE_TOOLS,
   applyMissingSchema,
   ownedCreateStatements,
+  planOwnedSchema,
   readOwnedSchema,
   readOwnedTables,
   runOwnedStatement,
@@ -271,6 +272,68 @@ describe("agent store", () => {
     assert.match(storePrompt(""), /This agent has no tables yet/);
     assert.match(storePrompt(null), /could not be read/);
     assert.match(storePrompt("CREATE TABLE notes (id TEXT);"), /CREATE TABLE notes/);
+  });
+
+  it("keeps custom tables and triggers and leaves platform indexes", () => {
+    const sql = memorySql();
+    try {
+      sql.exec("CREATE TABLE cf_agents_fibers (fiber_id TEXT)");
+      sql.exec("CREATE INDEX idx_fibers_status ON cf_agents_fibers(fiber_id)");
+      sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)");
+      sql.exec("CREATE TRIGGER notes_touch AFTER INSERT ON notes BEGIN SELECT 1; END");
+      const creates = ownedCreateStatements(sql);
+      assert.equal(creates.some((statement) => statement.includes("idx_fibers_status")), false);
+      assert.equal(creates.some((statement) => statement.startsWith("CREATE TABLE notes")), true);
+      const tableAt = creates.findIndex((statement) => statement.startsWith("CREATE TABLE notes"));
+      const triggerAt = creates.findIndex((statement) => statement.includes("CREATE TRIGGER notes_touch"));
+      assert.ok(tableAt >= 0 && triggerAt > tableAt);
+    } finally {
+      sql.close();
+    }
+  });
+
+  it("reads a custom table when its create text comes back as bytes", () => {
+    const encoded = new TextEncoder().encode("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)");
+    const sql: StoreSql = {
+      exec(query, ...bindings) {
+        if (query.startsWith("SELECT name FROM sqlite_schema WHERE type = 'table'")) {
+          return { toArray: () => [{ name: "notes" }, { name: "cf_intx_chat" }], rowsWritten: 0 };
+        }
+        if (query.startsWith("SELECT sql FROM sqlite_schema") && bindings[0] === "table" && bindings[1] === "notes") {
+          return { toArray: () => [{ sql: encoded }], rowsWritten: 0 };
+        }
+        if (query.includes("tbl_name")) return { toArray: () => [], rowsWritten: 0 };
+        return { toArray: () => [], rowsWritten: 0 };
+      },
+    };
+    assert.deepEqual(ownedCreateStatements(sql), ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)"]);
+  });
+
+  it("builds a table from its columns when the create text is missing", () => {
+    const sql: StoreSql = {
+      exec(query) {
+        if (query.startsWith("SELECT name FROM sqlite_schema WHERE type = 'table'")) {
+          return { toArray: () => [{ name: "notes" }], rowsWritten: 0 };
+        }
+        if (query.startsWith("PRAGMA table_info")) {
+          return {
+            toArray: () => [{ name: "id", type: "INTEGER", notnull: 1, dflt_value: null, pk: 1 }],
+            rowsWritten: 0,
+          };
+        }
+        return { toArray: () => [], rowsWritten: 0 };
+      },
+    };
+    assert.deepEqual(ownedCreateStatements(sql), ['CREATE TABLE "notes" ("id" INTEGER NOT NULL PRIMARY KEY)']);
+  });
+
+  it("adds a missing table and leaves a different shape alone", () => {
+    const plan = planOwnedSchema(
+      [{ name: "notes", sql: "CREATE TABLE notes (id TEXT)" }],
+      ["CREATE TABLE notes (id INTEGER)", "CREATE TABLE tags (id TEXT)", "CREATE TABLE cf_intx_chat (id TEXT)"],
+    );
+    assert.deepEqual(plan.mismatch, ["notes"]);
+    assert.deepEqual(plan.create, ["CREATE TABLE tags (id TEXT)"]);
   });
 
   it("tells the model that reserved table names fail before it calls", () => {

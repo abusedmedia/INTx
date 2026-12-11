@@ -3,7 +3,13 @@ import { BRIDGE_PLUGIN_KEY, bridgeNeedsActivities, bridgeSurface } from "../../t
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
 import type { ToolCallContext, ToolSettingValue } from "../../tools/types.ts";
-import { editingForUser, listGroupsForUser, sectionsForUser } from "../access/groups-db.ts";
+import {
+  editingForUser,
+  listGroupsForUser,
+  sectionsForUser,
+  settingsEditingForUser,
+  settingsPagesForUser,
+} from "../access/groups-db.ts";
 import { readActivityListArgs } from "../activities/activity-args.ts";
 import { listOwnedAgentActivity } from "../activities/agent-activity.ts";
 import { readOwnedAppActivity } from "../activities/app-accesses-db.ts";
@@ -50,10 +56,12 @@ export async function runBridgeTool(
       }>();
     if (!user) return JSON.stringify({ error: NEED_PERSON });
     const admin = userIsAdmin(env, user.email);
-    const [groups, sections, editing] = await Promise.all([
+    const [groups, sections, editing, settingsPages, settingsEditing] = await Promise.all([
       listGroupsForUser(env, userId),
       sectionsForUser(env, userId, admin),
       editingForUser(env, userId, admin),
+      settingsPagesForUser(env, userId, admin),
+      settingsEditingForUser(env, userId, admin),
     ]);
     return JSON.stringify({
       id: user.id,
@@ -66,6 +74,8 @@ export async function runBridgeTool(
       groups,
       sections,
       editing,
+      settingsPages,
+      settingsEditing,
     });
   }
 

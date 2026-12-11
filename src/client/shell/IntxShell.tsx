@@ -46,7 +46,6 @@ import {
   IconShare,
   IconStarFilled,
   IconTool,
-  IconTrash,
   IconUser,
   IconUsers,
   IconWebhook,
@@ -60,6 +59,7 @@ import { readAppLocation } from "../extension-context";
 import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
 import type { AppSection } from "../sections";
+import type { GrantableSettingsPageId, SettingsPageId } from "../../worker/access/settings-pages";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
 import {
   countSidebarSections,
@@ -122,6 +122,7 @@ function userInitials(label: string): string {
 }
 
 function HeaderUserMenu({ user, displayName }: { user: ShellUser; displayName: string }) {
+  const profileHref = "/settings?nav=profile";
   const pictureUrl = (user.pictureUrl ?? "").trim() || null;
   const showEmail = user.email.trim() && user.email !== displayName;
 
@@ -141,7 +142,12 @@ function HeaderUserMenu({ user, displayName }: { user: ShellUser; displayName: s
             {user.email}
           </Menu.Label>
         ) : null}
-        <Menu.Item leftSection={<IconUser size={16} stroke={1.5} />} disabled>
+        <Menu.Item
+          component="a"
+          href={profileHref}
+          leftSection={<IconUser size={16} stroke={1.5} />}
+          onClick={followSectionLink}
+        >
           Profile
         </Menu.Item>
         <Menu.Divider />
@@ -200,7 +206,7 @@ type InterfaceShellProps = {
   children: ReactNode;
 };
 
-export type SettingsNavId = "users" | "groups" | "agents" | "model" | "cost";
+export type SettingsNavId = "profile" | "users" | "groups" | "agents" | "model" | "cost" | "promote";
 
 type SettingsGroupItem = { id: string; name: string };
 
@@ -216,8 +222,8 @@ type SettingsShellProps = {
   selectedGroupId: string | null;
   onSelectGroup: (id: string) => void;
   onNewGroup: () => void;
-  onDeleteGroup: (id: string, event: MouseEvent) => void;
-  editing: boolean;
+  settingsPages: SettingsPageId[];
+  settingsEditing: GrantableSettingsPageId[];
   children: ReactNode;
 };
 
@@ -469,12 +475,24 @@ function NameFilter({ value, onChange }: { value: string; onChange: (value: stri
 }
 
 const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconUser }[] = [
-  { id: "users", label: "Users", icon: IconUser },
+  { id: "profile", label: "Profile", icon: IconUser },
+  { id: "users", label: "Users", icon: IconAddressBook },
   { id: "groups", label: "Groups", icon: IconUsers },
   { id: "agents", label: "Agents", icon: IconRobot },
   { id: "model", label: "Model", icon: IconCpu },
   { id: "cost", label: "Cost", icon: IconActivity },
+  { id: "promote", label: "Promote", icon: IconArrowsRightLeft },
 ];
+
+function settingsNavVisible(
+  id: SettingsNavId,
+  pages: readonly SettingsPageId[],
+  admin: boolean,
+): boolean {
+  if (id === "profile") return true;
+  if (id === "promote") return admin;
+  return pages.includes(id);
+}
 
 export function IntxShell(
   props:
@@ -1125,7 +1143,9 @@ export function IntxShell(
             onNavigate={closeNavIfMobile}
           >
             <ScrollArea flex={1} type="auto" offsetScrollbars>
-              {SETTINGS_NAV.map((item) => {
+              {SETTINGS_NAV.filter((item) =>
+                settingsNavVisible(item.id, settingsProps.settingsPages, settingsProps.admin),
+              ).map((item) => {
                 const Icon = item.icon;
                 if (item.id !== "groups") {
                   return (
@@ -1155,7 +1175,7 @@ export function IntxShell(
                       settingsProps.onSelectSettingsNav("groups");
                     }}
                   >
-                    {settingsProps.editing ? (
+                    {settingsProps.settingsEditing.includes("groups") ? (
                     <NavLink
                       className="intx-navlink"
                       label="New group"
@@ -1193,19 +1213,6 @@ export function IntxShell(
                           closeNavIfMobile();
                           settingsProps.onSelectGroup(group.id);
                         }}
-                        rightSection={
-                          settingsProps.editing ? (
-                          <ActionIcon
-                            variant="subtle"
-                            color="gray"
-                            size="sm"
-                            aria-label={`Delete ${group.name}`}
-                            onClick={(event) => settingsProps.onDeleteGroup(group.id, event)}
-                          >
-                            <IconTrash size={15} stroke={1.5} />
-                          </ActionIcon>
-                          ) : null
-                        }
                       />
                     ))}
                   </NavLink>

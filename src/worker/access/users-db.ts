@@ -1,4 +1,5 @@
 import { deleteOwnedAgent, discardUserAgentStores } from "../agents/agent-stub";
+import { isAdminEmail } from "../auth/admins";
 import { randomToken } from "../auth/crypto";
 
 export type Person = {
@@ -8,9 +9,16 @@ export type Person = {
   createdAt: string;
 };
 
+export type UserGroupBrief = {
+  id: string;
+  name: string;
+};
+
 export type ListedUser = Person & {
   signedIn: boolean;
   lastLoginAt: string;
+  admin: boolean;
+  groups: UserGroupBrief[];
 };
 
 export async function readUser(env: Env, userId: string): Promise<Person | null> {
@@ -46,11 +54,46 @@ export async function replaceUserGroups(env: Env, userId: string, groupIds: stri
   return true;
 }
 
-export async function listUsers(env: Env): Promise<ListedUser[]> {
+async function listUserGroups(env: Env, userId: string): Promise<UserGroupBrief[]> {
   const result = await env.DB.prepare(
-    "SELECT id, email, name, created_at, last_login_at, signed_in FROM users ORDER BY email COLLATE NOCASE",
-  ).all<{ id: string; email: string; name: string; created_at: string; last_login_at: string; signed_in: number }>();
-  return result.results.map(listedFromRow);
+    `SELECT g.id, g.name
+     FROM group_members m
+     JOIN groups g ON g.id = m.group_id
+     WHERE m.user_id = ?
+     ORDER BY g.name COLLATE NOCASE`,
+  )
+    .bind(userId)
+    .all<{ id: string; name: string }>();
+  return result.results;
+}
+
+async function groupMembershipsByUserId(env: Env): Promise<Map<string, UserGroupBrief[]>> {
+  const result = await env.DB.prepare(
+    `SELECT m.user_id, g.id, g.name
+     FROM group_members m
+     JOIN groups g ON g.id = m.group_id
+     ORDER BY g.name COLLATE NOCASE`,
+  ).all<{ user_id: string; id: string; name: string }>();
+  const map = new Map<string, UserGroupBrief[]>();
+  for (const row of result.results) {
+    const list = map.get(row.user_id) ?? [];
+    list.push({ id: row.id, name: row.name });
+    map.set(row.user_id, list);
+  }
+  return map;
+}
+
+export async function listUsers(env: Env): Promise<ListedUser[]> {
+  const [result, memberships] = await Promise.all([
+    env.DB.prepare(
+      "SELECT id, email, name, created_at, last_login_at, signed_in FROM users ORDER BY email COLLATE NOCASE",
+    ).all<{ id: string; email: string; name: string; created_at: string; last_login_at: string; signed_in: number }>(),
+    groupMembershipsByUserId(env),
+  ]);
+  return result.results.map((row) => {
+    const base = withAdmin(env, listedFromRow(row));
+    return { ...base, groups: memberships.get(base.id) ?? [] };
+  });
 }
 
 export async function findUserByEmail(env: Env, email: string): Promise<Person | null> {
@@ -93,7 +136,15 @@ export async function addListedUser(
     if (/UNIQUE constraint failed/i.test(message)) return { error: "That email is already on the list." };
     throw error;
   }
-  return { id, email: input.email, name: input.name, createdAt: now, signedIn: false, lastLoginAt: "" };
+  const user = withAdmin(env, {
+    id,
+    email: input.email,
+    name: input.name,
+    createdAt: now,
+    signedIn: false,
+    lastLoginAt: "",
+  });
+  return { ...user, groups: await listUserGroups(env, id) };
 }
 
 function normalizePictureUrl(url: string): string {
@@ -132,6 +183,11 @@ export async function admitGoogleUser(
   return { id };
 }
 
+type ListedUserBase = Person & {
+  signedIn: boolean;
+  lastLoginAt: string;
+};
+
 function listedFromRow(row: {
   id: string;
   email: string;
@@ -139,7 +195,7 @@ function listedFromRow(row: {
   created_at: string;
   last_login_at: string;
   signed_in: number;
-}): ListedUser {
+}): ListedUserBase {
   return {
     id: row.id,
     email: row.email,
@@ -148,6 +204,10 @@ function listedFromRow(row: {
     signedIn: row.signed_in === 1,
     lastLoginAt: row.last_login_at,
   };
+}
+
+function withAdmin(env: Env, user: ListedUserBase): Omit<ListedUser, "groups"> {
+  return { ...user, admin: isAdminEmail(env.ADMIN_EMAILS, user.email) };
 }
 
 export async function deleteUser(env: Env, userId: string): Promise<boolean> {

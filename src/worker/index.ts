@@ -5,6 +5,7 @@ import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
 import { mountCostRoutes } from "./cost/cost-http";
 import { mountImportRoutes } from "./import/http";
+import { mountPromoteRoutes } from "./promote/http";
 import { mountWorkflowRoutes } from "./workflows/http";
 import { mountSidebarOrderRoutes } from "./shell/sidebar-order-http";
 import { parseAdminEmails } from "./auth/admins";
@@ -115,8 +116,19 @@ import {
 } from "./llm/llm-config";
 import { saveAndSyncTriggers } from "./triggers/trigger-settings";
 import { readTriggerRow, readTriggers, rotateApiToken } from "./triggers/triggers-db";
-import { editingForUser, sectionsForUser } from "./access/groups-db";
+import {
+  editingForUser,
+  listGroupsForUser,
+  sectionsForUser,
+  settingsEditingForUser,
+  settingsPagesForUser,
+} from "./access/groups-db";
 import { editSection, sectionForPath } from "./access/sections";
+import {
+  editSettingsPageForPath,
+  editSettingsPagesForSettingsPut,
+  openSettingsPagesForPath,
+} from "./access/settings-pages";
 import { isToolKey } from "../tools/select.ts";
 import { mountMcpRoutes } from "./mcp/mcp";
 import { mountGmailOauth } from "./tools/gmail-oauth";
@@ -149,15 +161,37 @@ app.use("/api/*", async (c, next) => {
   const path = c.req.path;
   const needed = sectionForPath(method, path);
   const edited = editSection(method, path);
-  if (!needed && !edited) return next();
+  const settingsPagesNeeded = openSettingsPagesForPath(method, path);
+  const settingsPageEdit = editSettingsPageForPath(method, path);
+  if (!needed && !edited && settingsPagesNeeded.length < 1 && !settingsPageEdit) return next();
   const user = c.get("user");
   if (!user) return c.json({ error: "Sign in with Google." }, 401);
   const admin = userIsAdmin(c.env, user.email);
-  if (needed) {
+  if (needed && needed !== "settings") {
     const sections = await sectionsForUser(c.env, user.id, admin);
     if (!sections.includes(needed)) return c.json({ error: "This section is not open to you." }, 403);
   }
-  if (edited && !(await editingForUser(c.env, user.id, admin)).includes(edited)) {
+  if (settingsPagesNeeded.length > 0) {
+    const pages = await settingsPagesForUser(c.env, user.id, admin);
+    const grantable = settingsPagesNeeded.filter(
+      (page): page is Exclude<typeof page, "promote"> => page !== "promote",
+    );
+    if (grantable.length > 0 && !grantable.some((page) => pages.includes(page))) {
+      return c.json({ error: "This settings page is not open to you." }, 403);
+    }
+    if (settingsPagesNeeded.includes("promote") && !admin) {
+      return c.json({ error: "This settings page is not open to you." }, 403);
+    }
+  }
+  if (settingsPageEdit === "promote") {
+    if (!admin) return c.json({ error: "Editing is not open for this settings page." }, 403);
+  } else if (settingsPageEdit) {
+    const settingsEditing = await settingsEditingForUser(c.env, user.id, admin);
+    if (!settingsEditing.includes(settingsPageEdit)) {
+      return c.json({ error: "Editing is not open for this settings page." }, 403);
+    }
+  }
+  if (edited && edited !== "settings" && !(await editingForUser(c.env, user.id, admin)).includes(edited)) {
     return c.json({ error: "Editing is not open for this section." }, 403);
   }
   await next();
@@ -168,6 +202,7 @@ mountActivityRoutes(app);
 mountCostRoutes(app);
 mountWorkflowRoutes(app);
 mountImportRoutes(app);
+mountPromoteRoutes(app);
 mountSidebarOrderRoutes(app);
 
 app.get("/api/session", async (c) => {
@@ -178,8 +213,44 @@ app.get("/api/session", async (c) => {
     admin,
     sections: await sectionsForUser(c.env, user.id, admin),
     editing: await editingForUser(c.env, user.id, admin),
+    settingsPages: await settingsPagesForUser(c.env, user.id, admin),
+    settingsEditing: await settingsEditingForUser(c.env, user.id, admin),
     workerLoaders: workerLoadersEnabled(c.env),
     liveDictation: liveDictationEnabled(c.env),
+  });
+});
+
+app.get("/api/me/profile", async (c) => {
+  const sessionUser = c.get("user");
+  const admin = userIsAdmin(c.env, sessionUser.email);
+  const row = await c.env.DB.prepare(
+    "SELECT id, email, name, picture_url, created_at, last_login_at, last_access_at FROM users WHERE id = ?",
+  )
+    .bind(sessionUser.id)
+    .first<{
+      id: string;
+      email: string;
+      name: string;
+      picture_url: string | null;
+      created_at: string;
+      last_login_at: string;
+      last_access_at: string;
+    }>();
+  if (!row) return c.json({ error: "User not found." }, 404);
+  const groups = await listGroupsForUser(c.env, sessionUser.id);
+  return c.json({
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    pictureUrl: row.picture_url ?? "",
+    admin,
+    createdAt: row.created_at,
+    lastLoginAt: row.last_login_at || null,
+    lastAccessAt: row.last_access_at || null,
+    groups,
+    sections: await sectionsForUser(c.env, sessionUser.id, admin),
+    settingsPages: await settingsPagesForUser(c.env, sessionUser.id, admin),
+    settingsEditing: await settingsEditingForUser(c.env, sessionUser.id, admin),
   });
 });
 
@@ -1125,6 +1196,8 @@ app.get("/api/admin/settings", async (c) => {
 });
 
 app.put("/api/admin/settings", async (c) => {
+  const user = c.get("user");
+  const admin = userIsAdmin(c.env, user.email);
   const body = await c.req.json<{
     llm?: {
       provider?: string;
@@ -1135,6 +1208,11 @@ app.put("/api/admin/settings", async (c) => {
     agentPrompt?: string;
     agentModel?: { provider?: string; model?: string };
   }>();
+  const neededPages = editSettingsPagesForSettingsPut(body);
+  const settingsEditing = await settingsEditingForUser(c.env, user.id, admin);
+  if (!neededPages.every((page) => settingsEditing.includes(page))) {
+    return c.json({ error: "Editing is not open for this settings page." }, 403);
+  }
   if (body.llm !== undefined) {
     const models = Array.isArray(body.llm.models)
       ? body.llm.models.flatMap((item): Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown; tokensPerCall?: unknown }> => {

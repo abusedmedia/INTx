@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   Alert,
+  Badge,
   Button,
   Checkbox,
   Group,
@@ -14,6 +15,11 @@ import { IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, messageOf } from "../api";
 
+type PersonGroup = {
+  id: string;
+  name: string;
+};
+
 type Person = {
   id: string;
   email: string;
@@ -21,6 +27,8 @@ type Person = {
   createdAt: string;
   signedIn: boolean;
   lastLoginAt: string;
+  admin?: boolean;
+  groups?: PersonGroup[];
 };
 
 type UserGroup = {
@@ -35,7 +43,13 @@ function signedInLabel(value: string): string {
   return date.toLocaleString();
 }
 
-function UserEditor({ person, onClose }: { person: Person; onClose: () => void }) {
+function UserEditor({
+  person,
+  onClose,
+}: {
+  person: Person;
+  onClose: (groups?: PersonGroup[]) => void;
+}) {
   const [groups, setGroups] = useState<UserGroup[]>([]);
   const [groupIds, setGroupIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,7 +86,11 @@ function UserEditor({ person, onClose }: { person: Person; onClose: () => void }
       });
       setGroups(body.groups);
       setGroupIds(body.groups.filter((group) => group.member).map((group) => group.id));
-      onClose();
+      onClose(
+        body.groups
+          .filter((group) => group.member)
+          .map((group) => ({ id: group.id, name: group.name })),
+      );
     } catch (err) {
       setError(messageOf(err));
     } finally {
@@ -129,7 +147,7 @@ function UserEditor({ person, onClose }: { person: Person; onClose: () => void }
         </Alert>
       ) : null}
       <Group justify="flex-end">
-        <Button variant="default" onClick={onClose} disabled={saving}>
+        <Button variant="default" onClick={() => onClose()} disabled={saving}>
           Cancel
         </Button>
         <Button loading={saving} disabled={loading} onClick={() => void save()}>
@@ -285,7 +303,14 @@ export function UsersPanel({ selfId }: { selfId: string }) {
         return (
           <Group key={person.id} justify="space-between" wrap="nowrap">
             <Stack gap={0}>
-              <Text size="sm">{label}</Text>
+              <Group gap={6} wrap="nowrap">
+                <Text size="sm">{label}</Text>
+                {person.admin ? (
+                  <Badge size="xs" variant="light">
+                    Super admin
+                  </Badge>
+                ) : null}
+              </Group>
               {person.name.trim() ? (
                 <Text size="xs" c="dimmed">
                   {person.email}
@@ -296,18 +321,29 @@ export function UsersPanel({ selfId }: { selfId: string }) {
                   Not signed in yet
                 </Text>
               )}
+              {person.groups && person.groups.length > 0 ? (
+                <Group gap={4} mt={4}>
+                  {person.groups.map((group) => (
+                    <Badge key={group.id} size="xs" variant="outline" color="gray">
+                      {group.name}
+                    </Badge>
+                  ))}
+                </Group>
+              ) : null}
             </Stack>
             <Group gap={2} wrap="nowrap">
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                aria-label={`Edit ${person.email}`}
-                disabled={removing !== null}
-                onClick={() => setEditing(person)}
-              >
-                <IconPencil size={16} stroke={1.5} />
-              </ActionIcon>
-              {person.id === selfId ? null : (
+              {person.admin && person.id !== selfId ? null : (
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  aria-label={`Edit ${person.email}`}
+                  disabled={removing !== null}
+                  onClick={() => setEditing(person)}
+                >
+                  <IconPencil size={16} stroke={1.5} />
+                </ActionIcon>
+              )}
+              {person.id === selfId || person.admin ? null : (
                 <ActionIcon
                   variant="subtle"
                   color="gray"
@@ -340,7 +376,20 @@ export function UsersPanel({ selfId }: { selfId: string }) {
         ) : null}
       </Modal>
       <Modal opened={editing !== null} onClose={() => setEditing(null)} title="User" size="md">
-        {editing ? <UserEditor key={editing.id} person={editing} onClose={() => setEditing(null)} /> : null}
+        {editing ? (
+          <UserEditor
+            key={editing.id}
+            person={editing}
+            onClose={(groups) => {
+              if (groups) {
+                setUsers((current) =>
+                  current.map((item) => (item.id === editing.id ? { ...item, groups } : item)),
+                );
+              }
+              setEditing(null);
+            }}
+          />
+        ) : null}
       </Modal>
       <Modal
         opened={pending !== null}

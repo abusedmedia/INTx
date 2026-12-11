@@ -172,7 +172,7 @@ type WorkflowJob = {
   finishedAt: string | null;
 };
 type WorkflowDetail = {
-  workflow: { id: string; name: string; ownerEmail: string };
+  workflow: { id: string; name: string; ownerEmail: string; ownerName: string };
   jobs: WorkflowJob[];
 };
 
@@ -458,6 +458,17 @@ function workflowJson(value: unknown): string {
   }
 }
 
+function jobInputPreview(input: unknown): string {
+  if (input === undefined || input === null) return "No input";
+  if (typeof input === "string") return preview(input);
+  try {
+    const text = JSON.stringify(input);
+    return preview(text);
+  } catch {
+    return "No input";
+  }
+}
+
 function WorkflowJsonField({
   label,
   path,
@@ -483,7 +494,47 @@ function WorkflowJsonField({
   );
 }
 
-function WorkflowJobDetails({ job, onBack }: { job: WorkflowJob; onBack: () => void }) {
+function WorkflowSummary({
+  workflow,
+  jobs,
+}: {
+  workflow: WorkflowDetail["workflow"];
+  jobs: WorkflowJob[];
+}) {
+  const latest = jobs[0] ?? null;
+  const running = jobs.some((item) => item.status === "running");
+  const status = running ? "running" : (latest?.status ?? "");
+  const errors = jobs.filter((item) => item.status === "error").length;
+  return (
+    <Stack gap="sm">
+      <Stack gap={2}>
+        <Text fw={600}>{workflow.name}</Text>
+        <Text size="xs" c="dimmed">
+          {ownerLine(workflow)}
+        </Text>
+      </Stack>
+      {status ? (
+        <Group gap="xs">
+          <Badge size="sm" variant="light" color={statusColor(status)}>
+            {statusLabel(status)}
+          </Badge>
+        </Group>
+      ) : null}
+      <Field label="Last job">{latest ? absoluteTime(latest.createdAt) : "None"}</Field>
+      {latest ? (
+        <Field label="Last trigger">
+          <Badge size="sm" variant="outline" color="gray">
+            {latest.trigger}
+          </Badge>
+        </Field>
+      ) : null}
+      <Field label="Jobs">{jobs.length === 50 ? "The latest 50" : String(jobs.length)}</Field>
+      <Field label="Failed">{String(errors)}</Field>
+    </Stack>
+  );
+}
+
+function WorkflowJobDetails({ job, name, owner, now }: { job: WorkflowJob; name: string; owner: string; now: number }) {
   const [openSteps, setOpenSteps] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -492,19 +543,12 @@ function WorkflowJobDetails({ job, onBack }: { job: WorkflowJob; onBack: () => v
 
   return (
     <Stack gap="sm">
-      <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
-        <Stack gap={2} style={{ minWidth: 0 }}>
-          <Text fw={600}>Job</Text>
-          <Text size="xs" c="dimmed">
-            {job.trigger} · {absoluteTime(job.createdAt)}
-          </Text>
-        </Stack>
-        <UnstyledButton onClick={onBack}>
-          <Text size="sm" c="dimmed">
-            Back
-          </Text>
-        </UnstyledButton>
-      </Group>
+      <Stack gap={2}>
+        <Text fw={600}>{name}</Text>
+        <Text size="xs" c="dimmed">
+          {owner}
+        </Text>
+      </Stack>
       <Group gap="xs">
         <Badge size="sm" variant="light" color={statusColor(job.status)}>
           {statusLabel(job.status)}
@@ -513,6 +557,13 @@ function WorkflowJobDetails({ job, onBack }: { job: WorkflowJob; onBack: () => v
           {job.trigger}
         </Badge>
       </Group>
+      <Field label="Started">{absoluteTime(job.createdAt)}</Field>
+      <Field label="Finished">{job.finishedAt ? absoluteTime(job.finishedAt) : "Still going"}</Field>
+      <Field label="Duration">
+        {job.finishedAt || job.status === "running"
+          ? formatDuration(job.createdAt, job.finishedAt, now) || "Not recorded"
+          : "Not recorded"}
+      </Field>
       {job.error ? (
         <Field label="Error">
           <Text size="sm" c="red">
@@ -589,74 +640,141 @@ function WorkflowActivity({
   loaded,
   error,
   detail,
+  selectedWorkflowId,
+  workflows,
   selectedJobId,
   onSelectJob,
+  asideOpen,
+  onAsideOpen,
+  now,
 }: {
   loaded: boolean;
   error: string | null;
   detail: WorkflowDetail | null;
+  selectedWorkflowId: string | null;
+  workflows: WorkflowActivityItem[];
   selectedJobId: string | null;
   onSelectJob: (id: string | null) => void;
+  asideOpen: boolean;
+  onAsideOpen: (open: boolean) => void;
+  now: number;
 }) {
-  const job = detail?.jobs.find((item) => item.id === selectedJobId) ?? null;
+  const selectedJob = detail?.jobs.find((item) => item.id === selectedJobId) ?? null;
+  const ownerText = detail ? ownerLine(detail.workflow) : "";
   return (
-    <Box className={detail ? "intx-page intx-page--interface" : "intx-page intx-page--empty"}>
+    <Box className={selectedWorkflowId ? "intx-page intx-page--interface" : "intx-page intx-page--empty"}>
       {error ? (
         <Alert color="red" title="Something went wrong" m="sm">
           {error}
         </Alert>
       ) : null}
-      {!detail ? (
+      {!selectedWorkflowId ? (
         <EmptyBody
           picture="agent"
-          sentence={!loaded ? "Loading activity." : "A workflow job shows up here after Test, a schedule, an API call, an agent, an app, or MCP."}
+          sentence={
+            !loaded
+              ? "Loading activity."
+              : "A workflow job shows up here after Test, a schedule, an API call, an agent, an app, or MCP."
+          }
         />
       ) : (
         <InterfaceWorkspace
+          asideOpen={asideOpen}
           aside={
-            <ScrollArea type="auto" offsetScrollbars p="sm">
-              {job ? (
-                <WorkflowJobDetails job={job} onBack={() => onSelectJob(null)} />
-              ) : (
-                <Stack gap="xs">
-                  <Text fw={600}>{detail.workflow.name}</Text>
-                  <Text size="xs" c="dimmed">
-                    {detail.workflow.ownerEmail}
-                  </Text>
+            <Tabs value="details" className="intx-interface-tabs">
+              <div className="intx-interface-aside-bar">
+                <Tabs.List>
+                  <Tabs.Tab value="details">Details</Tabs.Tab>
+                </Tabs.List>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="sm"
+                  aria-label={asideOpen ? "Close sidebar" : "Open sidebar"}
+                  aria-expanded={asideOpen}
+                  onClick={() => onAsideOpen(!asideOpen)}
+                >
+                  {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
+                </ActionIcon>
+              </div>
+              <Tabs.Panel value="details" className="intx-interface-tab">
+                <ScrollArea type="auto" offsetScrollbars p="sm">
+                  {detail && selectedJob ? (
+                    <WorkflowJobDetails
+                      job={selectedJob}
+                      name={detail.workflow.name}
+                      owner={ownerText}
+                      now={now}
+                    />
+                  ) : detail ? (
+                    <WorkflowSummary workflow={detail.workflow} jobs={detail.jobs} />
+                  ) : (
+                    <Center flex={1}>
+                      <Loader size="sm" />
+                    </Center>
+                  )}
+                </ScrollArea>
+              </Tabs.Panel>
+            </Tabs>
+          }
+        >
+          <Box className="intx-interface-stage intx-activity-stage">
+            <div className="intx-activity-head">
+              <Text fw={600}>
+                {detail?.workflow.name ?? workflows.find((item) => item.id === selectedWorkflowId)?.name}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {detail ? ownerText : "Loading jobs"}
+              </Text>
+            </div>
+            {!detail ? (
+              <Center flex={1}>
+                <Loader size="sm" />
+              </Center>
+            ) : (
+              <ScrollArea flex={1} type="auto" offsetScrollbars>
+                <Stack gap={2} className="intx-activity-runs">
                   {detail.jobs.map((item) => (
-                    <UnstyledButton key={item.id} onClick={() => onSelectJob(item.id)}>
-                      <Text size="sm">
-                        {statusLabel(item.status)} · {item.trigger} · {absoluteTime(item.createdAt)}
+                    <UnstyledButton
+                      key={item.id}
+                      className={`intx-activity-run${item.id === selectedJobId ? " intx-activity-run--active" : ""}`}
+                      aria-pressed={item.id === selectedJobId}
+                      onClick={() => {
+                        onSelectJob(item.id === selectedJobId ? null : item.id);
+                        onAsideOpen(true);
+                      }}
+                    >
+                      <Group justify="space-between" wrap="nowrap" gap="xs">
+                        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+                          <Badge size="xs" variant="light" color={statusColor(item.status)}>
+                            {statusLabel(item.status)}
+                          </Badge>
+                          <Badge size="xs" variant="outline" color="gray">
+                            {item.trigger}
+                          </Badge>
+                        </Group>
+                        <Text size="xs" c="dimmed" style={{ flex: "none" }}>
+                          {relativeTime(item.createdAt, now)}
+                        </Text>
+                      </Group>
+                      <Text size="xs" c="dimmed" truncate mt={4}>
+                        {jobInputPreview(item.input)}
                       </Text>
                     </UnstyledButton>
                   ))}
                   {detail.jobs.length === 0 ? (
-                    <Text size="sm" c="dimmed">
+                    <Text size="xs" c="dimmed" px="xs" py={6}>
                       No jobs in this list.
                     </Text>
                   ) : null}
-                </Stack>
-              )}
-            </ScrollArea>
-          }
-        >
-          <Box className="intx-interface-stage intx-activity-stage">
-            <ScrollArea type="auto" offsetScrollbars p="md">
-              <Stack gap="xs">
-                <Text fw={600}>{detail.workflow.name}</Text>
-                <Text size="sm" c="dimmed">
-                  {detail.jobs.length} jobs
-                </Text>
-                {detail.jobs.map((item) => (
-                  <UnstyledButton key={item.id} onClick={() => onSelectJob(item.id)}>
-                    <Text size="sm">
-                      {statusLabel(item.status)} · {item.trigger} · {absoluteTime(item.createdAt)}
-                      {item.error ? ` · ${item.error}` : ""}
+                  {detail.jobs.length === 50 ? (
+                    <Text size="xs" c="dimmed" px="xs" py={6}>
+                      The latest 50 jobs.
                     </Text>
-                  </UnstyledButton>
-                ))}
-              </Stack>
-            </ScrollArea>
+                  ) : null}
+                </Stack>
+              </ScrollArea>
+            )}
           </Box>
         </InterfaceWorkspace>
       )}
@@ -1263,23 +1381,38 @@ export function ActivitiesPage({
   useEffect(() => {
     if (kind !== "workflows" || !selectedWorkflowId) {
       setWorkflowDetail(null);
+      setSelectedJobId(null);
       return;
     }
+    setWorkflowDetail(null);
+    setSelectedJobId(null);
     let cancel = false;
     const workflowId = selectedWorkflowId;
     api<WorkflowDetail>(`/api/activities/workflows/${workflowId}${workflowOwner}`)
       .then((body) => {
-        if (!cancel) setWorkflowDetail(body);
+        if (cancel) return;
+        setWorkflowDetail(body);
+        setSelectedJobId((current) =>
+          current && body.jobs.some((job) => job.id === current) ? current : null,
+        );
       })
       .catch((err: unknown) => {
         if (cancel) return;
         setWorkflowDetail(null);
+        setSelectedJobId(null);
         if (messageOf(err) !== "Workflow not found.") setError(messageOf(err));
       });
     return () => {
       cancel = true;
     };
   }, [kind, selectedWorkflowId, workflowOwner]);
+
+  const workflowJobsRunning = workflowDetail?.jobs.some((job) => job.status === "running") ?? false;
+  useEffect(() => {
+    if (kind !== "workflows" || !workflowJobsRunning) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [kind, workflowJobsRunning]);
 
   const agents = catalog?.agents ?? [];
   const apps = appCatalog?.apps ?? [];
@@ -1413,8 +1546,10 @@ export function ActivitiesPage({
         else if (kind === "tools") {
           setSelectedToolKey(id);
           setSelectedToolRunId(null);
-        } else if (kind === "workflows") setSelectedWorkflowId(id);
-        else setSelectedAgentId(id);
+        } else if (kind === "workflows") {
+          setSelectedWorkflowId(id);
+          setSelectedJobId(null);
+        } else setSelectedAgentId(id);
         setSelectedRunId(null);
         setAsideOpen(true);
       }}
@@ -1426,8 +1561,13 @@ export function ActivitiesPage({
           loaded={listLoaded}
           error={error}
           detail={workflowDetail?.workflow.id === selectedWorkflowId ? workflowDetail : null}
+          selectedWorkflowId={selectedWorkflowId}
+          workflows={workflows}
           selectedJobId={selectedJobId}
           onSelectJob={setSelectedJobId}
+          asideOpen={asideOpen}
+          onAsideOpen={setAsideOpen}
+          now={now}
         />
       ) : kind === "tools" ? (
         <ToolActivity

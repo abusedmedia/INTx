@@ -35,7 +35,7 @@ import {
   type WorkflowTriggerName,
 } from "./store.ts";
 import { runWorkflowCall } from "./nested-call.ts";
-import { parseToolOutput } from "./tool-output.ts";
+import { parseToolOutput, toolResultError } from "./tool-output.ts";
 import { claimWorkflowSchedule, deliverWorkflowWebhook, listScheduledWorkflows } from "./triggers.ts";
 
 export const SYNC_WAIT_MS = 20_000;
@@ -205,6 +205,18 @@ export async function executeWorkflowStep(
             parentJobId: job.id,
           });
     const output = parseToolOutput(text);
+    const refused = toolResultError(output);
+    if (refused) {
+      if (!trackTopLevel) return { ok: false, error: refused, steps: running };
+      const steps = mark(running, step.id, {
+        status: "error",
+        input: args.arguments,
+        error: refused,
+        finishedAt: new Date().toISOString(),
+      });
+      await writeJobSteps(env, job.id, steps);
+      return { ok: false, error: refused, steps };
+    }
     if (!trackTopLevel) return { ok: true, output, steps: running };
     const steps = mark(running, step.id, {
       status: "done",
@@ -291,7 +303,10 @@ export async function previewWorkflowStep(
           personId: userId,
           trigger: "test",
         });
-    return { input: args.arguments, output: parseToolOutput(text) };
+    const output = parseToolOutput(text);
+    const refused = toolResultError(output);
+    if (refused) return { error: refused };
+    return { input: args.arguments, output };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The step failed.";
     return { error: message.slice(0, 500) };

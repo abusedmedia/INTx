@@ -68,21 +68,15 @@ test("editing follows each section a person belongs to", () => {
     editableSections(false, [
       { section: "activities", editing: true },
       { section: "models", editing: true },
-      { section: "settings", editing: true },
     ]),
-    ["settings"],
+    [],
   );
 });
 
-test("group editing skips Models and Activities and follows Settings when open", () => {
-  assert.deepEqual(normalizeGroupEditing(["apps", "activities", "settings"], ["apps", "activities"]), [
-    "apps",
-    "settings",
-  ]);
+test("group editing skips Models and Activities", () => {
+  assert.deepEqual(normalizeGroupEditing(["apps", "activities"], ["apps", "activities"]), ["apps"]);
   assert.deepEqual(normalizeGroupEditing(["activities"], ["activities"]), []);
   assert.deepEqual(normalizeGroupEditing(["models"], ["models"]), []);
-  assert.deepEqual(normalizeGroupEditing(["settings"], []), ["settings"]);
-  assert.deepEqual(normalizeGroupEditing(["apps"], ["apps", "settings"]), ["apps"]);
 });
 
 test("editing is the change to an item in one section", () => {
@@ -138,7 +132,9 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("DELETE", "/api/activities/abc"), null);
   assert.equal(editSection("PUT", "/api/admin/settings"), "settings");
   assert.equal(editSection("POST", "/api/admin/groups"), "settings");
+  assert.equal(editSection("POST", "/api/admin/promote"), "settings");
   assert.equal(editSection("GET", "/api/admin/groups"), null);
+  assert.equal(editSection("GET", "/api/admin/promote"), null);
   assert.equal(editSection("GET", "/api/session"), null);
 });
 
@@ -172,6 +168,8 @@ test("a request maps to the section it opens", () => {
   assert.equal(sectionForPath("GET", "/api/activities"), "activities");
   assert.equal(sectionForPath("GET", "/api/activities/abc"), "activities");
   assert.equal(sectionForPath("GET", "/api/admin/groups"), "settings");
+  assert.equal(sectionForPath("GET", "/api/admin/promote"), "settings");
+  assert.equal(sectionForPath("POST", "/api/admin/promote"), "settings");
   assert.equal(sectionForPath("GET", "/api/session"), null);
   assert.equal(sectionForPath("GET", "/api/me/sidebar-order/apps"), "apps");
   assert.equal(sectionForPath("PUT", "/api/me/sidebar-order/agents"), "agents");

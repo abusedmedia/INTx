@@ -7,6 +7,8 @@ import { PublicApp } from "./apps/PublicApp";
 import { EXTENSION_SESSION, isExtensionContext, readAppLocation } from "./extension-context";
 import { applyPermalink, permalinkId } from "./permalink";
 import { readAppSections, type AppSection } from "./sections";
+import { readSettingsEditing, readSettingsPages } from "./settings/session-settings";
+import type { GrantableSettingsPageId, SettingsPageId } from "../worker/access/settings-pages";
 import { isPublicAppPath } from "../worker/apps/public-app";
 import { SettingsPage } from "./settings/SettingsPage";
 import { IntxShell } from "./shell/IntxShell";
@@ -21,6 +23,8 @@ type Session = {
   admin: boolean;
   sections: AppSection[];
   editing: AppSection[];
+  settingsPages: SettingsPageId[];
+  settingsEditing: GrantableSettingsPageId[];
   workerLoaders: boolean;
 };
 
@@ -94,6 +98,8 @@ export function App() {
             admin?: boolean;
             sections?: unknown;
             editing?: unknown;
+            settingsPages?: unknown;
+            settingsEditing?: unknown;
             workerLoaders?: unknown;
           };
           const admin = Boolean(body.admin);
@@ -102,6 +108,8 @@ export function App() {
             admin,
             sections: readAppSections(admin, body.sections),
             editing: readAppSections(admin, body.editing),
+            settingsPages: readSettingsPages(admin, body.settingsPages),
+            settingsEditing: readSettingsEditing(admin, body.settingsEditing),
             workerLoaders: body.workerLoaders === true,
           });
         })
@@ -232,7 +240,8 @@ export function App() {
               user={session.user}
               admin={session.admin}
               sections={session.sections}
-              editing={session.editing.includes("settings")}
+              settingsPages={session.settingsPages}
+              settingsEditing={session.settingsEditing}
             />,
           )
         : null}

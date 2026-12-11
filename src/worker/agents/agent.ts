@@ -26,7 +26,9 @@ import { parseAgentObjectName } from "./agent-name";
 import {
   applyMissingSchema,
   ownedCreateStatements,
+  planOwnedSchema,
   readOwnedSchema,
+  readOwnedSchemaRows,
   readOwnedTables,
   runOwnedQuery,
   runOwnedReturning,
@@ -40,6 +42,13 @@ import { adoptLegacyChat } from "../chat/chat-store";
 import { cutAtUserMessage } from "../chat/edit-message.ts";
 import { openTurn, recordTurnInput, saveTurnResult, type TurnRequest, type TurnStart } from "./agent-turn";
 import { isCron } from "../triggers/cron";
+
+function schemaName(statement: string): string {
+  const match = statement.match(
+    /^\s*create\s+(?:unique\s+)?(?:table|index|trigger)\s+(?:if\s+not\s+exists\s+)?(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w]*))/i,
+  );
+  return match?.[1] || match?.[2] || match?.[3] || match?.[4] || "";
+}
 
 function skipSharedHistory(name: string, sql: StoreSql): void {
   const parsed = parseAgentObjectName(name);
@@ -250,6 +259,16 @@ export class PlatformAgent extends Agent<Env, AgentState> {
 
   async applyMissingSchema(statements: string[]): Promise<void> {
     applyMissingSchema(this.ctx.storage.sql, statements);
+  }
+
+  /** Adds missing custom tables. A different shape is left as it is. Chat and rows stay. */
+  async promoteOwnedSchema(statements: string[]): Promise<{ created: string[]; mismatched: string[] }> {
+    const plan = planOwnedSchema(readOwnedSchemaRows(this.ctx.storage.sql), statements);
+    applyMissingSchema(this.ctx.storage.sql, plan.create);
+    return {
+      created: plan.create.map((statement) => schemaName(statement)).filter((name) => name.length > 0),
+      mismatched: plan.mismatch,
+    };
   }
 
   async readStoreTables(): Promise<OwnedTable[]> {

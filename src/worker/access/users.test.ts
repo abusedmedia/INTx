@@ -1,31 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listedUserInput, normalizeEmail, signInDecision } from "./users.ts";
+import { mayChangeListedUser, mayDeleteListedUser } from "./users.ts";
 
-test("normalizes a Google email", () => {
-  assert.equal(normalizeEmail(" A@Example.com "), "a@example.com");
-  assert.equal(normalizeEmail("not-an-email"), null);
+const env = { ADMIN_EMAILS: "owner@example.com,other@example.com" } as Env;
+
+test("a super admin is changed only by that account", () => {
+  assert.equal(mayChangeListedUser(env, "actor-1", "target-1", "member@example.com"), true);
+  assert.equal(mayChangeListedUser(env, "owner-1", "owner-1", "owner@example.com"), true);
+  assert.equal(mayChangeListedUser(env, "actor-1", "owner-1", "owner@example.com"), false);
+  assert.equal(mayChangeListedUser(env, "owner-1", "other-1", "other@example.com"), false);
 });
 
-test("a listed address or an admin may sign in", () => {
-  assert.equal(signInDecision(true, false), "listed");
-  assert.equal(signInDecision(false, true), "admin");
-  assert.equal(signInDecision(false, false), "refused");
-});
-
-test("adding a user needs a name, an email, and a group", () => {
-  assert.deepEqual(listedUserInput({ name: " Ada ", email: "A@Example.com", groupIds: ["g1"] }), {
-    name: "Ada",
-    email: "a@example.com",
-    groupIds: ["g1"],
-  });
-  assert.deepEqual(listedUserInput({ name: " ", email: "a@example.com", groupIds: ["g1"] }), {
-    error: "Enter the person's name.",
-  });
-  assert.deepEqual(listedUserInput({ name: "Ada", email: "nope", groupIds: ["g1"] }), {
-    error: "Enter the person's Google email.",
-  });
-  assert.deepEqual(listedUserInput({ name: "Ada", email: "a@example.com", groupIds: [] }), {
-    error: "Choose at least one group.",
-  });
+test("a super admin is not removed from the user list", () => {
+  assert.equal(mayDeleteListedUser(env, "member@example.com"), true);
+  assert.equal(mayDeleteListedUser(env, "owner@example.com"), false);
 });

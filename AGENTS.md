@@ -96,7 +96,7 @@ A tool is instantiable or private. **New tool** offers twelve instantiable kinds
 
 **INTx Bridge** picks one surface: Current User, Agents, Apps, Tools, Agent Activity, App Activity, Tool Activity, App Source, or Send Email.
 
-- Current User: signed-in id, email, name, admin flag, createdAt, lastLoginAt, lastAccessAt, groups, open sections, and sections they may edit.
+- Current User: signed-in id, email, name, admin flag, createdAt, lastLoginAt, lastAccessAt, groups, open sections, sections they may edit, open settings pages, and settings pages they may edit.
 - Agents: agents that person can open. Apps: those apps with folder, starred, public, and input model. Tools: enabled instantiable tools on the deployment.
 - Agent / App / Tool Activity: the same usage history Activities shows, scoped to agents and apps that person owns, and to enabled tools. Agent Activity includes model, tokens, and cost when recorded. App Source: one app's component source plus provider, model, input model, and checked tools and agents. Those four need the Activities section.
 - Send Email: one message from `EMAIL_FROM` through the `EMAIL` binding. Workers Free: verified destination only. Workers Paid: any address (3,000/month included, then $0.35 per 1,000). Verified destinations stay free on either plan. Person comes from the call (app session, agent launcher, Test, or MCP grant), never from arguments. Send Email does not need a person.
@@ -144,9 +144,9 @@ A workflow is its own section: a linear list of steps over enabled tools, enable
 
 The owner can open the agent, and so can a member of a group that includes it. The chat follows that access. It has no share list of its own. Groups are records in INTx. Google Workspace is not read, and no directory scope is requested.
 
-- A group grants agents and apps, records tools, and grants widgets. Text cannot be turned off. It records which of Apps, Agents, Workflows, Tools, Models, Activities, and Settings members can open, and Editing for each. Models and Activities have no Editing.
-- Union of groups for open and edit. A person in no group opens no section. A new group includes Agents and Apps, with Editing on. An existing group keeps its sections and keeps Editing on for the sections it already opens.
-- An admin in `ADMIN_EMAILS` can open and edit every section. A direct request for a closed section is refused. While Editing is closed, New stays hidden and a direct edit is refused. On an agent, editing still stays with the owner. Membership is one or more groups per person.
+- A group grants agents and apps, records tools, and grants widgets. Text cannot be turned off. It records which of Apps, Agents, Workflows, Tools, Models, and Activities members can open, and Editing for each. Models and Activities have no Editing. Settings is open to every signed-in person. Profile is always there. A group also records which other settings pages (Users, Groups, Agents, Model, Cost) may open or edit. Promote stays admin-only.
+- Union of groups for open and edit. A person in no group opens no main section except Settings (Profile only). A new group includes Agents and Apps, with Editing on. An existing group keeps its sections and keeps Editing on for the sections it already opens.
+- An admin in `ADMIN_EMAILS` can open and edit every section and every settings page. A direct request for a closed section or settings page is refused. While Editing is closed, New stays hidden and a direct edit is refused. On an agent, editing still stays with the owner. Membership is one or more groups per person.
 - App Builder exposed in MCP starts off. When on, that group's people see App Builder tools on the external MCP server (apps, workflows they own, agents they own and those agents' database calls). An admin always has those tools.
 
 ### Agent owner UI and chat
@@ -187,10 +187,10 @@ Activities lists agent runs, app opens, tool calls, and workflow jobs. Tabs: Age
 
 ### Settings, models, and admins
 
-Settings → Users is the allowlist. An admin adds a name, a Google email, and one or more groups. No mail is sent. Any other Google account is refused after Google verifies it. An `ADMIN_EMAILS` address not yet on the list is added on first sign-in. Remove confirms, then deletes that account, sessions, memberships, and the agents, apps, and workflows it owns (chats and private databases). A personal chat on someone else's agent is deleted too. Messages in a shared chat stay. Tools and activity history stay. That email cannot sign in again until it is added, and that add creates a new account.
+Settings → Users is the allowlist. An admin adds a name, a Google email, and one or more groups. No mail is sent. Any other Google account is refused after Google verifies it. An `ADMIN_EMAILS` address not yet on the list is added on first sign-in. A super admin (`ADMIN_EMAILS`) changes only their own user entry (for example groups). No one removes a super admin from the list. Remove on anyone else confirms, then deletes that account, sessions, memberships, and the agents, apps, and workflows it owns (chats and private databases). A personal chat on someone else's agent is deleted too. Messages in a shared chat stay. Tools and activity history stay. That email cannot sign in again until it is added, and that add creates a new account.
 
-- Admins are Google accounts in `ADMIN_EMAILS` (signed-in email). An admin can open Apps, Agents, Tools, Workflows, Models, Activities, and Settings. Settings lists Users, Groups (closed until opened), Agents, and Model. It edits provider model lists, the app/tools model, the prompt and model a new agent starts with, groups, and the allowlist. Accent, live dictation, company name, and company logo stay in Wrangler vars. A group can open Settings, Tools, Models, or Activities for someone who is not an admin.
-- D1 holds people, groups, memberships, group app and widget grants, app and agent database-call grants, apps, app versions, crafted tools and their messages, tool instances, sidebar order, workflows and their messages, triggers, and jobs, agent and app workflow grants, MCP clients, authorization codes, MCP grants, and MCP server sign-ins. The Agent object holds the schedule and the current run.
+- Admins are Google accounts in `ADMIN_EMAILS` (signed-in email). An admin can open Apps, Agents, Tools, Workflows, Models, Activities, and Settings. Settings lists Profile first, then Users, Groups (closed until opened), Agents, Model, Cost, and Promote. It edits provider model lists, the app/tools model, the prompt and model a new agent starts with, groups, and the allowlist when a group grants that page. Accent, live dictation, company name, and company logo stay in Wrangler vars. A group can open Tools, Models, or Activities, and individual settings pages, for someone who is not an admin.
+- D1 holds people, groups, memberships, group settings pages, group app and widget grants, app and agent database-call grants, apps, app versions, crafted tools and their messages, tool instances, sidebar order, workflows and their messages, triggers, and jobs, agent and app workflow grants, MCP clients, authorization codes, MCP grants, and MCP server sign-ins. The Agent object holds the schedule and the current run.
 - Chat uses the model saved on the agent. Settings lists the models each ready provider offers. Settings → Agents saves the prompt and model a new agent starts with. Until a prompt is saved: "You are a helpful assistant. Answer clearly and concisely." Until a model is saved there: the app/tools model, then the first Cloudflare model. An empty Cloudflare list uses `AI_MODEL`.
 - Cloudflare Workers AI needs no API key. OpenAI and Anthropic need `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` and at least one listed model. Those keys stay out of D1, Settings, the client, and the model.
 
@@ -236,6 +236,8 @@ Agents, Apps, Tools, and Workflows list by created time, oldest first. An archiv
 
 The owner of an app, an agent, or a workflow can export one JSON file (that item plus the agents and workflows it uses). Import creates new items owned by the importer. Chat, triggers, tokens, tool secrets, and table rows stay out. Custom tables are created empty from their CREATE statements; database calls are saved. A tool is named by its plugin and its name; Import uses it only when exactly one enabled tool on this deployment matches. A miss or two matches is a warning, and that grant or workflow step is left off. A model not offered here becomes the default for a new agent or app. Editing must be on for each section in the file. Import does not change groups.
 
+Promotion is a separate file for moving a deployment's configuration onto another one. An admin downloads it from Settings. Apply upserts agents, apps, workflows, and tools by id and does not delete items that are only on the target. Owner is remapped by email onto a user who already exists. Chat, rows, groups, OAuth tokens, API tokens, and Worker secret values are not in the file. Missing custom tables are created empty on that agent's object. An existing table with a different CREATE is left alone. Do not delete the agent object to replace it.
+
 ### Later paths
 
 A Google account per agent, a platform service account, and domain-wide delegation stay optional later paths.
@@ -268,6 +270,7 @@ src/worker/      Hono API, Google OAuth, PlatformAgent, TurnWorkflow
   activities/    Agent runs
   workflows/     Workflow jobs and the build chat
   import/        Export and import of apps, agents, and workflows
+  promote/       Promotion of configuration between deployments
   triggers/      Schedule, API, and MCP triggers
   settings/      System settings
 src/tools/       Tool plugins, one folder each

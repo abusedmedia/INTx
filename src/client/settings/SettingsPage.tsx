@@ -12,7 +12,7 @@ import {
   Textarea,
   TextInput,
 } from "@mantine/core";
-import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import {
   LLM_PROVIDERS,
@@ -34,10 +34,15 @@ import {
 import { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "../../worker/agents/agents-defaults";
 import { api, messageOf } from "../api";
 import type { AppSection } from "../sections";
+import { readAppLocation } from "../extension-context";
 import { IntxShell, type SettingsNavId } from "../shell/IntxShell";
+import type { GrantableSettingsPageId, SettingsPageId } from "../../worker/access/settings-pages";
 import { GroupEditor, type GroupRecord } from "./GroupsAdmin";
 import { UsersPanel } from "./UsersAdmin";
 import { CostAdmin } from "./CostAdmin";
+import { PromotePanel } from "./PromotePanel";
+import { ProfilePanel } from "./ProfilePanel";
+import { readSettingsNavParam } from "./session-settings";
 
 type User = { id: string; email: string; name: string };
 type ModelRow = {
@@ -194,16 +199,36 @@ function ModelAllowList({
   );
 }
 
+function navCanEdit(
+  nav: SettingsNavId,
+  admin: boolean,
+  settingsEditing: readonly GrantableSettingsPageId[],
+): boolean {
+  if (nav === "profile") return false;
+  if (nav === "promote") return admin;
+  return settingsEditing.includes(nav);
+}
+
+function firstNav(pages: readonly SettingsPageId[], admin: boolean): SettingsNavId {
+  const fromUrl = readSettingsNavParam(readAppLocation().search);
+  if (fromUrl === "profile") return "profile";
+  if (fromUrl === "promote" && admin) return "promote";
+  if (fromUrl && pages.includes(fromUrl)) return fromUrl;
+  return "profile";
+}
+
 export function SettingsPage({
   user,
   admin,
   sections,
-  editing,
+  settingsPages,
+  settingsEditing,
 }: {
   user: User;
   admin: boolean;
   sections: AppSection[];
-  editing: boolean;
+  settingsPages: SettingsPageId[];
+  settingsEditing: GrantableSettingsPageId[];
 }) {
   const [admins, setAdmins] = useState<string[]>([]);
   const [llmProviderId, setLlmProviderId] = useState<LlmProviderId>("cloudflare");
@@ -226,12 +251,15 @@ export function SettingsPage({
   const [agentsSaved, setAgentsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [nav, setNav] = useState<SettingsNavId>("users");
+  const [nav, setNav] = useState<SettingsNavId>(() => firstNav(settingsPages, admin));
+  const pageEditing = navCanEdit(nav, admin, settingsEditing);
+  const displayName = user.name?.trim() || user.email;
   const [groups, setGroups] = useState<GroupRecord[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (nav !== "model" && nav !== "agents") return;
     api<{
       admins: string[];
       llm: {
@@ -259,7 +287,7 @@ export function SettingsPage({
         setLlmReady(true);
       })
       .catch((err: unknown) => setSettingsError(messageOf(err)));
-  }, []);
+  }, [nav]);
 
   function loadGroups() {
     return api<{ groups: GroupRecord[] }>("/api/admin/groups").then((body) => {
@@ -269,10 +297,14 @@ export function SettingsPage({
   }
 
   useEffect(() => {
+    if (!settingsPages.includes("groups")) {
+      setLoadingGroups(false);
+      return;
+    }
     loadGroups()
       .catch((err: unknown) => setSettingsError(messageOf(err)))
       .finally(() => setLoadingGroups(false));
-  }, []);
+  }, [settingsPages]);
 
   function selectNav(id: SettingsNavId) {
     setNav(id);
@@ -289,19 +321,6 @@ export function SettingsPage({
       setGroups((current) => [...current, body.group].sort((a, b) => a.name.localeCompare(b.name)));
       setSelectedGroupId(body.group.id);
       setNav("groups");
-    } catch (err) {
-      setSettingsError(messageOf(err));
-    }
-  }
-
-  async function onDeleteGroup(id: string, event: MouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    setSettingsError(null);
-    try {
-      await api(`/api/admin/groups/${id}`, { method: "DELETE" });
-      setGroups((current) => current.filter((group) => group.id !== id));
-      if (selectedGroupId === id) setSelectedGroupId(null);
     } catch (err) {
       setSettingsError(messageOf(err));
     }
@@ -434,30 +453,30 @@ export function SettingsPage({
         setSelectedGroupId(id);
       }}
       onNewGroup={() => void onNewGroup()}
-      onDeleteGroup={(id, event) => void onDeleteGroup(id, event)}
-      editing={editing}
+      settingsPages={settingsPages}
+      settingsEditing={settingsEditing}
     >
-      <Box
-        className={nav === "groups" && !selectedGroupId ? "intx-page intx-page--empty" : "intx-page"}
-        style={editing ? undefined : { pointerEvents: "none" }}
-      >
+      <Box className={nav === "groups" && !selectedGroupId ? "intx-page intx-page--empty" : "intx-page"}>
           {settingsError ? (
             <Alert color="red" title="Something went wrong" m="sm">
               {settingsError}
             </Alert>
           ) : null}
-          {!editing ? (
+          {nav !== "profile" && !pageEditing ? (
             <Alert color="gray" m="sm">
-              Editing is closed for Settings.
+              Editing is closed for this settings page.
             </Alert>
           ) : null}
           {nav === "groups" && !selectedGroupId ? (
             <Center className="intx-empty-body">
-              <Text c="dimmed">{editing ? "Select a group, or create one." : "Select a group."}</Text>
+              <Text c="dimmed">
+                {pageEditing ? "Select a group, or create one." : "Select a group."}
+              </Text>
             </Center>
           ) : (
           <Stack gap="lg">
           <Paper p={{ base: "md", sm: "xl" }} withBorder radius="md" maw={720}>
+            {nav === "profile" ? <ProfilePanel displayName={displayName} /> : null}
             {nav === "groups" && selectedGroupId ? (
               <GroupEditor
                 key={selectedGroupId}
@@ -471,6 +490,7 @@ export function SettingsPage({
             ) : null}
             {nav === "users" ? <UsersPanel selfId={user.id} /> : null}
             {nav === "cost" ? <CostAdmin /> : null}
+            {nav === "promote" && admin ? <PromotePanel /> : null}
             {nav === "agents" ? (
               <Stack gap="md">
                 <Text c="dimmed" size="sm">
@@ -485,7 +505,7 @@ export function SettingsPage({
                     setAgentPrompt(event.currentTarget.value);
                     setAgentsSaved(false);
                   }}
-                  disabled={!llmReady || savingAgents}
+                  disabled={!pageEditing || !llmReady || savingAgents}
                   maxLength={MAX_AGENT_INSTRUCTIONS}
                   minRows={6}
                   autosize
@@ -502,7 +522,7 @@ export function SettingsPage({
                     })}
                     value={agentSelectValue}
                     allowDeselect={false}
-                    disabled={!llmReady || savingAgents}
+                    disabled={!pageEditing || !llmReady || savingAgents}
                     searchable={interfaceOffers.length > 8}
                     onChange={(value) => {
                       setAgentModelValue(value);
@@ -527,7 +547,11 @@ export function SettingsPage({
                   </Alert>
                 ) : null}
                 {agentsSaved ? <Alert color="green">Saved.</Alert> : null}
-                <Button disabled={!llmReady || savingAgents} loading={savingAgents} onClick={() => void onSaveAgents()}>
+                <Button
+                  disabled={!pageEditing || !llmReady || savingAgents}
+                  loading={savingAgents}
+                  onClick={() => void onSaveAgents()}
+                >
                   Save
                 </Button>
               </Stack>
@@ -556,7 +580,7 @@ export function SettingsPage({
                         }))}
                         value={llmProviderId}
                         allowDeselect={false}
-                        disabled={!llmReady}
+                        disabled={!pageEditing || !llmReady}
                         onChange={onLlmProviderChange}
                       />
                       <ModelAllowList
@@ -571,7 +595,7 @@ export function SettingsPage({
                             ? `Leave this list empty to offer ${cloudflareDefault || "the deployment model"} to every agent. Optional input and output USD rates per 1M tokens price agent runs.`
                             : `These models are offered while ${llmProviderSecret(llmProviderId)} is set. Optional input and output USD rates per 1M tokens price agent runs.`
                         }
-                        disabled={!llmReady}
+                        disabled={!pageEditing || !llmReady}
                         onChange={(next) => {
                           setModelDrafts((current) => ({ ...current, [llmProviderId]: next }));
                           setSaved(false);
@@ -594,7 +618,7 @@ export function SettingsPage({
                         </Alert>
                       ) : null}
                       {saved ? <Alert color="green">Saved.</Alert> : null}
-                      <Button type="submit" disabled={!llmReady}>
+                      <Button type="submit" disabled={!pageEditing || !llmReady}>
                         Save
                       </Button>
                     </Stack>
@@ -611,7 +635,7 @@ export function SettingsPage({
                       })}
                       value={interfaceValue}
                       allowDeselect={false}
-                      disabled={!llmReady || savingInterfaceModel}
+                      disabled={!pageEditing || !llmReady || savingInterfaceModel}
                       searchable={interfaceOffers.length > 8}
                       onChange={(value) => void onInterfaceModel(value)}
                     />
