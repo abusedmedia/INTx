@@ -42,10 +42,13 @@ export async function listAgentCallableChoices(
   ]);
   const plainIds = selection.configured ? selection.ids.filter((id) => id !== agentId) : [];
   const plain = new Set(plainIds);
-  const others = agents.filter((agent) => agent.id !== agentId);
   const grantIds = selection.configured
     ? [...new Set([...plainIds, ...dbCalleeIds.filter((id) => id !== agentId)])]
     : [];
+  const visible = new Set(grantIds);
+  const others = agents.filter(
+    (agent) => agent.id !== agentId && (!agent.archived || visible.has(agent.id) || plain.has(agent.id)),
+  );
   const [dbCalls, granted] = await Promise.all([
     Promise.all(others.map((agent) => readAgentDbCalls(env, agent.id))),
     selection.configured
@@ -75,7 +78,9 @@ export async function saveAgentCallableChoices(
   grants: AgentGrantInput[],
 ): Promise<AgentCallableChoice[]> {
   const agents = await listAgentsForUser(env, ownerId);
-  const allowed = new Set(agents.filter((agent) => agent.id !== agentId).map((agent) => agent.id));
+  const allowed = new Set(
+    agents.filter((agent) => agent.id !== agentId && !agent.archived).map((agent) => agent.id),
+  );
   const chosen: AgentGrantInput[] = [];
   for (const grant of grants) {
     if (!allowed.has(grant.id) || chosen.some((item) => item.id === grant.id)) continue;

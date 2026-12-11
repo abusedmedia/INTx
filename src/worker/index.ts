@@ -190,7 +190,13 @@ app.get("/api/llm", async (c) => {
 app.get("/api/agents", async (c) => {
   const user = c.get("user");
   const agents = await listAgentsForUser(c.env, user.id);
-  return c.json({ agents: agents.map((agent) => toAgentView(agent)) });
+  return c.json({
+    agents: agents.map((agent) => ({
+      ...toAgentView(agent),
+      role: agent.role,
+      triggers: agent.triggers,
+    })),
+  });
 });
 
 app.get("/api/agents/defaults", async (c) => {
@@ -280,15 +286,17 @@ app.patch("/api/agents/:agentId", async (c) => {
     model?: string;
     folder?: unknown;
     starred?: unknown;
+    archived?: unknown;
     sharing?: unknown;
   }>();
   const hasName = body.name !== undefined;
   const hasInstructions = body.instructions !== undefined;
   const hasModel = body.model !== undefined || body.provider !== undefined;
   const hasPlacement = body.folder !== undefined || body.starred !== undefined;
+  const hasArchived = body.archived !== undefined;
   const hasSharing = body.sharing !== undefined;
-  if (!hasName && !hasInstructions && !hasModel && !hasPlacement && !hasSharing) {
-    return c.json({ error: "Send a name, instructions, a model, a folder, preferred, and/or sharing." }, 400);
+  if (!hasName && !hasInstructions && !hasModel && !hasPlacement && !hasArchived && !hasSharing) {
+    return c.json({ error: "Send a name, instructions, a model, a folder, preferred, archived, and/or sharing." }, 400);
   }
 
   const patch: {
@@ -298,6 +306,7 @@ app.patch("/api/agents/:agentId", async (c) => {
     model?: string;
     folder?: unknown;
     starred?: unknown;
+    archived?: boolean;
     sharing?: "shared" | "personal";
   } = {};
   if (hasName) {
@@ -341,6 +350,12 @@ app.patch("/api/agents/:agentId", async (c) => {
   }
   if (body.folder !== undefined) patch.folder = body.folder;
   if (body.starred !== undefined) patch.starred = body.starred;
+  if (hasArchived) {
+    if (typeof body.archived !== "boolean") {
+      return c.json({ error: "Archived is on or off." }, 400);
+    }
+    patch.archived = body.archived;
+  }
   if (hasSharing) {
     if (body.sharing !== "shared" && body.sharing !== "personal") {
       return c.json({ error: "Choose shared or personal." }, 400);

@@ -150,7 +150,7 @@ The owner can open the agent, and so can a member of a group that includes it. T
 
 ### Agent owner UI and chat
 
-Owner sidebar: Settings (name, preferred or folder, instructions, model, sharing, delete), Tools, Agents, Workflows, Triggers, Database.
+Owner sidebar: Settings (name, preferred or folder, archived, instructions, model, sharing, delete), Tools, Agents, Workflows, Triggers, Database.
 
 - Schedule: five-field cron in UTC and optional input. Test starts a run the same way. Empty input is sent as "Scheduled run." Input and reply are added to the chat.
 - New agent: modal for name and instructions. Dictate appends speech. Assist uses the app/tools model in a short chat; when it returns instructions, they replace the draft. `POST /api/agents` accepts name and instructions. `POST /api/agents/prompt-assist` returns reply and optional instructions. Settings instructions use the same dictation and Assist panel.
@@ -203,7 +203,7 @@ An app is a page generated for its owner. New app: default name, empty page, and
 - When Build needs a choice: selection widget (at most 5 options; checkbox if `multiple`, else radio) or select widget (more than 5; dropdown). The chosen label is the next message. The page can render `intx.Selection` or `intx.Select` with that same model; `onChange` receives the chosen values.
 - A turn that changes the page or input model commits a version (same as Save from Source). The compiled page stays on the current version and is rebuilt when an older version is opened. History lists versions; opening one shows that page and the chat up to the next change. A new message or Save from an older version removes later versions. An edit also removes later versions.
 - Sandboxed frame: no parent origin. Preview shows it. Select on preview includes that part's source in the next Build message. The same frame can appear in agent chat. Runtime is a separate asset of React, Mantine, Mantine dates, and ECharts, not the app bundle. No network from the frame.
-- Sidebar: Build, Tools, Agents, Workflows, Settings. History is a link at the bottom of Build. Settings: rename, preferred or folder, input model, publish, delete.
+- Sidebar: Build, Tools, Agents, Workflows, Settings. History is a link at the bottom of Build. Settings: rename, preferred or folder, archived, input model, publish, delete.
 - Editing locked starts off. When on: Build hidden, Tools and Agents frozen, Source cannot be saved, MCP `app_save` / `app_bind` / `app_data` refuse that app.
 - Public starts off. On: a `/pub/` page with an id that is not the app id; anyone with the link, no sign-in, no input. Tools and agents on that page run for the visit; a save that needs the signed-in person does not. Off removes the id. On again creates a new id.
 - Tools and Agents list every enabled tool and every agent this person can open. Tools start unchecked. Each agent folds to Plain language (`intx.callAgent`) and each enabled database call (`intx.callAgentDb`). A call from the frame is a message to the page; INTx runs one checked tool, one turn of one checked agent, or one granted database call with the signed-in session. Opening those sections, or a group grant of that tool or agent, is not required. An agent turn still uses the tools selected on that agent. `intx.callAgent` sends a string. `intx.callAgentDb` sends agent id, call name, and input, and returns the output, with no model turn.
@@ -225,7 +225,7 @@ External clients connect to `/mcp`. INTx is the OAuth 2.1 authorization server. 
 
 ### Sidebars and home
 
-Agents, Apps, Tools, and Workflows list by created time, oldest first. On Apps, Agents, and Tools, Arrange pins items and folders into `sidebar_order` for that person. Pinned rows stay at the top; a pinned folder moves as one row. Tool type groups are not pinned. Unpinned rows keep the automatic order. A name filter turns Arrange off.
+Agents, Apps, Tools, and Workflows list by created time, oldest first. An archived agent, app, or workflow stays out of that section sidebar until the person turns on Show archived. The owner marks an item archived in Settings. Archiving an agent or a workflow that has triggers on asks for confirmation, then turns Schedule, API, Webhook, and MCP off. On Apps, Agents, and Tools, Arrange pins items and folders into `sidebar_order` for that person. Pinned rows stay at the top; a pinned folder moves as one row. Tool type groups are not pinned. Unpinned rows keep the automatic order. A name filter turns Arrange off.
 
 - Preferred items sit between the filter and the rest of the list, outside every folder, with a star. Settings on an agent, an app, or a tool can mark it preferred or put it in a named folder (existing or new). Preferred and folder are alternatives: starring clears the folder, and a folder clears the star. Named folders come next, then remaining items.
 - Remaining tools group by type when that type has at least one: Code, APIs, Postgres, MCPs, Dropbox, Trello, HubSpot, Google Drive, Google Sheets, Google Docs, Bridges. An agent shows an icon for each trigger that is on: Schedule, API, Webhook, MCP.

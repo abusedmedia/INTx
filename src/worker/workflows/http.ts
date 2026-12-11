@@ -100,6 +100,10 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
       return c.json({ error: "Enabled must be on or off." }, 400);
     }
+    const archived = body.archived === undefined ? undefined : body.archived === true;
+    if (body.archived !== undefined && typeof body.archived !== "boolean") {
+      return c.json({ error: "Archived is on or off." }, 400);
+    }
     if (body.testInput !== undefined) {
       const invalid = workflowTestInputError(body.testInput);
       if (invalid) return c.json({ error: invalid }, 400);
@@ -112,7 +116,8 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
       body.outputMap !== undefined ||
       body.enabled !== undefined ||
       body.folder !== undefined ||
-      body.starred !== undefined;
+      body.starred !== undefined ||
+      body.archived !== undefined;
     if (!definitionFields && typeof body.testInput === "string") {
       const savedTest = await saveWorkflowTestInput(c.env, user.id, current.id, body.testInput);
       if (!savedTest) return c.json({ error: "Workflow not found." }, 404);
@@ -123,6 +128,7 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
       ...(enabled !== undefined ? { enabled } : {}),
       ...(body.folder !== undefined ? { folder: body.folder } : {}),
       ...(body.starred !== undefined ? { starred: body.starred } : {}),
+      ...(archived !== undefined ? { archived } : {}),
     });
     if (!saved) return c.json({ error: "Workflow not found." }, 404);
     if ("error" in saved) return c.json({ error: saved.error }, 400);
@@ -358,6 +364,7 @@ function workflowView(workflow: WorkflowRecord) {
     enabled: workflow.enabled,
     folder: workflow.folder,
     starred: workflow.starred,
+    archived: workflow.archived,
     testInput: workflow.testInput,
     createdAt: workflow.createdAt,
     updatedAt: workflow.updatedAt,

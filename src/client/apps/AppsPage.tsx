@@ -38,6 +38,7 @@ type AppSummary = {
   updatedAt: string;
   folder?: string;
   starred?: boolean;
+  archived?: boolean;
   role: "owner" | "member";
 };
 
@@ -408,6 +409,20 @@ export function AppsPage({
     });
   }
 
+  async function onArchived(id: string, archived: boolean) {
+    const body = await api<{ app: AppRecord }>(`/api/apps/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ archived }),
+    });
+    const saved = body.app;
+    setApps((current) => current.map((item) => (item.id === id ? { ...item, archived: saved.archived === true } : item)));
+    setRecordsById((current) => {
+      const row = current[id];
+      if (!row) return current;
+      return { ...current, [id]: { ...row, archived: saved.archived === true } };
+    });
+  }
+
   async function onPlacement(id: string, placement: SidebarPlacementValue) {
     const body = await api<{ app: AppRecord }>(`/api/apps/${id}`, {
       method: "PATCH",
@@ -416,7 +431,9 @@ export function AppsPage({
     const saved = body.app;
     setApps((current) =>
       current.map((item) =>
-        item.id === id ? { ...item, folder: saved.folder ?? "", starred: saved.starred === true } : item,
+        item.id === id
+          ? { ...item, folder: saved.folder ?? "", starred: saved.starred === true, archived: saved.archived === true }
+          : item,
       ),
     );
     setRecordsById((current) => {
@@ -803,9 +820,14 @@ export function AppsPage({
                     apps.find((item) => item.id === selectedId)?.starred ??
                     false
                   }
+                  archived={
+                    record?.archived ??
+                    apps.find((item) => item.id === selectedId)?.archived === true
+                  }
                   folders={sidebarFolderNames(apps)}
                   onSave={(name) => onRename(selectedId, name)}
                   onPlacement={(placement) => onPlacement(selectedId, placement)}
+                  onArchived={(value) => onArchived(selectedId, value)}
                   onPublic={(enabled) => onPublic(selectedId, enabled)}
                   onEditingLocked={(locked) => onEditingLocked(selectedId, locked)}
                   onDelete={() => onDelete(selectedId)}

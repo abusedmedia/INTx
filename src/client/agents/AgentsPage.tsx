@@ -44,6 +44,7 @@ type Agent = {
   created_at: string;
   folder?: string;
   starred?: boolean;
+  archived?: boolean;
   sharing?: "shared" | "personal";
   role: "owner" | "member";
   triggers?: AgentTriggerFlags;
@@ -260,6 +261,7 @@ function AgentWorkspace({
   onLoadDocument,
   onSave,
   onPlacement,
+  onArchived,
   folders,
   onDelete,
   onTriggers,
@@ -290,6 +292,7 @@ function AgentWorkspace({
   }>;
   onSave: (patch: AgentSettingsPatch) => Promise<void>;
   onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
+  onArchived: (archived: boolean) => Promise<void>;
   folders: readonly string[];
   onDelete: () => Promise<void>;
   onTriggers: (triggers: AgentTriggerFlags) => void;
@@ -358,10 +361,11 @@ function AgentWorkspace({
           </div>
           <Tabs.Panel value="settings" className="intx-interface-tab">
             <AgentSettings
-              agent={agent}
+              agent={{ ...agent, triggers: agent.triggers }}
               folders={folders}
               onSave={onSave}
               onPlacement={onPlacement}
+              onArchived={onArchived}
               onDelete={onDelete}
             />
           </Tabs.Panel>
@@ -515,7 +519,8 @@ export function AgentsPage({
       if (fromUrl && fromUrl !== selectedId) setAgentInUrl(selectedId);
     }
     if (selectedId && agents.some((agent) => agent.id === selectedId)) return;
-    if (agents.length === 1) selectAgent(agents[0].id);
+    const visible = agents.filter((agent) => agent.archived !== true);
+    if (visible.length === 1) selectAgent(visible[0]!.id);
   }, [active, loadingAgents, agents, selectedId]);
 
   function selectAgent(id: string | null) {
@@ -954,6 +959,12 @@ export function AgentsPage({
             }}
             onPlacement={async (placement) => {
               await onUpdateAgent(selected.id, placement);
+            }}
+            onArchived={async (archived) => {
+              await onUpdateAgent(selected.id, { archived });
+              if (archived) {
+                setAgentTriggers(selected.id, EMPTY_AGENT_TRIGGERS);
+              }
             }}
             folders={sidebarFolderNames(
               agents.map((agent) => ({

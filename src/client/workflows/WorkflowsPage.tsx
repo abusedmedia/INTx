@@ -32,6 +32,9 @@ import { sidebarFolderNames } from "../shell/sidebar-list";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { CodeField } from "../tools/CodeField";
 import { downloadExport, exportFileName } from "../transfer/download";
+import type { AgentTriggerFlags } from "../../agent-triggers";
+import { activeTriggerLabels, archiveTriggersPrompt, hasActiveTriggers } from "../archive-triggers";
+import { ArchiveTriggersModal } from "../shell/ArchiveTriggersModal";
 import { WorkflowTriggers } from "./WorkflowTriggers";
 
 type User = { email: string; name: string };
@@ -75,6 +78,7 @@ type WorkflowRecord = {
   enabled: boolean;
   folder: string;
   starred: boolean;
+  archived: boolean;
   testInput?: string;
   createdAt: string;
   updatedAt: string;
@@ -268,7 +272,11 @@ function workflowSelectData(
   selectedWorkflowId: string,
 ): { value: string; label: string }[] {
   return workflows
-    .filter((workflow) => workflow.id !== excludeId && (workflow.enabled || workflow.id === selectedWorkflowId))
+    .filter((workflow) => {
+      if (workflow.id === excludeId) return false;
+      if (workflow.id === selectedWorkflowId) return true;
+      return !workflow.archived && workflow.enabled;
+    })
     .map((workflow) => ({ value: `workflow:${workflow.id}`, label: workflow.name }));
 }
 
@@ -410,6 +418,7 @@ export function WorkflowsPage({
   const [tools, setTools] = useState<ToolChoice[]>([]);
   const [databaseCalls, setDatabaseCalls] = useState<DatabaseChoice[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [triggersRevision, setTriggersRevision] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState(true);
@@ -847,6 +856,7 @@ export function WorkflowsPage({
         createdAt: workflow.createdAt,
         folder: workflow.folder,
         starred: workflow.starred,
+        archived: workflow.archived,
         enabled: workflow.enabled,
       }))}
       loadingWorkflows={!loaded}
@@ -919,7 +929,7 @@ export function WorkflowsPage({
                 </Tabs.Panel>
               ) : null}
               <Tabs.Panel value="triggers" className="intx-interface-tab">
-                <WorkflowTriggers workflowId={selected.id} editing={editing} />
+                <WorkflowTriggers workflowId={selected.id} editing={editing} reloadKey={triggersRevision} />
               </Tabs.Panel>
               <Tabs.Panel value="settings" className="intx-interface-tab">
                 <WorkflowSettings
@@ -927,6 +937,7 @@ export function WorkflowsPage({
                   folders={folders}
                   editing={editing}
                   onSave={(patch) => saveSettings(patch)}
+                  onTriggersCleared={() => setTriggersRevision((value) => value + 1)}
                   onDelete={() => void remove()}
                   onError={setError}
                 />
@@ -1408,6 +1419,7 @@ function WorkflowSettings({
   folders,
   editing,
   onSave,
+  onTriggersCleared,
   onDelete,
   onError,
 }: {
@@ -1415,9 +1427,13 @@ function WorkflowSettings({
   folders: string[];
   editing: boolean;
   onSave: (patch: Record<string, unknown>) => Promise<void>;
+  onTriggersCleared: () => void;
   onDelete: () => void;
   onError: (message: string) => void;
 }) {
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [archivePrompt, setArchivePrompt] = useState("");
   const [name, setName] = useState(workflow.name);
   const [description, setDescription] = useState(workflow.description);
   const [inputSchema, setInputSchema] = useState(workflow.inputSchema);
@@ -1456,14 +1472,91 @@ function WorkflowSettings({
     }
   }
 
+  async function loadTriggerFlags(workflowId: string): Promise<AgentTriggerFlags> {
+    const body = await api<{
+      triggers?: {
+        scheduleEnabled: boolean;
+        apiEnabled: boolean;
+        webhookEnabled: boolean;
+        mcpEnabled: boolean;
+      };
+    }>(`/api/workflows/${workflowId}/triggers`);
+    const triggers = body.triggers ?? {
+      scheduleEnabled: false,
+      apiEnabled: false,
+      webhookEnabled: false,
+      mcpEnabled: false,
+    };
+    return {
+      scheduleEnabled: triggers.scheduleEnabled,
+      apiEnabled: triggers.apiEnabled,
+      webhookEnabled: triggers.webhookEnabled,
+      mcpEnabled: triggers.mcpEnabled,
+    };
+  }
+
+  async function confirmArchive() {
+    if (archiving) return;
+    setArchiving(true);
+    try {
+      await onSave({ archived: true });
+      onTriggersCleared();
+      setArchiveOpen(false);
+    } catch (err) {
+      onError(messageOf(err));
+    } finally {
+      setArchiving(false);
+    }
+  }
+
+  async function requestArchive(next: boolean) {
+    if (!editing) return;
+    if (!next) {
+      try {
+        await onSave({ archived: false });
+      } catch (err) {
+        onError(messageOf(err));
+      }
+      return;
+    }
+    try {
+      const flags = await loadTriggerFlags(workflow.id);
+      if (hasActiveTriggers(flags)) {
+        setArchivePrompt(archiveTriggersPrompt(activeTriggerLabels(flags)));
+        setArchiveOpen(true);
+        return;
+      }
+      await onSave({ archived: true });
+      onTriggersCleared();
+    } catch (err) {
+      onError(messageOf(err));
+    }
+  }
+
   const placement: SidebarPlacementValue = { folder: workflow.folder, starred: workflow.starred };
 
   return (
+    <>
+    <ArchiveTriggersModal
+      opened={archiveOpen}
+      entityLabel={workflow.name}
+      message={archivePrompt}
+      loading={archiving}
+      onClose={() => setArchiveOpen(false)}
+      onConfirm={() => void confirmArchive()}
+    />
     <ScrollArea type="auto" offsetScrollbars p="sm">
       <Stack gap="sm">
         <TextInput label="Name" value={name} disabled={!editing} onChange={(event) => setName(event.currentTarget.value)} />
         <Textarea label="Description" autosize minRows={2} value={description} disabled={!editing} onChange={(event) => setDescription(event.currentTarget.value)} />
         <Checkbox label="Enabled" checked={enabled} disabled={!editing} onChange={(event) => setEnabled(event.currentTarget.checked)} />
+        <Checkbox
+          label="Archived"
+          description="Hides this workflow in the sidebar until you choose Show archived."
+          checked={workflow.archived}
+          disabled={!editing || archiving}
+          onChange={(event) => void requestArchive(event.currentTarget.checked)}
+        />
         <CodeField
           label="Input schema"
           description="JSON Schema object. Required fields are checked when a job starts."
@@ -1512,5 +1605,6 @@ function WorkflowSettings({
         ) : null}
       </Stack>
     </ScrollArea>
+    </>
   );
 }

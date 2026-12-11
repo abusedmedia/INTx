@@ -5,7 +5,14 @@ export type SidebarItem = {
   createdAt: string;
   folder?: string;
   starred?: boolean;
+  archived?: boolean;
 };
+
+/** Sidebar rows unless archived and archived rows are hidden. */
+export function sidebarNavItems<T extends SidebarItem>(items: readonly T[], showArchived: boolean): T[] {
+  if (showArchived) return [...items];
+  return items.filter((item) => item.archived !== true);
+}
 
 export type SidebarGroupDef<T extends SidebarItem> = {
   id: string;

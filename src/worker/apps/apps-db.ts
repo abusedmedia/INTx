@@ -16,6 +16,7 @@ export type AppSummary = {
   updatedAt: string;
   folder: string;
   starred: boolean;
+  archived: boolean;
 };
 
 export type InterfaceRole = "owner" | "member";
@@ -87,6 +88,7 @@ type InterfaceRow = {
   editing_locked: number;
   folder: string;
   starred: number;
+  archived: number;
   created_at: string;
   updated_at: string;
 };
@@ -103,7 +105,7 @@ type VersionRow = {
 };
 
 function toSummary(
-  row: Pick<InterfaceRow, "id" | "name" | "created_at" | "updated_at" | "folder" | "starred">,
+  row: Pick<InterfaceRow, "id" | "name" | "created_at" | "updated_at" | "folder" | "starred" | "archived">,
 ): AppSummary {
   const placement = placementFromRow(row);
   return {
@@ -113,6 +115,7 @@ function toSummary(
     updatedAt: row.updated_at,
     folder: placement.folder,
     starred: placement.starred,
+    archived: row.archived === 1,
   };
 }
 
@@ -151,13 +154,13 @@ function toVersion(row: VersionRow): AppVersionRow {
 
 export async function listApps(env: Env, ownerId: string): Promise<AppSummary[]> {
   const result = await env.DB.prepare(
-    `SELECT id, name, folder, starred, created_at, updated_at
+    `SELECT id, name, folder, starred, archived, created_at, updated_at
      FROM apps
      WHERE owner_id = ?
      ORDER BY created_at`,
   )
     .bind(ownerId)
-    .all<Pick<InterfaceRow, "id" | "name" | "folder" | "starred" | "created_at" | "updated_at">>();
+    .all<Pick<InterfaceRow, "id" | "name" | "folder" | "starred" | "archived" | "created_at" | "updated_at">>();
   return result.results.map(toSummary);
 }
 
@@ -171,11 +174,12 @@ type VisibleRow = {
   public_id: string | null;
   folder: string;
   starred: number;
+  archived: number;
 };
 
 async function visibleRows(env: Env, userId: string): Promise<VisibleRow[]> {
   const result = await env.DB.prepare(
-    `SELECT id, name, created_at, updated_at, owner_id, input_schema, public_id, folder, starred
+    `SELECT id, name, created_at, updated_at, owner_id, input_schema, public_id, folder, starred, archived
      FROM apps
      WHERE owner_id = ?
         OR id IN (
@@ -202,6 +206,7 @@ export async function listVisibleApps(env: Env, userId: string): Promise<Visible
       updatedAt: row.updated_at,
       folder: placement.folder,
       starred: placement.starred,
+      archived: row.archived === 1,
       role: row.owner_id === userId ? ("owner" as const) : ("member" as const),
     };
   });
@@ -241,7 +246,7 @@ export async function openInterface(
   appId: string,
 ): Promise<InterfaceAccess | { error: string } | null> {
   const row = await env.DB.prepare(
-    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, created_at, updated_at, owner_id
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, archived, created_at, updated_at, owner_id
      FROM apps
      WHERE id = ?
        AND (
@@ -319,7 +324,7 @@ async function listNameableInterfaces(env: Env, userId: string): Promise<NamedAp
 
 export async function readApp(env: Env, ownerId: string, appId: string): Promise<AppRecord | null> {
   const row = await env.DB.prepare(
-    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, created_at, updated_at
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, archived, created_at, updated_at
      FROM apps
      WHERE id = ? AND owner_id = ?`,
   )
@@ -331,7 +336,7 @@ export async function readApp(env: Env, ownerId: string, appId: string): Promise
 /** Any app record by id. Callers that are not admins should use readApp instead. */
 export async function readAppById(env: Env, appId: string): Promise<AppRecord | null> {
   const row = await env.DB.prepare(
-    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, created_at, updated_at
+    `SELECT id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, archived, created_at, updated_at
      FROM apps
      WHERE id = ?`,
   )
@@ -395,6 +400,7 @@ export async function insertInterface(
     updatedAt: now,
     folder: "",
     starred: false,
+    archived: false,
   };
 }
 
@@ -747,7 +753,7 @@ export async function updateAppPlacement(
   env: Env,
   ownerId: string,
   appId: string,
-  patch: { folder?: unknown; starred?: unknown },
+  patch: { folder?: unknown; starred?: unknown; archived?: boolean },
 ): Promise<AppRecord | { error: string } | null> {
   const current = await readApp(env, ownerId, appId);
   if (!current) return null;
@@ -759,10 +765,11 @@ export async function updateAppPlacement(
     },
   );
   if ("error" in placement) return placement;
-  await env.DB.prepare("UPDATE apps SET folder = ?, starred = ? WHERE id = ? AND owner_id = ?")
-    .bind(placement.folder, placement.starred ? 1 : 0, appId, ownerId)
+  const archived = patch.archived === undefined ? current.archived : patch.archived;
+  await env.DB.prepare("UPDATE apps SET folder = ?, starred = ?, archived = ? WHERE id = ? AND owner_id = ?")
+    .bind(placement.folder, placement.starred ? 1 : 0, archived ? 1 : 0, appId, ownerId)
     .run();
-  return { ...current, folder: placement.folder, starred: placement.starred };
+  return { ...current, folder: placement.folder, starred: placement.starred, archived };
 }
 
 export async function deleteApp(env: Env, ownerId: string, appId: string): Promise<boolean> {

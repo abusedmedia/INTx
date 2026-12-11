@@ -25,7 +25,10 @@ import {
   type LlmModelRef,
 } from "../../llm-providers";
 import type { AgentTriggerFlags } from "../../agent-triggers";
+import { activeTriggerLabels, archiveTriggersPrompt, hasActiveTriggers } from "../archive-triggers";
+import { ArchiveTriggersModal } from "../shell/ArchiveTriggersModal";
 import { readApiResponseSchemaText } from "../../response-model";
+import { api } from "../api";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { downloadExport, exportFileName } from "../transfer/download";
 import { CronField } from "../triggers/CronField";
@@ -53,15 +56,18 @@ type AgentRecord = {
   model: string;
   folder?: string;
   starred?: boolean;
+  archived?: boolean;
   sharing?: AgentSharing;
+  triggers?: AgentTriggerFlags;
 };
 
 export type AgentSettingsPatch = {
-  name: string;
-  instructions: string;
+  name?: string;
+  instructions?: string;
   provider?: string;
   model?: string;
-  sharing: AgentSharing;
+  sharing?: AgentSharing;
+  archived?: boolean;
 };
 
 type AgentSettingsProps = {
@@ -69,6 +75,7 @@ type AgentSettingsProps = {
   folders: readonly string[];
   onSave: (patch: AgentSettingsPatch) => Promise<void>;
   onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
+  onArchived: (archived: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
 };
 
@@ -112,7 +119,10 @@ function savedSharing(agent: { sharing?: AgentSharing }): AgentSharing {
   return agent.sharing === "personal" ? "personal" : "shared";
 }
 
-export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }: AgentSettingsProps) {
+export function AgentSettings({ agent, folders, onSave, onPlacement, onArchived, onDelete }: AgentSettingsProps) {
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [archivePrompt, setArchivePrompt] = useState("");
   const [name, setName] = useState(agent.name);
   const [instructions, setInstructions] = useState(agent.instructions);
   const [sharing, setSharing] = useState<AgentSharing>(() => savedSharing(agent));
@@ -203,6 +213,62 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
       setError(err instanceof Error ? err.message : "Could not export.");
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function confirmArchive() {
+    if (archiving) return;
+    setArchiving(true);
+    setError(null);
+    try {
+      await onArchived(true);
+      setArchiveOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not archive the agent.");
+    } finally {
+      setArchiving(false);
+    }
+  }
+
+  async function loadTriggerFlags(agentId: string): Promise<AgentTriggerFlags> {
+    const body = await api<{
+      triggers?: {
+        scheduleEnabled: boolean;
+        apiEnabled: boolean;
+        webhookEnabled: boolean;
+        mcpEnabled: boolean;
+      };
+    }>(`/api/agents/${agentId}/triggers`);
+    const triggers = body.triggers ?? {
+      scheduleEnabled: false,
+      apiEnabled: false,
+      webhookEnabled: false,
+      mcpEnabled: false,
+    };
+    return {
+      scheduleEnabled: triggers.scheduleEnabled,
+      apiEnabled: triggers.apiEnabled,
+      webhookEnabled: triggers.webhookEnabled,
+      mcpEnabled: triggers.mcpEnabled,
+    };
+  }
+
+  async function requestArchive(next: boolean) {
+    if (!next) {
+      void onArchived(false);
+      return;
+    }
+    setError(null);
+    try {
+      const flags = await loadTriggerFlags(agent.id);
+      if (hasActiveTriggers(flags)) {
+        setArchivePrompt(archiveTriggersPrompt(activeTriggerLabels(flags)));
+        setArchiveOpen(true);
+        return;
+      }
+      await onArchived(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read triggers.");
     }
   }
 
@@ -304,6 +370,13 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
               {error}
             </Text>
           ) : null}
+          <Checkbox
+            label="Archived"
+            description="Hides this agent in the sidebar until you choose Show archived."
+            checked={agent.archived === true}
+            disabled={busy || archiving}
+            onChange={(event) => void requestArchive(event.currentTarget.checked)}
+          />
           <Group justify="flex-end">
             <Button loading={saving} disabled={busy || !dirty || trimmedName.length < 1} onClick={() => void save()}>
               Save
@@ -319,6 +392,14 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onDelete }:
           Delete
         </Button>
       </Stack>
+      <ArchiveTriggersModal
+        opened={archiveOpen}
+        entityLabel={agent.name}
+        message={archivePrompt}
+        loading={archiving}
+        onClose={() => setArchiveOpen(false)}
+        onConfirm={() => void confirmArchive()}
+      />
       <Modal
         opened={confirming}
         onClose={() => {

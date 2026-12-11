@@ -341,6 +341,7 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
       editingLocked?: unknown;
       folder?: unknown;
       starred?: unknown;
+      archived?: unknown;
     }>();
     const hasSource = "source" in body;
     const hasName = typeof body.name === "string";
@@ -352,10 +353,10 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     }
     const hasPublic = typeof body.public === "boolean";
     const hasEditingLocked = typeof body.editingLocked === "boolean";
-    const hasPlacement = body.folder !== undefined || body.starred !== undefined;
+    const hasPlacement = body.folder !== undefined || body.starred !== undefined || body.archived !== undefined;
     if (!hasSource && !hasName && !hasPublic && !hasEditingLocked && !hasPlacement) {
       return c.json(
-        { error: "Name the app, send the source, set public, editing locked, a folder, or preferred." },
+        { error: "Name the app, send the source, set public, editing locked, a folder, preferred, or archived." },
         400,
       );
     }
@@ -365,9 +366,13 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
       return c.json({ app: { ...saved, ...ownerAccess } });
     }
     if (hasPlacement && !hasSource && !hasName && !hasPublic && !hasEditingLocked) {
+      if (body.archived !== undefined && typeof body.archived !== "boolean") {
+        return c.json({ error: "Archived is on or off." }, 400);
+      }
       const saved = await updateAppPlacement(c.env, user.id, appId, {
         ...(body.folder !== undefined ? { folder: body.folder } : {}),
         ...(body.starred !== undefined ? { starred: body.starred } : {}),
+        ...(body.archived !== undefined ? { archived: body.archived } : {}),
       });
       if (!saved) return c.json({ error: "App not found." }, 404);
       if ("error" in saved) return c.json({ error: saved.error }, 400);

@@ -25,7 +25,15 @@ const EMPTY: Triggers = {
   mcpEnabled: false,
 };
 
-export function WorkflowTriggers({ workflowId, editing }: { workflowId: string; editing: boolean }) {
+export function WorkflowTriggers({
+  workflowId,
+  editing,
+  reloadKey = 0,
+}: {
+  workflowId: string;
+  editing: boolean;
+  reloadKey?: number;
+}) {
   const [triggers, setTriggers] = useState<Triggers>(EMPTY);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -51,7 +59,7 @@ export function WorkflowTriggers({ workflowId, editing }: { workflowId: string; 
     return () => {
       cancelled = true;
     };
-  }, [workflowId]);
+  }, [workflowId, reloadKey]);
 
   function patch(next: Partial<Triggers>) {
     setTriggers((current) => ({ ...current, ...next }));

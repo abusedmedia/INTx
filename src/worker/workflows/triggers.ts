@@ -151,6 +151,27 @@ export async function writeWorkflowTriggers(
   return { triggers, ...(apiToken ? { apiToken } : {}) };
 }
 
+export async function disableWorkflowTriggersForArchive(env: Env, workflowId: string): Promise<void> {
+  const current = workflowTriggerSettings(await readWorkflowTriggerRow(env, workflowId));
+  if (
+    !current.scheduleEnabled &&
+    !current.apiEnabled &&
+    !current.webhookEnabled &&
+    !current.mcpEnabled
+  ) {
+    return;
+  }
+  await writeWorkflowTriggers(env, workflowId, {
+    scheduleEnabled: false,
+    scheduleCron: current.scheduleCron,
+    scheduleInput: current.scheduleInput,
+    apiEnabled: false,
+    webhookEnabled: false,
+    webhookUrl: current.webhookUrl,
+    mcpEnabled: false,
+  });
+}
+
 export async function rotateWorkflowApiToken(
   env: Env,
   workflowId: string,

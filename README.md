@@ -4,6 +4,8 @@ Open-source platform for agents. Cloudflare runs it. Google signs people in. Eac
 
 A person signs in with Google when **Settings → Users** already lists their email. Groups decide which sections, agents, apps, and widgets they can use. An agent is chat plus tools, workflows, other agents, triggers, and a private SQLite database. Sharing is Shared (one chat and database) or Personal (one per person). The owner keeps settings; members open the chat.
 
+Agents, apps, and workflows can be **archived** in Settings to hide them from that section’s sidebar until someone turns on **Show archived**. Archiving an agent or workflow that has triggers on asks for confirmation and turns Schedule, API, Webhook, and MCP off.
+
 ## What you get
 
 | Area | What it does |

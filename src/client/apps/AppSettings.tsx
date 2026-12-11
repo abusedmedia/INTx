@@ -20,9 +20,11 @@ export function AppSettings({
   editingLocked,
   folder,
   starred,
+  archived,
   folders,
   onSave,
   onPlacement,
+  onArchived,
   onPublic,
   onEditingLocked,
   onDelete,
@@ -35,9 +37,11 @@ export function AppSettings({
   editingLocked: boolean;
   folder: string;
   starred: boolean;
+  archived: boolean;
   folders: readonly string[];
   onSave: (name: string) => Promise<void>;
   onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
+  onArchived: (archived: boolean) => Promise<void>;
   onPublic: (enabled: boolean) => Promise<void>;
   onEditingLocked: (locked: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -188,6 +192,13 @@ export function AppSettings({
               Save
             </Button>
           </Group>
+          <Checkbox
+            label="Archived"
+            description="Hides this app in the sidebar until you choose Show archived."
+            checked={archived}
+            disabled={busy}
+            onChange={(event) => void onArchived(event.currentTarget.checked)}
+          />
           <Checkbox
             label="Editing locked"
             description="Hides Build, freezes Tools and Agents, and refuses Source saves and MCP edits. Turn this off to edit again."

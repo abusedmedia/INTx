@@ -4,12 +4,13 @@ import {
   placementFromRow,
   type SidebarPlacement,
 } from "../shell/sidebar-placement.ts";
+import { disableTriggersForArchivedAgent } from "../triggers/trigger-settings.ts";
 import { agentSharing, type AgentSharing } from "./agent-sharing.ts";
 import { DEFAULT_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
 export { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "./agents-defaults";
 
-const AGENT_COLUMNS = "name, instructions, provider, model, folder, starred, sharing, created_at";
+const AGENT_COLUMNS = "name, instructions, provider, model, folder, starred, archived, sharing, created_at";
 
 export type AgentRow = {
   id: string;
@@ -19,6 +20,7 @@ export type AgentRow = {
   model: string;
   folder: string;
   starred: boolean;
+  archived: boolean;
   sharing: AgentSharing;
   created_at: string;
 };
@@ -34,10 +36,11 @@ export function toAgentView<T extends AgentRow>(agent: T): T {
 }
 
 function agentFromRow(
-  row: Omit<AgentRow, "folder" | "starred" | "sharing"> & {
+  row: Omit<AgentRow, "folder" | "starred" | "archived" | "sharing"> & {
     owner_id?: string;
     folder?: string | null;
     starred?: number | boolean | null;
+    archived?: number | boolean | null;
     sharing?: string | null;
   },
 ): AgentRow {
@@ -53,6 +56,7 @@ function agentFromRow(
     model: row.model,
     folder: placement.folder,
     starred: placement.starred,
+    archived: row.archived === true || row.archived === 1,
     sharing: agentSharing(row.sharing),
     created_at: row.created_at,
   };
@@ -84,7 +88,7 @@ type ListedAgentRow = AgentRow & {
 
 export async function listAgentsForUser(env: Env, userId: string): Promise<VisibleAgent[]> {
   const result = await env.DB.prepare(
-    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.folder, a.starred, a.sharing, a.created_at,
+    `SELECT a.id, a.owner_id, a.name, a.instructions, a.provider, a.model, a.folder, a.starred, a.archived, a.sharing, a.created_at,
             COALESCE(t.schedule_enabled, 0) AS schedule_enabled,
             COALESCE(t.api_enabled, 0) AS api_enabled,
             COALESCE(t.webhook_enabled, 0) AS webhook_enabled,
@@ -169,7 +173,18 @@ export async function createAgent(
   )
     .bind(id, ownerId, name, instructions, provider, model, created_at)
     .run();
-  return { id, name, instructions, provider, model, folder: "", starred: false, sharing: "shared", created_at };
+  return {
+    id,
+    name,
+    instructions,
+    provider,
+    model,
+    folder: "",
+    starred: false,
+    archived: false,
+    sharing: "shared",
+    created_at,
+  };
 }
 
 export async function getAgentById(
@@ -209,6 +224,7 @@ export async function updateAgentForOwner(
     model?: string;
     folder?: unknown;
     starred?: unknown;
+    archived?: boolean;
     sharing?: AgentSharing;
   },
 ): Promise<AgentRow | { error: string } | null> {
@@ -220,6 +236,7 @@ export async function updateAgentForOwner(
   const provider = patch.provider ?? agent.provider;
   const model = patch.model ?? agent.model;
   const sharing = patch.sharing ?? agent.sharing;
+  const archived = patch.archived ?? agent.archived;
   const placement = applySidebarPlacement(
     { folder: agent.folder, starred: agent.starred },
     {
@@ -229,9 +246,13 @@ export async function updateAgentForOwner(
   );
   if ("error" in placement) return placement;
 
+  if (archived && !agent.archived) {
+    await disableTriggersForArchivedAgent(env, ownerId, agentId);
+  }
+
   await env.DB.prepare(
     `UPDATE agents
-     SET name = ?, instructions = ?, provider = ?, model = ?, folder = ?, starred = ?, sharing = ?
+     SET name = ?, instructions = ?, provider = ?, model = ?, folder = ?, starred = ?, archived = ?, sharing = ?
      WHERE id = ? AND owner_id = ?`,
   )
     .bind(
@@ -241,6 +262,7 @@ export async function updateAgentForOwner(
       model,
       placement.folder,
       placement.starred ? 1 : 0,
+      archived ? 1 : 0,
       sharing,
       agentId,
       ownerId,
@@ -255,6 +277,7 @@ export async function updateAgentForOwner(
     model,
     folder: placement.folder,
     starred: placement.starred,
+    archived,
     sharing,
   };
 }

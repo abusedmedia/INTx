@@ -17,7 +17,9 @@ export async function listAgentWorkflowChoices(env: Env, ownerId: string, agentI
     listWorkflowsForOwner(env, ownerId),
     readAgentWorkflowIds(env, agentId),
   ]);
-  return workflows.filter((workflow) => workflow.enabled).map((workflow) => choice(workflow, selected));
+  return workflows
+    .filter((workflow) => workflow.enabled && (!workflow.archived || selected.has(workflow.id)))
+    .map((workflow) => choice(workflow, selected));
 }
 
 export async function saveAgentWorkflowChoices(
@@ -26,7 +28,11 @@ export async function saveAgentWorkflowChoices(
   agentId: string,
   ids: string[],
 ): Promise<WorkflowChoice[]> {
-  const allowed = new Set((await listWorkflowsForOwner(env, ownerId)).filter((workflow) => workflow.enabled).map((workflow) => workflow.id));
+  const allowed = new Set(
+    (await listWorkflowsForOwner(env, ownerId))
+      .filter((workflow) => workflow.enabled && !workflow.archived)
+      .map((workflow) => workflow.id),
+  );
   const chosen = unique(ids.filter((id) => allowed.has(id)));
   await replaceAgentWorkflows(env, agentId, chosen);
   return listAgentWorkflowChoices(env, ownerId, agentId);
@@ -37,11 +43,17 @@ export async function listAppWorkflowChoices(env: Env, ownerId: string, appId: s
     listWorkflowsForOwner(env, ownerId),
     readAppWorkflowIds(env, appId),
   ]);
-  return workflows.filter((workflow) => workflow.enabled).map((workflow) => choice(workflow, selected));
+  return workflows
+    .filter((workflow) => workflow.enabled && (!workflow.archived || selected.has(workflow.id)))
+    .map((workflow) => choice(workflow, selected));
 }
 
 export async function saveAppWorkflowChoices(env: Env, ownerId: string, appId: string, ids: string[]): Promise<WorkflowChoice[]> {
-  const allowed = new Set((await listWorkflowsForOwner(env, ownerId)).filter((workflow) => workflow.enabled).map((workflow) => workflow.id));
+  const allowed = new Set(
+    (await listWorkflowsForOwner(env, ownerId))
+      .filter((workflow) => workflow.enabled && !workflow.archived)
+      .map((workflow) => workflow.id),
+  );
   const chosen = unique(ids.filter((id) => allowed.has(id)));
   await replaceAppWorkflows(env, appId, chosen);
   return listAppWorkflowChoices(env, ownerId, appId);

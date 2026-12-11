@@ -1,4 +1,5 @@
 import { applySidebarPlacement, EMPTY_SIDEBAR_PLACEMENT, type SidebarPlacement } from "../shell/sidebar-placement.ts";
+import { disableWorkflowTriggersForArchive } from "./triggers.ts";
 import type { WorkflowDefinition, WorkflowStepDef } from "./steps.ts";
 
 export type WorkflowTriggerName = "test" | "schedule" | "api" | "agent" | "app" | "mcp" | "workflow";
@@ -8,6 +9,7 @@ export type WorkflowRecord = WorkflowDefinition &
     id: string;
     ownerId: string;
     enabled: boolean;
+    archived: boolean;
     /** JSON text kept for the test field. Not part of the definition the builder rewrites. */
     testInput: string;
     createdAt: string;
@@ -70,6 +72,7 @@ type WorkflowRow = {
   enabled: number;
   folder: string;
   starred: number;
+  archived: number;
   test_input: string;
   created_at: string;
   updated_at: string;
@@ -91,7 +94,7 @@ type JobRow = {
   finished_at: string | null;
 };
 
-const WORKFLOW_COLUMNS = `id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, test_input, created_at, updated_at`;
+const WORKFLOW_COLUMNS = `id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, archived, test_input, created_at, updated_at`;
 
 export async function listWorkflowsForOwner(env: Env, ownerId: string): Promise<WorkflowRecord[]> {
   const result = await env.DB.prepare(
@@ -120,8 +123,8 @@ export async function insertWorkflow(env: Env, ownerId: string, definition: Work
   const id = crypto.randomUUID();
   await env.DB.prepare(
     `INSERT INTO workflows (
-       id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, test_input, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', 0, '{}', ?, ?)`,
+       id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, archived, test_input, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', 0, 0, '{}', ?, ?)`,
   )
     .bind(id, ownerId, definition.name, definition.description, definition.inputSchema, JSON.stringify(definition.steps), definition.outputMap, now, now)
     .run();
@@ -131,6 +134,7 @@ export async function insertWorkflow(env: Env, ownerId: string, definition: Work
     id,
     ownerId,
     enabled: true,
+    archived: false,
     testInput: "{}",
     createdAt: now,
     updatedAt: now,
@@ -157,7 +161,7 @@ export async function updateWorkflow(
   env: Env,
   ownerId: string,
   id: string,
-  patch: Partial<WorkflowDefinition> & { enabled?: boolean; folder?: unknown; starred?: unknown },
+  patch: Partial<WorkflowDefinition> & { enabled?: boolean; folder?: unknown; starred?: unknown; archived?: boolean },
 ): Promise<WorkflowRecord | { error: string } | null> {
   const current = await readOwnedWorkflow(env, ownerId, id);
   if (!current) return null;
@@ -171,13 +175,17 @@ export async function updateWorkflow(
     ...(patch.steps !== undefined ? { steps: patch.steps } : {}),
     ...(patch.outputMap !== undefined ? { outputMap: patch.outputMap } : {}),
     ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+    ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
     folder: placement.folder,
     starred: placement.starred,
     updatedAt: new Date().toISOString(),
   };
+  if (next.archived && !current.archived) {
+    await disableWorkflowTriggersForArchive(env, id);
+  }
   await env.DB.prepare(
     `UPDATE workflows
-     SET name = ?, description = ?, input_schema = ?, steps = ?, output_map = ?, enabled = ?, folder = ?, starred = ?, updated_at = ?
+     SET name = ?, description = ?, input_schema = ?, steps = ?, output_map = ?, enabled = ?, folder = ?, starred = ?, archived = ?, updated_at = ?
      WHERE id = ? AND owner_id = ?`,
   )
     .bind(
@@ -189,6 +197,7 @@ export async function updateWorkflow(
       next.enabled ? 1 : 0,
       next.folder,
       next.starred ? 1 : 0,
+      next.archived ? 1 : 0,
       next.updatedAt,
       id,
       ownerId,
@@ -354,6 +363,7 @@ function mapWorkflow(row: WorkflowRow): WorkflowRecord {
     enabled: row.enabled === 1,
     folder: row.folder,
     starred: row.starred === 1,
+    archived: row.archived === 1,
     testInput: row.test_input ?? "{}",
     createdAt: row.created_at,
     updatedAt: row.updated_at,

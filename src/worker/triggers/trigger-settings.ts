@@ -41,3 +41,30 @@ export async function saveAndSyncTriggers(
 
   return saved;
 }
+
+/** Turning triggers off when an agent is archived also clears its schedule binding. */
+export async function disableTriggersForArchivedAgent(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+): Promise<void> {
+  const current = await readTriggers(env, agentId);
+  if (
+    !current.scheduleEnabled &&
+    !current.apiEnabled &&
+    !current.webhookEnabled &&
+    !current.mcpEnabled
+  ) {
+    return;
+  }
+  await saveAndSyncTriggers(env, ownerId, agentId, {
+    scheduleEnabled: false,
+    scheduleCron: current.scheduleCron,
+    scheduleInput: current.scheduleInput,
+    apiEnabled: false,
+    apiResponseSchema: current.apiResponseSchema,
+    webhookEnabled: false,
+    webhookUrl: current.webhookUrl,
+    mcpEnabled: false,
+  });
+}

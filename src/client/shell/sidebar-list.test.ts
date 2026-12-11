@@ -9,6 +9,7 @@ import {
   sidebarFolderNames,
   sidebarGroups,
   sidebarItems,
+  sidebarNavItems,
   sidebarSections,
   sidebarStatus,
 } from "./sidebar-list.ts";
@@ -25,6 +26,15 @@ test("sidebar lists oldest first and leaves undated items at the end", () => {
     sidebarItems(items, "").map((item) => item.name),
     ["Earlier", "Later", "Built in", "Private"],
   );
+});
+
+test("archived rows stay out of the sidebar until they are shown", () => {
+  const rows = [
+    { name: "Active", createdAt: "2026-01-01T00:00:00.000Z", archived: false },
+    { name: "Hidden", createdAt: "2026-02-01T00:00:00.000Z", archived: true },
+  ];
+  assert.deepEqual(sidebarNavItems(rows, false).map((row) => row.name), ["Active"]);
+  assert.deepEqual(sidebarNavItems(rows, true).map((row) => row.name), ["Active", "Hidden"]);
 });
 
 test("the name filter matches part of the name", () => {

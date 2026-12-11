@@ -18,7 +18,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Box, Button, Center, Group, Loader, NavLink, ScrollArea, Text, TextInput } from "@mantine/core";
+import { Box, Button, Center, Checkbox, Group, Loader, NavLink, ScrollArea, Text, TextInput } from "@mantine/core";
 import { IconFolder, IconGripVertical, IconPin, IconPinnedOff } from "@tabler/icons-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { SidebarOrderEntry, SidebarOrderSection } from "../../sidebar-order.ts";
@@ -28,6 +28,7 @@ import {
   applySidebarOrder,
   countOrderedSidebar,
   retainedSidebarOrder,
+  sidebarNavItems,
   sidebarStatus,
   type OrderedSidebar,
   type SidebarGroup,
@@ -164,17 +165,19 @@ export function SidebarOrderNav<T extends SidebarItem>({
 }) {
   const { saved, ready, save } = useSidebarOrder(section);
   const [query, setQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [arranging, setArranging] = useState(false);
   const [draft, setDraft] = useState<SidebarOrderEntry[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const filtering = query.trim().length > 0;
+  const navItems = sidebarNavItems(items, showArchived);
   const entries = arranging ? draft : saved;
-  const view = applySidebarOrder(items, arranging ? "" : query, fallback, entries, idOf);
-  const note = sidebarStatus(loading, items.length, countOrderedSidebar(view), empty);
+  const view = applySidebarOrder(navItems, arranging ? "" : query, fallback, entries, idOf);
+  const note = sidebarStatus(loading, navItems.length, countOrderedSidebar(view), empty);
 
   function start() {
-    setDraft(retainedSidebarOrder(saved, items, idOf));
+    setDraft(retainedSidebarOrder(saved, navItems, idOf));
     setError(null);
     setArranging(true);
   }
@@ -185,7 +188,7 @@ export function SidebarOrderNav<T extends SidebarItem>({
   }
 
   async function done() {
-    const next = retainedSidebarOrder(draft, items, idOf);
+    const next = retainedSidebarOrder(draft, navItems, idOf);
     setSaving(true);
     setError(null);
     try {
@@ -224,7 +227,7 @@ export function SidebarOrderNav<T extends SidebarItem>({
               size="compact-xs"
               variant="subtle"
               color="gray"
-              disabled={!ready || loading || filtering || items.length === 0}
+              disabled={!ready || loading || filtering || navItems.length === 0}
               title={filtering ? "Clear the filter to arrange." : undefined}
               onClick={start}
             >
@@ -233,6 +236,18 @@ export function SidebarOrderNav<T extends SidebarItem>({
           </>
         )}
       </Group>
+      {items.some((item) => item.archived === true) ? (
+        <Checkbox
+          className="intx-nav-archived"
+          size="xs"
+          label="Show archived"
+          checked={showArchived}
+          disabled={arranging}
+          onChange={(event) => setShowArchived(event.currentTarget.checked)}
+          px="sm"
+          pb={4}
+        />
+      ) : null}
       {error ? (
         <Text c="red" size="xs" px="sm">
           {error}
@@ -253,7 +268,7 @@ export function SidebarOrderNav<T extends SidebarItem>({
           <ArrangeList
             view={view}
             draft={draft}
-            items={items}
+            items={navItems}
             idOf={idOf}
             onDraft={setDraft}
             renderItem={renderItem}

@@ -6,6 +6,7 @@ import {
   Burger,
   Button,
   Center,
+  Checkbox,
   Group,
   Loader,
   Menu,
@@ -62,6 +63,7 @@ import type { AppSection } from "../sections";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key";
 import {
   countSidebarSections,
+  sidebarNavItems,
   sidebarSections,
   sidebarStatus,
   type SidebarGroupDef,
@@ -79,6 +81,7 @@ export type ShellAgent = {
   model: string;
   folder?: string;
   starred?: boolean;
+  archived?: boolean;
   role?: "owner" | "member";
   running?: boolean;
   triggers: AgentTriggerFlags;
@@ -177,6 +180,7 @@ type InterfaceItem = {
   createdAt: string;
   folder?: string;
   starred?: boolean;
+  archived?: boolean;
   running?: boolean;
   role?: "owner" | "member";
 };
@@ -304,6 +308,7 @@ type WorkflowItem = {
   createdAt: string;
   folder?: string;
   starred?: boolean;
+  archived?: boolean;
   enabled: boolean;
 };
 
@@ -370,8 +375,8 @@ type HeaderNavItem = {
 };
 
 const HEADER_SECTIONS: HeaderNavItem[] = [
-  { id: "apps", label: "Apps", href: "/apps", icon: IconLayout },
   { id: "agents", label: "Agents", href: "/agents", icon: IconRobot },
+  { id: "apps", label: "Apps", href: "/apps", icon: IconLayout },
   { id: "workflows", label: "Workflows", href: "/workflows", icon: IconRoute },
   { id: "tools", label: "Tools", href: "/tools", icon: IconTool },
   { id: "models", label: "Models", href: null, icon: IconCpu },
@@ -540,12 +545,16 @@ export function IntxShell(
     closeMobile();
   }
   const [nameQuery, setNameQuery] = useState("");
-  const workflowSections = workflowsProps ? sidebarSections(workflowsProps.workflows, nameQuery, [FLAT_GROUP]) : null;
+  const [showArchivedWorkflows, setShowArchivedWorkflows] = useState(false);
+  const workflowNavItems = workflowsProps
+    ? sidebarNavItems(workflowsProps.workflows, showArchivedWorkflows)
+    : [];
+  const workflowSections = workflowsProps ? sidebarSections(workflowNavItems, nameQuery, [FLAT_GROUP]) : null;
   const workflowShown = workflowSections ? countSidebarSections(workflowSections) : 0;
   const workflowNote = workflowsProps
     ? sidebarStatus(
         workflowsProps.loadingWorkflows,
-        workflowsProps.workflows.length,
+        workflowNavItems.length,
         workflowShown,
         workflowsProps.editing ? "No workflows yet. Create one to stitch tools." : "No workflows yet.",
       )
@@ -964,6 +973,17 @@ export function IntxShell(
               />
             ) : null}
             <NameFilter value={nameQuery} onChange={setNameQuery} />
+            {workflowsProps.workflows.some((workflow) => workflow.archived === true) ? (
+              <Checkbox
+                className="intx-nav-archived"
+                size="xs"
+                label="Show archived"
+                checked={showArchivedWorkflows}
+                onChange={(event) => setShowArchivedWorkflows(event.currentTarget.checked)}
+                px="sm"
+                pb={4}
+              />
+            ) : null}
             <ScrollArea flex={1} type="auto" offsetScrollbars>
               {workflowsProps.loadingWorkflows ? (
                 <Center py="md">
