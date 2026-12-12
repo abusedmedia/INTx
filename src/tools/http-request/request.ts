@@ -1,7 +1,6 @@
 import { buildHttpCall } from "./settings.ts";
 import type { ToolSettingValue } from "../types.ts";
 
-const MAX_BODY = 100_000;
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 
@@ -103,29 +102,20 @@ function isRedirectError(error: unknown): boolean {
 }
 
 async function packHttpResponse(response: Response): Promise<string> {
-  const length = Number(response.headers.get("content-length") ?? "0");
-  if (Number.isFinite(length) && length > MAX_BODY) return JSON.stringify({ error: "The response is too large." });
   const type = mediaType(response.headers.get("content-type"));
   if (type && !isJsonType(type) && !isTextType(type)) {
     const bytes = await response.arrayBuffer();
-    if (bytes.byteLength > MAX_BODY) return JSON.stringify({ error: "The response is too large." });
     return JSON.stringify({ status: response.status, type, bytes: bytes.byteLength });
   }
   const text = await response.text();
-  const truncated = text.length > MAX_BODY;
-  const slice = truncated ? text.slice(0, MAX_BODY) : text;
-  if (isJsonType(type) && !truncated) {
+  if (isJsonType(type)) {
     try {
       return JSON.stringify({ status: response.status, body: JSON.parse(text) as unknown });
     } catch {
       return JSON.stringify({ status: response.status, body: text });
     }
   }
-  return JSON.stringify({
-    status: response.status,
-    body: slice,
-    ...(truncated ? { truncated: true } : {}),
-  });
+  return JSON.stringify({ status: response.status, body: text });
 }
 
 function mediaType(header: string | null): string {
