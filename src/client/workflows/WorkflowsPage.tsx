@@ -39,7 +39,7 @@ import { sidebarFolderNames } from "../shell/sidebar-list";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { CodeField } from "../tools/CodeField";
 import { downloadExport, exportFileName } from "../transfer/download";
-import type { AgentTriggerFlags } from "../../agent-triggers";
+import { EMPTY_AGENT_TRIGGERS, type AgentTriggerFlags } from "../../agent-triggers";
 import { activeTriggerLabels, archiveTriggersPrompt, hasActiveTriggers } from "../archive-triggers";
 import { ArchiveTriggersModal } from "../shell/ArchiveTriggersModal";
 import { WorkflowTriggers } from "./WorkflowTriggers";
@@ -89,6 +89,7 @@ type WorkflowRecord = {
   testInput?: string;
   createdAt: string;
   updatedAt: string;
+  triggers?: AgentTriggerFlags;
 };
 
 type JobStep = {
@@ -891,6 +892,7 @@ export function WorkflowsPage({
         starred: workflow.starred,
         archived: workflow.archived,
         enabled: workflow.enabled,
+        triggers: workflow.triggers ?? EMPTY_AGENT_TRIGGERS,
       }))}
       loadingWorkflows={!loaded}
       selectedWorkflowId={selectedId}
@@ -962,7 +964,16 @@ export function WorkflowsPage({
                 </Tabs.Panel>
               ) : null}
               <Tabs.Panel value="triggers" className="intx-interface-tab">
-                <WorkflowTriggers workflowId={selected.id} editing={editing} reloadKey={triggersRevision} />
+                <WorkflowTriggers
+                  workflowId={selected.id}
+                  editing={editing}
+                  reloadKey={triggersRevision}
+                  onTriggersChange={(triggers) => {
+                    setWorkflows((current) =>
+                      current.map((workflow) => (workflow.id === selected.id ? { ...workflow, triggers } : workflow)),
+                    );
+                  }}
+                />
               </Tabs.Panel>
               <Tabs.Panel value="settings" className="intx-interface-tab">
                 <WorkflowSettings
@@ -970,7 +981,14 @@ export function WorkflowsPage({
                   folders={folders}
                   editing={editing}
                   onSave={(patch) => saveSettings(patch)}
-                  onTriggersCleared={() => setTriggersRevision((value) => value + 1)}
+                  onTriggersCleared={() => {
+                    setTriggersRevision((value) => value + 1);
+                    setWorkflows((current) =>
+                      current.map((workflow) =>
+                        workflow.id === selected.id ? { ...workflow, triggers: EMPTY_AGENT_TRIGGERS } : workflow,
+                      ),
+                    );
+                  }}
                   onDelete={() => void remove()}
                   onError={setError}
                 />

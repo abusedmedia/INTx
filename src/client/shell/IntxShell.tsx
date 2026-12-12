@@ -318,6 +318,7 @@ type WorkflowItem = {
   starred?: boolean;
   archived?: boolean;
   enabled: boolean;
+  triggers: AgentTriggerFlags;
 };
 
 type WorkflowsShellProps = {
@@ -1040,6 +1041,11 @@ export function IntxShell(
                       label={workflow.name}
                       leftSection={
                         workflow.starred ? <IconStarFilled size={18} stroke={1.5} /> : <IconRoute size={18} stroke={1.5} />
+                      }
+                      rightSection={
+                        enabledAgentTriggers(workflow.triggers).length > 0 ? (
+                          <AgentTriggerMarks triggers={workflow.triggers} />
+                        ) : undefined
                       }
                       active={workflow.id === workflowsProps.selectedWorkflowId}
                       onClick={() => {

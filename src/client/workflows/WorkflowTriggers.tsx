@@ -1,5 +1,6 @@
 import { Alert, Button, Code, Group, Loader, ScrollArea, Stack, Checkbox, Text, TextInput } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { AgentTriggerFlags } from "../../agent-triggers";
 import { CodeField } from "../tools/CodeField";
 import { CronField } from "../triggers/CronField";
 
@@ -25,14 +26,25 @@ const EMPTY: Triggers = {
   mcpEnabled: false,
 };
 
+function triggerFlags(triggers: Triggers): AgentTriggerFlags {
+  return {
+    scheduleEnabled: triggers.scheduleEnabled,
+    apiEnabled: triggers.apiEnabled,
+    webhookEnabled: triggers.webhookEnabled,
+    mcpEnabled: triggers.mcpEnabled,
+  };
+}
+
 export function WorkflowTriggers({
   workflowId,
   editing,
   reloadKey = 0,
+  onTriggersChange,
 }: {
   workflowId: string;
   editing: boolean;
   reloadKey?: number;
+  onTriggersChange?: (triggers: AgentTriggerFlags) => void;
 }) {
   const [triggers, setTriggers] = useState<Triggers>(EMPTY);
   const [ready, setReady] = useState(false);
@@ -41,6 +53,8 @@ export function WorkflowTriggers({
   const [error, setError] = useState<string | null>(null);
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const [savedApi, setSavedApi] = useState(false);
+  const onTriggersChangeRef = useRef(onTriggersChange);
+  onTriggersChangeRef.current = onTriggersChange;
 
   useEffect(() => {
     let cancelled = false;
@@ -51,6 +65,7 @@ export function WorkflowTriggers({
         if (cancelled || !body.triggers) return;
         setTriggers(body.triggers);
         setSavedApi(body.triggers.apiEnabled);
+        onTriggersChangeRef.current?.(triggerFlags(body.triggers));
         setReady(true);
       })
       .catch((err: unknown) => {
@@ -87,6 +102,7 @@ export function WorkflowTriggers({
       if (body.triggers) {
         setTriggers(body.triggers);
         setSavedApi(body.triggers.apiEnabled);
+        onTriggersChangeRef.current?.(triggerFlags(body.triggers));
       }
       if (body.apiToken) setIssuedToken(body.apiToken);
       if (!response.ok) throw new Error(body.error ?? "Could not save triggers.");

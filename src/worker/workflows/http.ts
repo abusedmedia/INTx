@@ -1,3 +1,4 @@
+import type { AgentTriggerFlags } from "../../agent-triggers.ts";
 import type { Hono } from "hono";
 import type { AppEnv } from "../auth/auth.ts";
 import { userIsAdmin } from "../auth/auth.ts";
@@ -368,7 +369,7 @@ export function jobInputError(schema: string, input: unknown): string | null {
   return inputObjectError(schema, input);
 }
 
-function workflowView(workflow: WorkflowRecord) {
+function workflowView(workflow: WorkflowRecord & { triggers?: AgentTriggerFlags }) {
   return {
     id: workflow.id,
     name: workflow.name,
@@ -383,6 +384,7 @@ function workflowView(workflow: WorkflowRecord) {
     testInput: workflow.testInput,
     createdAt: workflow.createdAt,
     updatedAt: workflow.updatedAt,
+    ...(workflow.triggers ? { triggers: workflow.triggers } : {}),
   };
 }
 

@@ -1,3 +1,4 @@
+import { agentTriggerFlags, type AgentTriggerFlags } from "../../agent-triggers.ts";
 import { applySidebarPlacement, EMPTY_SIDEBAR_PLACEMENT, type SidebarPlacement } from "../shell/sidebar-placement.ts";
 import { disableWorkflowTriggersForArchive } from "./triggers.ts";
 import type { WorkflowDefinition, WorkflowStepDef } from "./steps.ts";
@@ -15,6 +16,8 @@ export type WorkflowRecord = WorkflowDefinition &
     createdAt: string;
     updatedAt: string;
   };
+
+export type WorkflowListItem = WorkflowRecord & { triggers: AgentTriggerFlags };
 
 export type WorkflowTriggerSettings = {
   scheduleEnabled: boolean;
@@ -95,14 +98,35 @@ type JobRow = {
 };
 
 const WORKFLOW_COLUMNS = `id, owner_id, name, description, input_schema, steps, output_map, enabled, folder, starred, archived, test_input, created_at, updated_at`;
+const WORKFLOW_LIST_COLUMNS = WORKFLOW_COLUMNS.split(", ")
+  .map((column) => `w.${column}`)
+  .join(", ");
 
-export async function listWorkflowsForOwner(env: Env, ownerId: string): Promise<WorkflowRecord[]> {
+type ListedWorkflowRow = WorkflowRow & {
+  schedule_enabled: number;
+  api_enabled: number;
+  webhook_enabled: number;
+  mcp_enabled: number;
+};
+
+export async function listWorkflowsForOwner(env: Env, ownerId: string): Promise<WorkflowListItem[]> {
   const result = await env.DB.prepare(
-    `SELECT ${WORKFLOW_COLUMNS} FROM workflows WHERE owner_id = ? ORDER BY created_at`,
+    `SELECT ${WORKFLOW_LIST_COLUMNS},
+            COALESCE(t.schedule_enabled, 0) AS schedule_enabled,
+            COALESCE(t.api_enabled, 0) AS api_enabled,
+            COALESCE(t.webhook_enabled, 0) AS webhook_enabled,
+            COALESCE(t.mcp_enabled, 0) AS mcp_enabled
+     FROM workflows w
+     LEFT JOIN workflow_triggers t ON t.workflow_id = w.id
+     WHERE w.owner_id = ?
+     ORDER BY w.created_at`,
   )
     .bind(ownerId)
-    .all<WorkflowRow>();
-  return result.results.map(mapWorkflow);
+    .all<ListedWorkflowRow>();
+  return result.results.map((row) => ({
+    ...mapWorkflow(row),
+    triggers: agentTriggerFlags(row),
+  }));
 }
 
 export async function readWorkflow(env: Env, id: string): Promise<WorkflowRecord | null> {
