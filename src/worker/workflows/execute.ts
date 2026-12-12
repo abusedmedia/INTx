@@ -313,6 +313,32 @@ export async function previewWorkflowStep(
   }
 }
 
+const MANUAL_STOP_MESSAGE = "Stopped manually. The platform job is no longer running.";
+
+export async function manualStopWorkflowJob(
+  env: Env,
+  jobId: string,
+): Promise<{ job: WorkflowJobRecord } | { error: string; status: number }> {
+  const current = await readJob(env, jobId);
+  if (!current) return { error: "Job not found.", status: 404 };
+  if (current.status !== "running") return { error: "This job is not running.", status: 400 };
+  const finishedAt = new Date().toISOString();
+  const steps = current.steps.map((step) =>
+    step.status === "running"
+      ? { ...step, status: "error" as const, error: MANUAL_STOP_MESSAGE, finishedAt }
+      : step,
+  );
+  await completeWorkflowJob(env, jobId, {
+    status: "error",
+    output: null,
+    error: MANUAL_STOP_MESSAGE,
+    steps,
+  });
+  const job = await readJob(env, jobId);
+  if (!job) return { error: "Job not found.", status: 404 };
+  return { job };
+}
+
 export async function completeWorkflowJob(
   env: Env,
   jobId: string,

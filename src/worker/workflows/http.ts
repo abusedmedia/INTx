@@ -1,11 +1,12 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../auth/auth.ts";
+import { userIsAdmin } from "../auth/auth.ts";
 import { appEditingLockedError } from "../apps/app-editing-locked.ts";
 import { bearerToken, tokenHashMatches } from "../triggers/triggers.ts";
 import { callableToolKeys, listCallableTools } from "../tools/tools.ts";
 import { readApp } from "../apps/apps-db.ts";
 import { getAgentForOwner } from "../agents/agents-db.ts";
-import { previewWorkflowStep, startWorkflowJob, waitForWorkflowJob } from "./execute.ts";
+import { manualStopWorkflowJob, previewWorkflowStep, startWorkflowJob, waitForWorkflowJob } from "./execute.ts";
 import {
   listAgentWorkflowChoices,
   listAppWorkflowChoices,
@@ -266,6 +267,20 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     const job = await readJob(c.env, c.req.param("jobId"));
     if (!job || job.workflowId !== workflow.id) return c.json({ error: "Job not found." }, 404);
     return c.json({ job: jobView(job) });
+  });
+
+  app.post("/api/workflows/:id/jobs/:jobId/stop", async (c) => {
+    const user = c.get("user");
+    const workflow = await readWorkflow(c.env, c.req.param("id"));
+    if (!workflow) return c.json({ error: "Workflow not found." }, 404);
+    if (workflow.ownerId !== user.id && !userIsAdmin(c.env, user.email)) {
+      return c.json({ error: "Workflow not found." }, 404);
+    }
+    const job = await readJob(c.env, c.req.param("jobId"));
+    if (!job || job.workflowId !== workflow.id) return c.json({ error: "Job not found." }, 404);
+    const stopped = await manualStopWorkflowJob(c.env, job.id);
+    if ("error" in stopped) return c.json({ error: stopped.error }, stopped.status as 400 | 404);
+    return c.json({ job: jobView(stopped.job) });
   });
 
   app.post("/api/workflows/:id/run", async (c) => {

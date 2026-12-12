@@ -18,7 +18,14 @@ import {
   TextInput,
   UnstyledButton,
 } from "@mantine/core";
-import { IconChevronLeft, IconChevronRight, IconPlus, IconTrash } from "@tabler/icons-react";
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconChevronUp,
+  IconPlus,
+  IconTrash,
+} from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { api, messageOf, wasAborted } from "../api";
 import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
@@ -371,6 +378,14 @@ function draftsFrom(workflow: WorkflowRecord): StepDraft[] {
   return workflow.steps.map(draftFromStep);
 }
 
+function moveStepDrafts(steps: StepDraft[], index: number, direction: -1 | 1): StepDraft[] {
+  const target = index + direction;
+  if (target < 0 || target >= steps.length) return steps;
+  const next = [...steps];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
 function payloadFromDraft(step: StepDraft): Record<string, unknown> {
   if (step.kind === "sleep") {
     return {
@@ -430,6 +445,7 @@ export function WorkflowsPage({
   const pendingTest = useRef<{ id: string; text: string } | null>(null);
   const [job, setJob] = useState<JobRecord | null>(null);
   const [running, setRunning] = useState(false);
+  const [stoppingJob, setStoppingJob] = useState(false);
   const [previews, setPreviews] = useState<Record<string, StepRun>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [freshId, setFreshId] = useState<string | null>(null);
@@ -634,6 +650,23 @@ export function WorkflowsPage({
     const next = workflows.filter((workflow) => workflow.id !== selected.id);
     setWorkflows(next);
     setSelectedId(next[0]?.id ?? null);
+  }
+
+  async function stopJob() {
+    if (!selected || !job || job.status !== "running") return;
+    if (!window.confirm("Mark this job as stopped? Use this when the platform job ended but the status stayed on running.")) {
+      return;
+    }
+    setStoppingJob(true);
+    setError(null);
+    try {
+      const body = await api<{ job: JobRecord }>(`/api/workflows/${selected.id}/jobs/${job.id}/stop`, { method: "POST" });
+      setJob(body.job);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setStoppingJob(false);
+    }
   }
 
   async function runTest() {
@@ -979,6 +1012,11 @@ export function WorkflowsPage({
                       {job.status}
                     </Badge>
                   ) : null}
+                  {job?.status === "running" ? (
+                    <Button variant="default" loading={stoppingJob} onClick={() => void stopJob()}>
+                      Mark stopped
+                    </Button>
+                  ) : null}
                   {editing ? (
                     <Button variant="default" loading={saving} onClick={() => void saveSteps()}>
                       Save steps
@@ -1013,6 +1051,17 @@ export function WorkflowsPage({
                     onTest={(next, loop) => void testStep(next, loop)}
                     onChange={(next) => setSteps((current) => current.map((item) => (item.id === step.id ? next : item)))}
                     onRemove={() => setSteps((current) => current.filter((item) => item.id !== step.id))}
+                    stepCount={steps.length}
+                    onMoveUp={
+                      editing
+                        ? () => setSteps((current) => moveStepDrafts(current, index, -1))
+                        : undefined
+                    }
+                    onMoveDown={
+                      editing
+                        ? () => setSteps((current) => moveStepDrafts(current, index, 1))
+                        : undefined
+                    }
                   />
                 ))}
                 {editing ? (
@@ -1107,6 +1156,9 @@ function StepEditor({
   onChange,
   onRemove,
   nested = false,
+  stepCount,
+  onMoveUp,
+  onMoveDown,
 }: {
   step: StepDraft;
   index: number;
@@ -1124,6 +1176,9 @@ function StepEditor({
   onChange: (next: StepDraft) => void;
   onRemove: () => void;
   nested?: boolean;
+  stepCount?: number;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
 }) {
   const [open, setOpen] = useState(startOpen);
   const [itemText, setItemText] = useState("{\n}\n");
@@ -1134,10 +1189,15 @@ function StepEditor({
   const title =
     step.name.trim() || (step.kind === "foreach" ? "For each" : step.kind === "sleep" ? "Sleep" : "Step");
   const statusColor = run?.status === "error" ? "red" : run?.status === "done" ? "green" : run?.status === "running" ? "blue" : "gray";
+  const total = stepCount ?? index + 1;
   return (
     <Paper withBorder radius="md" p="xs" ml={nested ? "sm" : 0}>
-      <UnstyledButton onClick={() => setOpen((current) => !current)} aria-expanded={open} w="100%">
-        <Group justify="space-between" wrap="nowrap" gap="xs">
+      <Group justify="space-between" wrap="nowrap" gap="xs" align="center">
+        <UnstyledButton
+          onClick={() => setOpen((current) => !current)}
+          aria-expanded={open}
+          style={{ flex: 1, minWidth: 0 }}
+        >
           <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
             <IconChevronRight
               size={14}
@@ -1152,13 +1212,39 @@ function StepEditor({
               {stepLabel(step, tools, databaseCalls, workflows)}
             </Text>
           </Group>
+        </UnstyledButton>
+        <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
+          {onMoveUp || onMoveDown ? (
+            <>
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="sm"
+                aria-label="Move step up"
+                disabled={index === 0}
+                onClick={onMoveUp}
+              >
+                <IconChevronUp size={14} stroke={1.5} />
+              </ActionIcon>
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="sm"
+                aria-label="Move step down"
+                disabled={index >= total - 1}
+                onClick={onMoveDown}
+              >
+                <IconChevronDown size={14} stroke={1.5} />
+              </ActionIcon>
+            </>
+          ) : null}
           {run ? (
             <Badge size="sm" color={statusColor} variant="light">
               {run.status}
             </Badge>
           ) : null}
         </Group>
-      </UnstyledButton>
+      </Group>
       <Collapse expanded={open} keepMounted={false}>
         <Stack gap="xs" pt="xs">
           <TextInput
@@ -1207,6 +1293,25 @@ function StepEditor({
                       ...step,
                       foreachSteps: step.foreachSteps.filter((item) => item.id !== child.id),
                     })
+                  }
+                  stepCount={step.foreachSteps.length}
+                  onMoveUp={
+                    editing
+                      ? () =>
+                          onChange({
+                            ...step,
+                            foreachSteps: moveStepDrafts(step.foreachSteps, childIndex, -1),
+                          })
+                      : undefined
+                  }
+                  onMoveDown={
+                    editing
+                      ? () =>
+                          onChange({
+                            ...step,
+                            foreachSteps: moveStepDrafts(step.foreachSteps, childIndex, 1),
+                          })
+                      : undefined
                   }
                 />
               ))}

@@ -534,12 +534,46 @@ function WorkflowSummary({
   );
 }
 
-function WorkflowJobDetails({ job, name, owner, now }: { job: WorkflowJob; name: string; owner: string; now: number }) {
+function WorkflowJobDetails({
+  job,
+  name,
+  owner,
+  now,
+  workflowId,
+  onJobUpdated,
+}: {
+  job: WorkflowJob;
+  name: string;
+  owner: string;
+  now: number;
+  workflowId: string;
+  onJobUpdated: (job: WorkflowJob) => void;
+}) {
   const [openSteps, setOpenSteps] = useState<Record<string, boolean>>({});
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
 
   useEffect(() => {
     setOpenSteps({});
+    setStopError(null);
   }, [job.id]);
+
+  async function markStopped() {
+    if (job.status !== "running") return;
+    if (!window.confirm("Mark this job as stopped? Use this when the platform job ended but the status stayed on running.")) {
+      return;
+    }
+    setStopping(true);
+    setStopError(null);
+    try {
+      const body = await api<{ job: WorkflowJob }>(`/api/workflows/${workflowId}/jobs/${job.id}/stop`, { method: "POST" });
+      onJobUpdated(body.job);
+    } catch (err) {
+      setStopError(messageOf(err));
+    } finally {
+      setStopping(false);
+    }
+  }
 
   return (
     <Stack gap="sm">
@@ -556,7 +590,17 @@ function WorkflowJobDetails({ job, name, owner, now }: { job: WorkflowJob; name:
         <Badge size="sm" variant="outline" color="gray">
           {job.trigger}
         </Badge>
+        {job.status === "running" ? (
+          <Button variant="default" size="compact-xs" loading={stopping} onClick={() => void markStopped()}>
+            Mark stopped
+          </Button>
+        ) : null}
       </Group>
+      {stopError ? (
+        <Text size="sm" c="red">
+          {stopError}
+        </Text>
+      ) : null}
       <Field label="Started">{absoluteTime(job.createdAt)}</Field>
       <Field label="Finished">{job.finishedAt ? absoluteTime(job.finishedAt) : "Still going"}</Field>
       <Field label="Duration">
@@ -647,6 +691,7 @@ function WorkflowActivity({
   asideOpen,
   onAsideOpen,
   now,
+  onJobUpdated,
 }: {
   loaded: boolean;
   error: string | null;
@@ -658,6 +703,7 @@ function WorkflowActivity({
   asideOpen: boolean;
   onAsideOpen: (open: boolean) => void;
   now: number;
+  onJobUpdated: (job: WorkflowJob) => void;
 }) {
   const selectedJob = detail?.jobs.find((item) => item.id === selectedJobId) ?? null;
   const ownerText = detail ? ownerLine(detail.workflow) : "";
@@ -705,6 +751,8 @@ function WorkflowActivity({
                       name={detail.workflow.name}
                       owner={ownerText}
                       now={now}
+                      workflowId={detail.workflow.id}
+                      onJobUpdated={onJobUpdated}
                     />
                   ) : detail ? (
                     <WorkflowSummary workflow={detail.workflow} jobs={detail.jobs} />
@@ -1568,6 +1616,11 @@ export function ActivitiesPage({
           asideOpen={asideOpen}
           onAsideOpen={setAsideOpen}
           now={now}
+          onJobUpdated={(job) =>
+            setWorkflowDetail((current) =>
+              current ? { ...current, jobs: current.jobs.map((item) => (item.id === job.id ? job : item)) } : current,
+            )
+          }
         />
       ) : kind === "tools" ? (
         <ToolActivity
