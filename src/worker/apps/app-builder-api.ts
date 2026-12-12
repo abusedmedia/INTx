@@ -1,4 +1,6 @@
 import { fieldsFromSchema, readResponseModel, schemaText } from "../../response-model.ts";
+import { pickableToolKeySet } from "../access/groups.ts";
+import { toolPickerKeysForUser } from "../access/groups-db.ts";
 import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { readAgentStoreTables } from "../agents/agent-stub.ts";
@@ -329,12 +331,15 @@ export async function bindOwnedApp(
   if (input.tools !== undefined) {
     const grants = readToolGrantsInput(input.tools);
     if (!grants) return { error: "Choose tools from the enabled list." };
-    const [catalog, allPresets] = await Promise.all([loadToolCatalog(env), listAllToolPresets(env)]);
-    const allowed = new Set(
-      catalog.tools
-        .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-        .map((plugin) => plugin.key),
-    );
+    const [catalog, allPresets, groupKeys] = await Promise.all([
+      loadToolCatalog(env),
+      listAllToolPresets(env),
+      toolPickerKeysForUser(env, ownerId),
+    ]);
+    const deploymentKeys = catalog.tools
+      .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
+      .map((plugin) => plugin.key);
+    const allowed = pickableToolKeySet(deploymentKeys, groupKeys);
     for (const grant of grants) {
       if (!allowed.has(grant.key)) return { error: "Choose tools from the enabled list." };
       if (grant.presets.length > 0) {

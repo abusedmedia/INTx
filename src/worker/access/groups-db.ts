@@ -219,6 +219,28 @@ export async function listGroupToolKeys(env: Env, groupId: string): Promise<stri
   return result.results.map((row) => row.tool_key);
 }
 
+/** Union of tools recorded on every group this person belongs to. */
+export async function listMembershipToolKeys(env: Env, userId: string): Promise<string[]> {
+  const result = await env.DB.prepare(
+    `SELECT DISTINCT gt.tool_key AS tool_key
+     FROM group_members gm
+     JOIN group_tools gt ON gt.group_id = gm.group_id
+     WHERE gm.user_id = ?
+     ORDER BY tool_key`,
+  )
+    .bind(userId)
+    .all<{ tool_key: string }>();
+  return result.results.map((row) => row.tool_key);
+}
+
+/** Group-recorded tools for the picker. Admins get every enabled tool; `null` means no group filter. */
+export async function toolPickerKeysForUser(env: Env, userId: string): Promise<Set<string> | null> {
+  const user = await readUser(env, userId);
+  if (!user) return new Set();
+  if (isAdminEmail(env.ADMIN_EMAILS, user.email)) return null;
+  return new Set(await listMembershipToolKeys(env, userId));
+}
+
 export async function replaceGroupToolKeys(env: Env, groupId: string, keys: string[]): Promise<void> {
   const now = new Date().toISOString();
   const statements = [env.DB.prepare("DELETE FROM group_tools WHERE group_id = ?").bind(groupId)];

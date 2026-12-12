@@ -445,7 +445,7 @@ app.get("/api/agents/:agentId/tools", async (c) => {
   const agentId = c.req.param("agentId");
   const agent = await getAgentForOwner(c.env, user.id, agentId);
   if (!agent) return c.json({ error: "Agent not found." }, 404);
-  return c.json({ tools: await listAgentToolViews(c.env, agentId) });
+  return c.json({ tools: await listAgentToolViews(c.env, agentId, user.id) });
 });
 
 app.put("/api/agents/:agentId/tools", async (c) => {
@@ -458,8 +458,8 @@ app.put("/api/agents/:agentId/tools", async (c) => {
   if (!grants) {
     return c.json({ error: "Choose tools from the enabled list." }, 400);
   }
-  await saveAgentTools(c.env, agentId, grants);
-  return c.json({ tools: await listAgentToolViews(c.env, agentId) });
+  await saveAgentTools(c.env, agentId, grants, user.id);
+  return c.json({ tools: await listAgentToolViews(c.env, agentId, user.id) });
 });
 
 app.get("/api/agents/:agentId/agents", async (c) => {

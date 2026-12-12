@@ -1,3 +1,4 @@
+import { isPresetName, parsePresetKey } from "../tools/tool-preset.ts";
 import { CONNECT_WIDGET } from "../../widgets/connect/widget.ts";
 import { TEXT_WIDGET } from "../../widgets/text/widget.ts";
 
@@ -65,4 +66,37 @@ export function mergeToolGrants(existing: string[], enabledKeys: string[], selec
     if (enabled.has(key) && !next.includes(key)) next.push(key);
   }
   return next;
+}
+
+/** `null` group keys means every deployment tool is pickable (admin). */
+export function toolKeyInPickerGrant(key: string, groupKeys: Set<string> | null): boolean {
+  if (groupKeys === null) return true;
+  if (groupKeys.has(key)) return true;
+  const preset = parsePresetKey(key);
+  if (preset) return groupKeys.has(preset.toolKey);
+  for (const toolKey of groupKeys) {
+    const prefix = `${toolKey}_`;
+    if (!key.startsWith(prefix) || key.length <= prefix.length) continue;
+    const presetName = key.slice(prefix.length);
+    if (isPresetName(presetName)) return true;
+  }
+  return false;
+}
+
+/** `null` means every deployment tool is pickable (admin). */
+export function pickableToolKeySet(
+  deploymentKeys: Iterable<string>,
+  groupKeys: Set<string> | null,
+): Set<string> {
+  const deployment = new Set(deploymentKeys);
+  if (groupKeys === null) return deployment;
+  return new Set([...deployment].filter((key) => groupKeys.has(key)));
+}
+
+export function filterPickerToolRows<T extends { key: string; selected: boolean }>(
+  rows: T[],
+  groupKeys: Set<string> | null,
+): T[] {
+  if (groupKeys === null) return rows;
+  return rows.filter((row) => toolKeyInPickerGrant(row.key, groupKeys) || row.selected);
 }

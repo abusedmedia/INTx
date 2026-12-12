@@ -145,11 +145,16 @@ export async function runTurn(
   const storeSchema = await readAgentStoreSchema(env, options.ownerId, options.agentId, storeUserId);
   const latestUser = [...options.messages].reverse().find((message) => message.role === "user")?.content ?? "";
   const entityConfig = asksForEntityConfig(latestUser)
-    ? await loadAgentEntityConfig(env, options.agentId, {
-        name: options.name,
-        provider: options.provider,
-        model: options.model,
-      })
+    ? await loadAgentEntityConfig(
+        env,
+        options.chatUserId || options.ownerId,
+        options.agentId,
+        {
+          name: options.name,
+          provider: options.provider,
+          model: options.model,
+        },
+      )
     : null;
   let messages: LlmTurnMessage[] = [
     {

@@ -4,7 +4,7 @@ import type { AppEnv } from "../auth/auth.ts";
 import { userIsAdmin } from "../auth/auth.ts";
 import { appEditingLockedError } from "../apps/app-editing-locked.ts";
 import { bearerToken, tokenHashMatches } from "../triggers/triggers.ts";
-import { callableToolKeys, listCallableTools } from "../tools/tools.ts";
+import { listCallableToolsForUser } from "../tools/tools.ts";
 import { readApp } from "../apps/apps-db.ts";
 import { getAgentForOwner } from "../agents/agents-db.ts";
 import { manualStopWorkflowJob, previewWorkflowStep, startWorkflowJob, waitForWorkflowJob } from "./execute.ts";
@@ -14,7 +14,7 @@ import {
   saveAgentWorkflowChoices,
   saveAppWorkflowChoices,
 } from "./grants.ts";
-import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
+import { listWorkflowDatabaseCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
 import { findWorkflowStep, inputObjectError, jsonText, readWorkflowDefinition, workflowTestInputError } from "./steps.ts";
 import { MAX_WORKFLOW_MESSAGE } from "./workflow-chat-prompt.ts";
 import { replyWorkflowChat } from "./workflow-chat.ts";
@@ -46,7 +46,7 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
   app.get("/api/workflows/tools", async (c) => {
     const user = c.get("user");
     return c.json({
-      tools: await listCallableTools(c.env),
+      tools: await listCallableToolsForUser(c.env, user.id),
       databaseCalls: await listWorkflowDatabaseCalls(c.env, user.id),
     });
   });
@@ -94,7 +94,7 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     });
     if ("error" in definition) return c.json({ error: definition.error }, 400);
     if (body.steps !== undefined) {
-      const allowed = await callableToolKeys(c.env);
+      const allowed = await workflowPickerToolKeys(c.env, user.id, current.steps);
       const invalid = await workflowStepsError(c.env, user.id, definition.steps, allowed, current.id);
       if (invalid) return c.json({ error: invalid }, 400);
     }
@@ -228,7 +228,8 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     if (invalid) return c.json({ error: invalid }, 400);
     const step = findWorkflowStep(workflow.steps, body.stepId.trim());
     if (!step) return c.json({ error: "Save the step before testing it." }, 400);
-    const refused = await workflowStepsError(c.env, user.id, [step], await callableToolKeys(c.env), workflow.id);
+    const allowed = await workflowPickerToolKeys(c.env, user.id, workflow.steps);
+    const refused = await workflowStepsError(c.env, user.id, [step], allowed, workflow.id);
     if (refused) return c.json({ error: refused }, 400);
     const prior = readPrior(body.prior);
     if ("error" in prior) return c.json({ error: prior.error }, 400);

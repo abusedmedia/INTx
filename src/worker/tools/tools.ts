@@ -1,3 +1,5 @@
+import { filterPickerToolRows, pickableToolKeySet, toolKeyInPickerGrant } from "../access/groups.ts";
+import { toolPickerKeysForUser } from "../access/groups-db.ts";
 import { mcpCallTool } from "../../tools/mcp/client.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { mcpToolPlugins, parametersFromSchema } from "../../tools/mcp/offer.ts";
@@ -438,17 +440,18 @@ export async function deleteCraftedTool(env: Env, key: string): Promise<{ tools:
   return { tools: await listAdminTools(env) };
 }
 
-export async function listAgentToolViews(env: Env, agentId: string): Promise<AgentToolView[]> {
-  const [catalog, selection, allPresets, grantedPresets] = await Promise.all([
+export async function listAgentToolViews(env: Env, agentId: string, userId: string): Promise<AgentToolView[]> {
+  const [catalog, selection, allPresets, grantedPresets, groupKeys] = await Promise.all([
     loadToolCatalog(env),
     readAgentToolSelection(env, agentId),
     listAllToolPresets(env),
     readAgentToolPresets(env, agentId),
+    toolPickerKeysForUser(env, userId),
   ]);
   const fullSelected = new Set(
     selectAgentTools(catalog.tools, catalog.enabled, selection.configured, selection.keys).map((plugin) => plugin.key),
   );
-  return catalog.tools
+  const views = catalog.tools
     .filter(
       (plugin) =>
         isToolEnabled(catalog.enabled, plugin.key) &&
@@ -477,24 +480,29 @@ export async function listAgentToolViews(env: Env, agentId: string): Promise<Age
         presets,
       };
     });
+  return filterPickerToolRows(views, groupKeys);
 }
 
 export async function saveAgentTools(
   env: Env,
   agentId: string,
   input: readonly ToolGrantInput[] | readonly string[],
+  userId: string,
 ): Promise<void> {
-  const [catalog, allPresets] = await Promise.all([loadToolCatalog(env), listAllToolPresets(env)]);
-  const allowed = new Set(
-    catalog.tools
-      .filter(
-        (plugin) =>
-          isToolEnabled(catalog.enabled, plugin.key) &&
-          !toolAgentClosed(plugin.key) &&
-          !toolPickerClosed(plugin.key),
-      )
-      .map((plugin) => plugin.key),
-  );
+  const [catalog, allPresets, groupKeys] = await Promise.all([
+    loadToolCatalog(env),
+    listAllToolPresets(env),
+    toolPickerKeysForUser(env, userId),
+  ]);
+  const deploymentKeys = catalog.tools
+    .filter(
+      (plugin) =>
+        isToolEnabled(catalog.enabled, plugin.key) &&
+        !toolAgentClosed(plugin.key) &&
+        !toolPickerClosed(plugin.key),
+    )
+    .map((plugin) => plugin.key);
+  const allowed = pickableToolKeySet(deploymentKeys, groupKeys);
   const grants: ToolGrantInput[] = input.map((item) =>
     typeof item === "string" ? { key: item, full: true, presets: [] } : item,
   );
@@ -570,6 +578,34 @@ export async function listCallableTools(
 export async function callableToolKeys(env: Env): Promise<Set<string>> {
   const tools = await listCallableTools(env);
   return new Set(tools.map((tool) => tool.key));
+}
+
+export async function listCallableToolsForUser(
+  env: Env,
+  userId: string,
+): Promise<{ key: string; name: string; description: string; parameters: string[] }[]> {
+  const [tools, groupKeys] = await Promise.all([listCallableTools(env), toolPickerKeysForUser(env, userId)]);
+  if (groupKeys === null) return tools;
+  return tools.filter((tool) => toolKeyInPickerGrant(tool.key, groupKeys));
+}
+
+/** Keys allowed in workflow steps and other pickers. `extra` keeps tools already on a saved workflow editable. */
+export async function callableToolKeysForUser(
+  env: Env,
+  userId: string,
+  extra?: Iterable<string>,
+): Promise<Set<string>> {
+  const [tools, groupKeys] = await Promise.all([listCallableTools(env), toolPickerKeysForUser(env, userId)]);
+  const keys = new Set<string>();
+  for (const tool of tools) {
+    if (toolKeyInPickerGrant(tool.key, groupKeys)) keys.add(tool.key);
+  }
+  if (extra) {
+    for (const key of extra) {
+      if (key) keys.add(key);
+    }
+  }
+  return keys;
 }
 
 export async function runEnabledTool(

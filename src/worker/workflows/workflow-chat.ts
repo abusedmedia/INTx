@@ -1,8 +1,8 @@
 import { completeText } from "../llm/llm-complete.ts";
 import { resolveStoredAppModel } from "../llm/llm-config.ts";
 import { editedHistory } from "../chat/edit-message.ts";
-import { callableToolKeys, listCallableTools } from "../tools/tools.ts";
-import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
+import { listCallableToolsForUser } from "../tools/tools.ts";
+import { listWorkflowDatabaseCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
 import { workflowSavePlan } from "./workflow-builder-plan.ts";
 import {
   mergeWorkflowTestNotes,
@@ -113,7 +113,8 @@ async function applyChatDraft(
     return { workflow: null, stepsChanged: false, note: `${plan.error} The previous workflow was kept.` };
   }
   if (plan.stepsSent) {
-    const invalid = await workflowStepsError(env, userId, plan.definition.steps, await callableToolKeys(env), current.id);
+    const allowed = await workflowPickerToolKeys(env, userId, current.steps);
+    const invalid = await workflowStepsError(env, userId, plan.definition.steps, allowed, current.id);
     if (invalid) return { workflow: null, stepsChanged: false, note: `${invalid} The previous workflow was kept.` };
   }
   const stepsChanged = JSON.stringify(current.steps) !== JSON.stringify(plan.definition.steps);
@@ -142,7 +143,7 @@ async function workflowChatCatalog(env: Env, ownerId: string): Promise<{
   workflows: { id: string; name: string; description: string }[];
 }> {
   const [tools, databaseCalls, owned] = await Promise.all([
-    listCallableTools(env),
+    listCallableToolsForUser(env, ownerId),
     listWorkflowDatabaseCalls(env, ownerId),
     listWorkflowsForOwner(env, ownerId),
   ]);

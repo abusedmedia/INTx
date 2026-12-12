@@ -78,6 +78,21 @@ export function isSleepStep(step: Pick<WorkflowStepDef, "sleepMs" | "foreachItem
   return typeof step.sleepMs === "string" && !isForeachStep(step);
 }
 
+export function workflowStepToolKeys(steps: readonly WorkflowStepDef[]): string[] {
+  const keys: string[] = [];
+  function walk(list: readonly WorkflowStepDef[]) {
+    for (const step of list) {
+      if (isForeachStep(step)) {
+        walk(step.foreachSteps ?? []);
+        continue;
+      }
+      if (step.toolKey) keys.push(step.toolKey);
+    }
+  }
+  walk(steps);
+  return keys;
+}
+
 /** Resolve a sleep template to milliseconds, or an error. */
 export function resolveSleepMs(
   sleepMs: string,

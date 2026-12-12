@@ -11,7 +11,7 @@ import { saveInterfaceAgentChoices, saveInterfaceToolChoices } from "../apps/app
 import { planVersionTurn } from "../apps/app-versions.ts";
 import { commitInterfaceTurn, deleteApp, insertInterface, listAppVersions } from "../apps/apps-db.ts";
 import { readAppModel, readLlmOffers } from "../llm/llm-config.ts";
-import { callableToolKeys, loadToolCatalog, saveAgentTools } from "../tools/tools.ts";
+import { callableToolKeysForUser, loadToolCatalog, saveAgentTools } from "../tools/tools.ts";
 import { workflowStepsError } from "../workflows/database-steps.ts";
 import { saveAgentWorkflowChoices, saveAppWorkflowChoices } from "../workflows/grants.ts";
 import { readSteps } from "../workflows/steps.ts";
@@ -83,7 +83,7 @@ export async function importBundle(
       await rollback(env, user.id, created);
       return failed;
     }
-    const allowed = await callableToolKeys(env);
+    const allowed = await callableToolKeysForUser(env, user.id);
     const workflowsFailed = await createWorkflows(
       env,
       user.id,
@@ -272,7 +272,7 @@ async function wireGrants(
     const agentId = agentIds.get(item.ref);
     if (!agentId) continue;
     const toolSelection = keysFor(doc, item.ref, toolKeys);
-    if (toolSelection.length > 0) await saveAgentTools(env, agentId, toolSelection);
+    if (toolSelection.length > 0) await saveAgentTools(env, agentId, toolSelection, userId);
     const grants = agentGrantsFor(doc, item.ref, agentIds, warnings);
     if (grants.length > 0) await saveAgentCallableChoices(env, userId, agentId, grants);
     const flows = workflowGrantsFor(doc, item.ref, workflowIds, warnings);

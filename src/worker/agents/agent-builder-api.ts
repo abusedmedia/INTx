@@ -5,6 +5,8 @@ import { findOffer, type LlmModelRef } from "../../llm-providers.ts";
 import { isToolEnabled, toolAgentClosed, toolPickerClosed } from "../../tools/select.ts";
 import { readLlmOffers } from "../llm/llm-config.ts";
 import { listAgentToolViews, loadToolCatalog, saveAgentTools } from "../tools/tools.ts";
+import { toolPickerKeysForUser } from "../access/groups-db.ts";
+import { toolKeyInPickerGrant } from "../access/groups.ts";
 import { listAllToolPresets, presetCallableKey, presetCapable } from "../tools/tool-preset.ts";
 import type { ToolGrantInput } from "../tools/tool-preset-grants.ts";
 import { readAgentDbCalls, writeAgentDbCalls } from "./agent-db-call-db.ts";
@@ -40,7 +42,7 @@ export async function listOwnedAgents(
   const [agents, models, tools] = await Promise.all([
     listAgentsForOwner(env, userId),
     readLlmOffers(env),
-    offeredTools(env),
+    offeredTools(env, userId),
   ]);
   return {
     agents: agents.map((agent) => ({
@@ -73,7 +75,7 @@ export async function readOwnedAgentForBuilder(
   if (!agent) return { error: "Agent not found." };
   const [models, toolViews, calls, tables] = await Promise.all([
     readLlmOffers(env),
-    listAgentToolViews(env, agentId),
+    listAgentToolViews(env, agentId, userId),
     readAgentDbCalls(env, agentId),
     readAgentStoreTables(env, userId, agentId),
   ]);
@@ -119,7 +121,7 @@ export async function saveOwnedAgent(
   if ("error" in plan) return plan;
   const model = await chosenModel(env, plan);
   if (model && "error" in model) return model;
-  const tools = await offeredTools(env);
+  const tools = await offeredTools(env, userId);
   if (plan.tools) {
     const allowed = new Map(tools.map((tool) => [tool.key, new Set(tool.presets.map((preset) => preset.name))]));
     const invalid = agentToolGrantsError(plan.tools, allowed);
@@ -166,7 +168,7 @@ async function createOwnedAgent(
       }
       saved = updated;
     }
-    if (plan.tools) await saveAgentTools(env, agent.id, plan.tools);
+    if (plan.tools) await saveAgentTools(env, agent.id, plan.tools, userId);
     return { agent: agentSaveView(saved, plan.tools ?? []), created: true };
   } catch (error) {
     await deleteOwnedAgent(env, userId, agent.id).catch(() => false);
@@ -203,8 +205,8 @@ async function updateOwnedAgent(
     if ("error" in updated) return updated;
     saved = updated;
   }
-  if (plan.tools) await saveAgentTools(env, saved.id, plan.tools);
-  const tools = plan.tools ?? (await selectedToolGrants(env, saved.id));
+  if (plan.tools) await saveAgentTools(env, saved.id, plan.tools, userId);
+  const tools = plan.tools ?? (await selectedToolGrants(env, userId, saved.id));
   return { agent: agentSaveView(saved, tools), created: false };
 }
 
@@ -219,14 +221,19 @@ async function chosenModel(
   return found;
 }
 
-async function offeredTools(env: Env): Promise<ToolChoice[]> {
-  const [catalog, allPresets] = await Promise.all([loadToolCatalog(env), listAllToolPresets(env)]);
+async function offeredTools(env: Env, userId: string): Promise<ToolChoice[]> {
+  const [catalog, allPresets, groupKeys] = await Promise.all([
+    loadToolCatalog(env),
+    listAllToolPresets(env),
+    toolPickerKeysForUser(env, userId),
+  ]);
   return catalog.tools
     .filter(
       (plugin) =>
         isToolEnabled(catalog.enabled, plugin.key) &&
         !toolAgentClosed(plugin.key) &&
-        !toolPickerClosed(plugin.key),
+        !toolPickerClosed(plugin.key) &&
+        toolKeyInPickerGrant(plugin.key, groupKeys),
     )
     .map((plugin) => {
       const enabledPresets = presetCapable(catalog.instances.get(plugin.key))
@@ -245,8 +252,8 @@ async function offeredTools(env: Env): Promise<ToolChoice[]> {
     });
 }
 
-async function selectedToolGrants(env: Env, agentId: string): Promise<ToolGrantInput[]> {
-  const views = await listAgentToolViews(env, agentId);
+async function selectedToolGrants(env: Env, userId: string, agentId: string): Promise<ToolGrantInput[]> {
+  const views = await listAgentToolViews(env, agentId, userId);
   return views
     .filter((tool) => tool.selected)
     .map((tool) => ({

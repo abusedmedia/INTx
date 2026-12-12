@@ -424,8 +424,8 @@ export function GroupEditor({
         <Stack gap="xs">
           <Text fw={600}>Tools</Text>
           <Text size="sm" c="dimmed">
-            Recorded on the group. A run still uses the tools enabled for the deployment and selected
-            on the agent.
+            Members can add these tools on agents and apps they own. A run still uses the tools
+            enabled for the deployment and selected on the agent.
           </Text>
           {detail.tools.length === 0 ? (
             <Text size="sm" c="dimmed">

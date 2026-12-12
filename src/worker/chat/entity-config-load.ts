@@ -22,6 +22,7 @@ export async function loadToolEntityConfig(env: Env, key: string): Promise<ToolE
 
 export async function loadAgentEntityConfig(
   env: Env,
+  userId: string,
   agentId: string,
   agent: {
     name: string;
@@ -29,7 +30,10 @@ export async function loadAgentEntityConfig(
     model: string;
   },
 ): Promise<AgentEntityConfig> {
-  const [tools, triggers] = await Promise.all([listAgentToolViews(env, agentId), readTriggers(env, agentId)]);
+  const [tools, triggers] = await Promise.all([
+    listAgentToolViews(env, agentId, userId),
+    readTriggers(env, agentId),
+  ]);
   return agentEntityConfig(agent, tools, triggers);
 }
 

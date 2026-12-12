@@ -51,7 +51,7 @@ Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_
 
 Groups record section access (Apps, Agents, Workflows, Tools, Models, Activities) and Editing per section, plus which **Settings** pages (Users, Groups, Agents, Model, Cost) members may open or edit, agent/app/widget grants, and optional **App Builder exposed in MCP**. A new group gets Agents and Apps with Editing on. Models and Activities have no Editing. **Settings** is open to every signed-in person; **Profile** is always the first page there. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section and every settings page. Someone in no group still opens Settings → Profile and the home welcome only.
 
-A person who can open an app can run its checked tools, agent turns, and database calls without those items granted on the group. Group tool checks are stored but a run does not consult them yet.
+A person who can open an app can run its checked tools, agent turns, and database calls without those items granted on the group. Group-recorded tools limit which enabled tools a member can pick on agents, apps, and workflows (union across their groups; admins see every enabled tool). Runs and app calls do not re-check that list.
 
 ## Settings and deployment config
 

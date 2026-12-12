@@ -1,3 +1,5 @@
+import { filterPickerToolRows, pickableToolKeySet } from "../access/groups.ts";
+import { toolPickerKeysForUser } from "../access/groups-db.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db";
 import { readAppAgentDbCalls, writeAppAgentDbCalls } from "../agents/agent-db-call-grants";
 import { selectConfiguredAgents } from "../agents/agent-functions";
@@ -144,18 +146,19 @@ async function focusOwned(env: Env, userId: string, appId: string): Promise<bool
 
 export async function interfaceToolChoices(env: Env, userId: string, appId: string): Promise<InterfaceToolChoice[] | null> {
   if (!(await focusOwned(env, userId, appId))) return null;
-  const [catalog, focus, allPresets, grantedPresets] = await Promise.all([
+  const [catalog, focus, allPresets, grantedPresets, groupKeys] = await Promise.all([
     loadToolCatalog(env),
     readAppFocus(env, appId),
     listAllToolPresets(env),
     readAppToolPresets(env, appId),
+    toolPickerKeysForUser(env, userId),
   ]);
   const fullSelected = new Set(
     selectAgentTools(catalog.tools, catalog.enabled, focus?.toolsConfigured ?? false, focus?.toolKeys ?? []).map(
       (plugin) => plugin.key,
     ),
   );
-  return catalog.tools
+  const choices = catalog.tools
     .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
     .map((plugin) => {
       const meta = catalog.instances.get(plugin.key);
@@ -179,6 +182,7 @@ export async function interfaceToolChoices(env: Env, userId: string, appId: stri
         presets,
       };
     });
+  return filterPickerToolRows(choices, groupKeys);
 }
 
 export async function saveInterfaceToolChoices(
@@ -188,12 +192,15 @@ export async function saveInterfaceToolChoices(
   input: readonly ToolGrantInput[] | readonly string[],
 ): Promise<InterfaceToolChoice[] | null> {
   if (!(await focusOwned(env, userId, appId))) return null;
-  const [catalog, allPresets] = await Promise.all([loadToolCatalog(env), listAllToolPresets(env)]);
-  const allowed = new Set(
-    catalog.tools
-      .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
-      .map((plugin) => plugin.key),
-  );
+  const [catalog, allPresets, groupKeys] = await Promise.all([
+    loadToolCatalog(env),
+    listAllToolPresets(env),
+    toolPickerKeysForUser(env, userId),
+  ]);
+  const deploymentKeys = catalog.tools
+    .filter((plugin) => isToolEnabled(catalog.enabled, plugin.key) && !toolPickerClosed(plugin.key))
+    .map((plugin) => plugin.key);
+  const allowed = pickableToolKeySet(deploymentKeys, groupKeys);
   const grants: ToolGrantInput[] = input.map((item) =>
     typeof item === "string" ? { key: item, full: true, presets: [] } : item,
   );

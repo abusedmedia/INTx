@@ -2,10 +2,12 @@ import { selectAgentDbCall } from "../agents/agent-db-call.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { getAgentForOwner, listAgentsForOwner } from "../agents/agents-db.ts";
 import { listWorkflowsForOwner } from "./store.ts";
+import { callableToolKeysForUser } from "../tools/tools.ts";
 import {
   isSleepStep,
   workflowCallIds,
   workflowNestError,
+  workflowStepToolKeys,
   type WorkflowNestNode,
   type WorkflowStepDef,
 } from "./steps.ts";
@@ -35,6 +37,16 @@ export async function listWorkflowDatabaseCalls(env: Env, ownerId: string): Prom
     }
   }
   return choices;
+}
+
+/** Group-filtered tool keys, plus any tool keys already on these steps so a workflow can be edited without breaking. */
+export async function workflowPickerToolKeys(
+  env: Env,
+  userId: string,
+  preserveFromSteps: readonly WorkflowStepDef[] | null,
+): Promise<Set<string>> {
+  const extra = preserveFromSteps ? workflowStepToolKeys(preserveFromSteps) : undefined;
+  return callableToolKeysForUser(env, userId, extra);
 }
 
 /** Refuse steps that name a tool, database call, or workflow this owner cannot use. */

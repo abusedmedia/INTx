@@ -1,8 +1,8 @@
 import { isAdminEmail } from "../auth/admins.ts";
 import { editingForUser, sectionsForUser } from "../access/groups-db.ts";
 import { readUser } from "../access/users-db.ts";
-import { callableToolKeys, listCallableTools } from "../tools/tools.ts";
-import { listWorkflowDatabaseCalls, workflowStepsError } from "./database-steps.ts";
+import { listCallableToolsForUser } from "../tools/tools.ts";
+import { listWorkflowDatabaseCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
 import { workflowSavePlan } from "./workflow-builder-plan.ts";
 import type { WorkflowDefinition } from "./steps.ts";
 import {
@@ -109,7 +109,7 @@ async function workflowBuilderCatalog(env: Env, ownerId: string): Promise<{
   databaseCalls: Awaited<ReturnType<typeof listWorkflowDatabaseCalls>>;
 }> {
   const [tools, databaseCalls] = await Promise.all([
-    listCallableTools(env),
+    listCallableToolsForUser(env, ownerId),
     listWorkflowDatabaseCalls(env, ownerId),
   ]);
   return { tools, databaseCalls };
@@ -122,7 +122,13 @@ async function stepsError(
   plan: { definition: WorkflowDefinition; stepsSent: boolean },
 ): Promise<string | null> {
   if (!plan.stepsSent) return null;
-  return workflowStepsError(env, userId, plan.definition.steps, await callableToolKeys(env), workflowId);
+  let preserve = null as WorkflowDefinition["steps"] | null;
+  if (workflowId) {
+    const current = await readOwnedWorkflow(env, userId, workflowId);
+    if (current) preserve = current.steps;
+  }
+  const allowed = await workflowPickerToolKeys(env, userId, preserve);
+  return workflowStepsError(env, userId, plan.definition.steps, allowed, workflowId);
 }
 
 async function workflowsOpenError(env: Env, userId: string): Promise<string | null> {
