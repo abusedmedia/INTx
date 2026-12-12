@@ -1,8 +1,13 @@
 import { parseRequestUrl } from "./request-url.ts";
 import { CODE_SECRET_PREFIX, type ToolHeader, type ToolPlugin, type ToolSecret, type ToolSetting, type ToolSettingValue, type ToolSettingsMode } from "./types.ts";
 
-function placeholderPattern(): RegExp {
-  return /\{([a-z][a-z0-9_]{0,31})\}/g;
+/** `{name}` is required; `{name?}` is optional and belongs in the query string only. */
+export function placeholderPattern(): RegExp {
+  return /\{([a-z][a-z0-9_]{0,31})(\?)?\}/g;
+}
+
+function samplePlaceholders(value: string): string {
+  return value.replace(placeholderPattern(), "x");
 }
 const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
 const BLOCKED_HEADERS = new Set(["host", "content-length", "transfer-encoding", "connection", "cookie", "authorization", "proxy-authorization"]);
@@ -106,23 +111,42 @@ export function placeholderNamesIn(value: string): string[] {
   return names;
 }
 
-export function findPlaceholders(value: string): { names: string[] } | { error: string } {
+export function optionalPlaceholderNamesIn(value: string): string[] {
   const names: string[] = [];
-  const pattern = placeholderPattern();
-  const stripped = value.replace(pattern, "x");
-  if (stripped.includes("{") || stripped.includes("}")) {
-    return { error: "Use {name} for a value the model fills in. The name is lowercase." };
-  }
   for (const match of value.matchAll(placeholderPattern())) {
+    if (match[2] !== "?") continue;
     const name = match[1];
     if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+export function findPlaceholders(value: string): { names: string[] } | { error: string } {
+  const names: string[] = [];
+  const stripped = samplePlaceholders(value);
+  if (stripped.includes("{") || stripped.includes("}")) {
+    return { error: "Use {name} for a value the model fills in. Use {name?} for an optional query value. The name is lowercase." };
+  }
+  const forms = new Map<string, boolean>();
+  for (const match of value.matchAll(placeholderPattern())) {
+    const name = match[1];
+    if (!name) continue;
+    const optional = match[2] === "?";
+    const prior = forms.get(name);
+    if (prior !== undefined && prior !== optional) {
+      return { error: `Use either {${name}} or {${name}?}, not both.` };
+    }
+    forms.set(name, optional);
+    if (!names.includes(name)) names.push(name);
   }
   if (names.length > 8) return { error: "Use at most 8 placeholders." };
   return { names };
 }
 
 /** An https URL, or http for localhost. Placeholders belong in the path or the query. */
-export function readRequestUrl(input: string): { url: string; names: string[] } | { error: string } {
+export function readRequestUrl(
+  input: string,
+): { url: string; names: string[]; optionalNames: string[] } | { error: string } {
   const trimmed = input.trim();
   if (!trimmed) return { error: "Enter an https URL." };
   if (trimmed.length > MAX_URL) return { error: "The URL is too long." };
@@ -136,12 +160,31 @@ export function readRequestUrl(input: string): { url: string; names: string[] } 
   if (authority.includes("{") || authority.includes("}")) {
     return { error: "Keep the host fixed. Use {name} in the path or the query." };
   }
+  const queryIndex = queryStringIndex(trimmed);
+  const pathPart = queryIndex === -1 ? trimmed : trimmed.slice(0, queryIndex);
+  if (/\{[a-z][a-z0-9_]{0,31}\?\}/.test(pathPart)) {
+    return { error: "Use {name?} only in the query." };
+  }
+
   const names = findPlaceholders(trimmed);
   if ("error" in names) return names;
-  const sample = trimmed.replace(placeholderPattern(), "x");
+  const optionalNames = optionalPlaceholderNamesIn(trimmed);
+  if (queryIndex === -1 && optionalNames.length > 0) {
+    return { error: "Optional placeholders belong in the query." };
+  }
+  const sample = samplePlaceholders(trimmed);
   const parsed = parseRequestUrl(sample);
   if (!parsed) return { error: "Enter an https URL." };
-  return { url: trimmed, names: names.names };
+  return { url: trimmed, names: names.names, optionalNames };
+}
+
+function queryStringIndex(url: string): number {
+  for (let index = 0; index < url.length; index += 1) {
+    if (url[index] !== "?") continue;
+    if (url[index + 1] === "}") continue;
+    return index;
+  }
+  return -1;
 }
 
 function readSettingValues(

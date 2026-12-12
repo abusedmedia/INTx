@@ -23,7 +23,8 @@ const tool: ToolPlugin = {
       type: "url",
       key: "url",
       label: "URL",
-      description: "https URL, or http for localhost. Use {name} in the path or query for a value the model fills in. The host stays fixed.",
+      description:
+        "https URL, or http for localhost. Use {name} in the path or query for a required value. Use {name?} in the query when the caller may omit it. The host stays fixed.",
       optional: true,
     },
     {

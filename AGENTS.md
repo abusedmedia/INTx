@@ -121,7 +121,7 @@ A tool is instantiable or private. **New tool** offers twelve instantiable kinds
 
 - Code and API tools can name a list of secrets. A PG tool names one connection. Dropbox: app key, app secret, refresh token. Drive, Sheets, Docs: client id, client secret, refresh token. Sheets Write and Docs Write start off. Trello: API key and token. HubSpot: access token and client token.
 - MCP server: https URL; optional bearer secret; or OAuth via Connect (refresh token encrypted with `SESSION_SECRET`). A call sends the access token and refreshes it. A named bearer secret replaces that sign-in.
-- API tool: method, URL, literal headers, body. `{name}` in path, query, or body is an argument. The host stays fixed.
+- API tool: method, URL, literal headers, body. `{name}` in path, query, or body is a required argument. `{name?}` in the query is optional; omit the argument to drop that query parameter. The host stays fixed.
 
 **Code tools.** Build is a chat. The app/tools model returns a name, a description, parameters, and `run(args, secrets)`. A turn that changes the tool saves that definition. Saving from the editor writes the source on its own. `LOADER` runs that source in a new Worker: arguments and secret values in, JSON out; no other `env`, no D1, no session; `fetch` for http(s) only. Each call is a new Worker. Deleting a code tool removes it. `worker_loaders` needs Workers Paid. When `LOADER` is missing, Tools hides New Code and the transform panel, and the API refuses those writes.
 

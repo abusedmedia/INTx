@@ -52,7 +52,18 @@ test("an HTTP URL keeps the host fixed and turns placeholders into arguments", (
   const local = readRequestUrl("http://127.0.0.1:8080/orders/{id}");
   assert.equal("error" in local, false);
   const read = readRequestUrl("https://example.com/orders/{id}?q={q}");
-  assert.deepEqual(read, { url: "https://example.com/orders/{id}?q={q}", names: ["id", "q"] });
+  assert.deepEqual(read, {
+    url: "https://example.com/orders/{id}?q={q}",
+    names: ["id", "q"],
+    optionalNames: [],
+  });
+  const optional = readRequestUrl("https://example.com/orders/{id}?q={q}&filter={filter?}");
+  assert.deepEqual(optional, {
+    url: "https://example.com/orders/{id}?q={q}&filter={filter?}",
+    names: ["id", "q", "filter"],
+    optionalNames: ["filter"],
+  });
+  assert.equal("error" in readRequestUrl("https://example.com/orders/{id?}"), true);
 
   const accepted = acceptHttpSettings(httpValues, "enable");
   assert.equal("error" in accepted, false);
@@ -64,6 +75,29 @@ test("an HTTP URL keeps the host fixed and turns placeholders into arguments", (
   assert.deepEqual(httpParameters(posted.values).required, ["id"]);
   const withBody = acceptHttpSettings({ ...httpValues, method: "GET", body: "{\"id\":1}" }, "save");
   assert.deepEqual(withBody, { error: "A GET or DELETE request has no body." });
+});
+
+test("an HTTP GET drops omitted optional query parameters", () => {
+  const values = {
+    ...httpValues,
+    url: "https://example.com/orders/{id}?q={q}&filter={filter?}&page={page?}",
+  };
+  const params = httpParameters(values);
+  assert.deepEqual(params.required, ["id", "q"]);
+
+  const withoutOptional = buildHttpCall(values, { id: "12", q: "open" }, { HTTP_ORDERS: "secret" });
+  assert.equal("error" in withoutOptional, false);
+  if ("error" in withoutOptional) return;
+  assert.equal(withoutOptional.call.url, "https://example.com/orders/12?q=open");
+
+  const withOptional = buildHttpCall(
+    values,
+    { id: "12", q: "open", filter: "vip", page: "2" },
+    { HTTP_ORDERS: "secret" },
+  );
+  assert.equal("error" in withOptional, false);
+  if ("error" in withOptional) return;
+  assert.equal(withOptional.call.url, "https://example.com/orders/12?q=open&filter=vip&page=2");
 });
 
 test("the request puts the secret on its header and fills the path", async () => {

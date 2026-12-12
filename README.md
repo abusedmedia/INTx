@@ -31,7 +31,8 @@ An admin can download a promotion file from Settings → Promote and apply it on
 **New tool** creates an enabled instance with a generated id (hidden; the model calls that id).
 
 - **Code** — `run(args, secrets)` in a Worker Loader isolate (`LOADER`; needs Workers Paid).
-- **API / PG / MCP / Dropbox / Drive / Sheets / Docs / Gmail / Trello / HubSpot** — call the service, then optional follow-up code. Sheets and Docs Write start off. Gmail Drafts start off. Gmail and MCP Account is Personal or Shared. Personal connects from the tool, from an app that has it checked (`intx.connection` / `intx.connect`), or from an agent chat. Shared is connected by someone who can edit Tools.
+- **API** — method, URL, headers, and body. `{name}` in the path, query, or body is required; `{name?}` in the query is optional (omit the argument to leave that parameter out). The host stays fixed.
+- **PG / MCP / Dropbox / Drive / Sheets / Docs / Gmail / Trello / HubSpot** — call the service, then optional follow-up code. Sheets and Docs Write start off. Gmail Drafts start off. Gmail and MCP Account is Personal or Shared. Personal connects from the tool, from an app that has it checked (`intx.connection` / `intx.connect`), or from an agent chat. Shared is connected by someone who can edit Tools.
 - **INTx Bridge** — Current User, Agents, Apps, Tools, Agent Activity, App Activity, Tool Activity, App Source, or Send Email (`EMAIL_FROM` + Email Routing).
 
 Template instances other than MCP can also define named **presets** (up to 16 per instance): a locked `fixedPayload` JSON object (with optional `{{field}}` placeholders) plus an optional `inputSchema` declaring only the fields the caller may supply. Agents and apps can grant Full tool access and/or individual enabled presets; workflows can call enabled presets directly; the Tools Test tab can test any saved preset.

@@ -1,10 +1,13 @@
-import { findPlaceholders, placeholderNamesIn, readRequestUrl } from "../instance-settings.ts";
+import {
+  findPlaceholders,
+  optionalPlaceholderNamesIn,
+  placeholderNamesIn,
+  placeholderPattern,
+  readRequestUrl,
+} from "../instance-settings.ts";
 import type { ToolHeader, ToolParameters, ToolSecret, ToolSettingValue, ToolSettingsMode } from "../types.ts";
 
 const METHODS_WITHOUT_BODY = new Set(["GET", "DELETE"]);
-function placeholderPattern(): RegExp {
-  return /\{([a-z][a-z0-9_]{0,31})\}/g;
-}
 const MAX_FILLED_URL = 4000;
 const MAX_URL_PLACEHOLDER = 500;
 const MAX_BODY_PLACEHOLDER = 1_000_000;
@@ -27,6 +30,9 @@ export function acceptHttpSettings(
   }
 
   if (METHODS_WITHOUT_BODY.has(method) && body) return { error: "A GET or DELETE request has no body." };
+  if (optionalPlaceholderNamesIn(body).length > 0) {
+    return { error: "Optional placeholders belong in the URL query." };
+  }
 
   for (const secret of secrets) {
     if (secret.header && headers.some((header) => header.name.toLowerCase() === secret.header.toLowerCase())) {
@@ -45,12 +51,16 @@ export function acceptHttpSettings(
 export function httpParameters(values: Record<string, ToolSettingValue>): ToolParameters {
   const properties: ToolParameters["properties"] = {};
   const required: string[] = [];
+  const optional = new Set(optionalUrlPlaceholderNames(values));
   for (const name of placeholderNames(values)) {
+    const optionalQuery = optional.has(name);
     properties[name] = {
       type: "string",
-      description: `Value for {${name}} in the request.`,
+      description: optionalQuery
+        ? `Optional value for {${name}?} in the query. Omit it to leave the parameter out.`
+        : `Value for {${name}} in the request.`,
     };
-    required.push(name);
+    if (!optionalQuery) required.push(name);
   }
   return { type: "object", properties, required };
 }
@@ -61,6 +71,10 @@ export function placeholderNames(values: Record<string, ToolSettingValue>): stri
   collect(stringValue(values.url), names, true);
   if (!METHODS_WITHOUT_BODY.has(method)) collect(stringValue(values.body), names, false);
   return names;
+}
+
+function optionalUrlPlaceholderNames(values: Record<string, ToolSettingValue>): string[] {
+  return optionalPlaceholderNamesIn(stringValue(values.url));
 }
 
 export type HttpCall = {
@@ -80,10 +94,14 @@ export function buildHttpCall(
   const read = readRequestUrl(template);
   if ("error" in read) return { error: "The request is not configured." };
   const names = placeholderNames(values);
-  const filledUrl = fill(template, args, names, true);
+  const optional = optionalUrlPlaceholderNames(values);
+  const optionalSet = new Set(optional);
+  const absentOptional = optional.filter((name) => !hasPlaceholderValue(args[name], true));
+  const urlTemplate = stripOptionalQueryPlaceholders(template, absentOptional);
+  const filledUrl = fill(urlTemplate, args, names, true, optionalSet);
   if (typeof filledUrl !== "string") return filledUrl;
   if (filledUrl.length > MAX_FILLED_URL) return { error: "The URL is too long." };
-  const configured = new URL(template.replace(placeholderPattern(), "x"));
+  const configured = new URL(samplePlaceholders(template));
   let filled: URL;
   try {
     filled = new URL(filledUrl);
@@ -107,7 +125,7 @@ export function buildHttpCall(
   if (!METHODS_WITHOUT_BODY.has(method)) {
     const templateBody = stringValue(values.body);
     if (templateBody) {
-      const filledBody = fill(templateBody, args, names, false);
+      const filledBody = fill(templateBody, args, names, false, new Set());
       if (typeof filledBody !== "string") return filledBody;
       body = filledBody;
     }
@@ -128,20 +146,50 @@ function fill(
   args: Record<string, unknown>,
   names: readonly string[],
   encode: boolean,
+  optional: ReadonlySet<string>,
 ): string | { error: string } {
   const max = encode ? MAX_URL_PLACEHOLDER : MAX_BODY_PLACEHOLDER;
   let failure: string | null = null;
-  const result = template.replace(placeholderPattern(), (match, name: string) => {
+  const pattern = placeholderPattern();
+  const result = template.replace(pattern, (match, name: string, optionalMark: string | undefined) => {
     if (!names.includes(name) || failure) return match;
     const value = placeholderText(args[name], max, !encode);
     if (typeof value !== "string") {
-      failure = value.error.replace("{name}", name);
+      if (optionalMark === "?" || optional.has(name)) {
+        failure = `Left ${match} in the URL after omitting optional parameters.`;
+      } else {
+        failure = value.error.replace("{name}", name);
+      }
       return match;
     }
     return encode ? encodeURIComponent(value) : value;
   });
   if (failure) return { error: failure };
   return result;
+}
+
+function samplePlaceholders(value: string): string {
+  return value.replace(placeholderPattern(), "x");
+}
+
+function hasPlaceholderValue(value: unknown, encode: boolean): boolean {
+  const max = encode ? MAX_URL_PLACEHOLDER : MAX_BODY_PLACEHOLDER;
+  return typeof placeholderText(value, max, !encode) === "string";
+}
+
+function stripOptionalQueryPlaceholders(template: string, absentNames: readonly string[]): string {
+  let result = template;
+  for (const name of absentNames) {
+    const token = `\\{${escapeRegExp(name)}\\?\\}`;
+    result = result.replace(new RegExp(`&[^&=]+=${token}`, "g"), "");
+    result = result.replace(new RegExp(`\\?[^&=]+=${token}&`, "g"), "?");
+    result = result.replace(new RegExp(`\\?[^&=]+=${token}$`), "");
+  }
+  return result;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function placeholderText(value: unknown, max: number, allowJson: boolean): string | { error: string } {
