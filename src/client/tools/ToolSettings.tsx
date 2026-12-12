@@ -1,6 +1,7 @@
 import { Button, Group, Modal, ScrollArea, Stack, Checkbox, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { api, messageOf } from "../api";
+import { downloadExport, exportFileName } from "../transfer/download";
 import { CODE_SECRET_PREFIX } from "../../tools/types";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
@@ -40,6 +41,7 @@ export function ToolSettings({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const savedSecretKey = savedSecrets.join("\n");
   useEffect(() => {
@@ -54,7 +56,20 @@ export function ToolSettings({
     trimmed !== savedName ||
     trimmedDescription !== savedDescription ||
     JSON.stringify(nextSecrets) !== JSON.stringify(savedSecrets);
-  const locked = busy || saving || deleting;
+  const locked = busy || saving || deleting || exporting;
+
+  async function exportBundle() {
+    if (!toolKey || locked) return;
+    setExporting(true);
+    setError(null);
+    try {
+      await downloadExport(`/api/admin/tools/${toolKey}/export`, exportFileName(savedName));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function save() {
     if (!onSave || locked) return;
@@ -142,7 +157,18 @@ export function ToolSettings({
           ) : null}
         </Stack>
       </ScrollArea>
-      {onDelete ? (
+      {toolKey ? (
+        <Stack gap="xs" className="intx-aside-footer">
+          <Button fullWidth variant="default" loading={exporting} disabled={saving || deleting} onClick={() => void exportBundle()}>
+            Export
+          </Button>
+          {onDelete ? (
+            <Button fullWidth color="red" variant="light" disabled={locked} onClick={() => setConfirming(true)}>
+              Delete
+            </Button>
+          ) : null}
+        </Stack>
+      ) : onDelete ? (
         <div className="intx-aside-footer">
           <Button fullWidth color="red" variant="light" disabled={locked} onClick={() => setConfirming(true)}>
             Delete

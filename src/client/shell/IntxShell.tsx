@@ -46,6 +46,7 @@ import {
   IconShare,
   IconStarFilled,
   IconTool,
+  IconUpload,
   IconUser,
   IconUsers,
   IconWebhook,
@@ -305,6 +306,7 @@ type ToolsShellProps = {
   onNewInstance: (pluginKey: string) => void;
   editing: boolean;
   workerLoaders?: boolean;
+  onImport?: () => void;
   children: ReactNode;
 };
 
@@ -803,11 +805,13 @@ export function IntxShell(
             onNavigate={closeNavIfMobile}
           >
             {toolsProps.editing ? (
-              <Menu position="bottom-start" width={260}>
-                <Menu.Target>
-                  <NavLink className="intx-navlink" label="New tool" leftSection={<IconPlus size={18} stroke={1.5} />} />
-                </Menu.Target>
-                <Menu.Dropdown>
+              <Group className="intx-nav-create-row" gap={4} wrap="nowrap" grow>
+                <Box style={{ flex: 1, minWidth: 0 }}>
+                <Menu position="bottom-start" width={260}>
+                  <Menu.Target>
+                    <NavLink className="intx-navlink" label="New tool" leftSection={<IconPlus size={18} stroke={1.5} />} />
+                  </Menu.Target>
+                  <Menu.Dropdown>
                   {toolsProps.workerLoaders !== false ? (
                     <Menu.Item
                       leftSection={<IconCode size={16} stroke={1.5} />}
@@ -918,8 +922,21 @@ export function IntxShell(
                   >
                     INTx Bridge
                   </Menu.Item>
-                </Menu.Dropdown>
-              </Menu>
+                  </Menu.Dropdown>
+                </Menu>
+                </Box>
+                {toolsProps.onImport ? (
+                  <NavLink
+                    className="intx-navlink"
+                    label="Import"
+                    leftSection={<IconUpload size={18} stroke={1.5} />}
+                    onClick={() => {
+                      closeNavIfMobile();
+                      toolsProps.onImport?.();
+                    }}
+                  />
+                ) : null}
+              </Group>
             ) : null}
             <SidebarOrderNav
               section="tools"

@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, messageOf } from "../api";
 import { CodeField } from "./CodeField";
 import type { ToolPresetView } from "./ToolPresets";
-import { argsFromTestInput, prettyTestOutput, type TestParameters } from "./test-input";
+import { argsFromRawJson, argsFromTestInput, prettyTestOutput, type TestParameters } from "./test-input";
 
 export function ToolTest({
   toolKey,
@@ -21,12 +21,14 @@ export function ToolTest({
   const names = Object.keys(parameters.properties);
   const [text, setText] = useState<Record<string, string>>({});
   const [flags, setFlags] = useState<Record<string, boolean>>({});
+  const [rawJson, setRawJson] = useState(false);
+  const [rawText, setRawText] = useState("{}");
   const [output, setOutput] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function run() {
-    const built = argsFromTestInput(parameters, text, flags);
+    const built = rawJson ? argsFromRawJson(parameters, rawText) : argsFromTestInput(parameters, text, flags);
     if ("error" in built) {
       setError(built.error);
       setOutput(null);
@@ -71,7 +73,31 @@ export function ToolTest({
               This tool takes no arguments.
             </Text>
           ) : (
-            names.map((name) => {
+            <>
+              <Checkbox
+                label="Raw JSON"
+                description="Paste one object. Keys are the parameter names."
+                checked={rawJson}
+                disabled={running}
+                onChange={(event) => setRawJson(event.currentTarget.checked)}
+              />
+              {rawJson ? (
+                <CodeField
+                  label="Input"
+                  path={`tool-test://${toolKey}/${callName ?? presetName ?? "run"}/input.json`}
+                  language="json"
+                  value={rawText}
+                  readOnly={false}
+                  folding
+                  lineNumbers="off"
+                  minRows={8}
+                  maxRows={24}
+                  disabled={running}
+                  onChange={setRawText}
+                />
+              ) : null}
+              {!rawJson
+                ? names.map((name) => {
               const property = parameters.properties[name];
               const required = parameters.required.includes(name);
               if (property.type === "boolean") {
@@ -127,6 +153,8 @@ export function ToolTest({
                 />
               );
             })
+                : null}
+            </>
           )}
           {output === null ? (
             <Stack gap="xs">

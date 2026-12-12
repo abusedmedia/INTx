@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import type { Hono } from "hono";
 import type { AppEnv } from "../auth/auth.ts";
 import { exportOwnedBundle } from "./export-bundle.ts";
+import { exportToolBundle } from "./export-tool-source.ts";
 import { MAX_EXPORT_CHARS, parseExportDocument, type ItemKind } from "./format.ts";
 import { importBundle } from "./import-bundle.ts";
 
@@ -9,6 +10,7 @@ export function mountImportRoutes(app: Hono<AppEnv>): void {
   app.get("/api/agents/:agentId/export", (c) => sendExport(c, "agent", c.req.param("agentId")));
   app.get("/api/apps/:appId/export", (c) => sendExport(c, "app", c.req.param("appId")));
   app.get("/api/workflows/:id/export", (c) => sendExport(c, "workflow", c.req.param("id")));
+  app.get("/api/admin/tools/:key/export", (c) => sendToolExport(c, c.req.param("key")));
 
   app.post("/api/import", async (c) => {
     const user = c.get("user");
@@ -28,6 +30,18 @@ export function mountImportRoutes(app: Hono<AppEnv>): void {
     const result = await importBundle(c.env, user, doc, { dryRun });
     if ("error" in result) return c.json({ error: result.error }, 400);
     return c.json(result, dryRun ? 200 : 201);
+  });
+}
+
+async function sendToolExport(c: Context<AppEnv>, key: string) {
+  const doc = await exportToolBundle(c.env, key);
+  if ("error" in doc) return c.json({ error: doc.error }, 404);
+  const item = doc.items.find((entry) => entry.kind === "tool" && entry.ref === doc.primary.ref);
+  const name = item && item.kind === "tool" ? item.payload.name : "export";
+  const filename = `${downloadName(name)}-bundle.intx.json`;
+  return c.body(JSON.stringify(doc, null, 2), 200, {
+    "content-type": "application/json; charset=utf-8",
+    "content-disposition": `attachment; filename="${filename}"`,
   });
 }
 

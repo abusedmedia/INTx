@@ -87,6 +87,18 @@ test("the request puts the secret on its header and fills the path", async () =>
   if ("error" in nested) return;
   assert.equal(nested.call.body, "{\"id\":\"{q}\",\"q\":\"kept\"}");
 
+  const wide = "x".repeat(600);
+  const posted = buildHttpCall(
+    { ...httpValues, method: "POST", url: "https://example.com/sync", body: "{\"rows\":{rows}}" },
+    { rows: wide },
+    { HTTP_ORDERS: secret },
+  );
+  assert.equal("error" in posted, false);
+  if ("error" in posted) return;
+  assert.equal(posted.call.body, `{"rows":${wide}}`);
+  const pathTooLong = buildHttpCall(httpValues, { id: "x".repeat(501) }, { HTTP_ORDERS: secret });
+  assert.deepEqual(pathTooLong, { error: "id is too long." });
+
   let seenUrl = "";
   const result = await performHttpRequest(httpValues, { id: "12" }, { HTTP_ORDERS: secret }, async (url, init) => {
     seenUrl = String(url);

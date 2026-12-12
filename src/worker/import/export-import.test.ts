@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assembleBundle, orderWorkflowRefs, type ExportSources } from "./bundle.ts";
+import { assembleBundle, assembleToolExport, orderWorkflowRefs, type ExportSources } from "./bundle.ts";
 import { acceptedSchema, parseExportDocument, refToken } from "./format.ts";
 import { stepsFromPortable } from "./portable-steps.ts";
 import { resolveToolRef, type ToolCandidate } from "./tool-resolve.ts";
@@ -104,6 +104,24 @@ test("an item export leaves dependencies as external links", () => {
   );
   assert.equal(doc.edges.some((edge) => edge.rel === "agent" && edge.external === true), true);
   assert.match(doc.warnings.join("\n"), /not in this file/);
+});
+
+test("a tool export round-trips through the parser", () => {
+  const doc = assembleToolExport({
+    kind: "instance",
+    name: "Mail API",
+    description: "Send mail.",
+    pluginKey: "http_request",
+    settings: { url: "https://example.test" },
+    folder: "",
+    starred: false,
+    enabled: true,
+    followup: null,
+    presets: [],
+  });
+  assert.equal(doc.primary.kind, "tool");
+  const parsed = parseExportDocument(doc);
+  assert.equal("error" in parsed, false);
 });
 
 test("tool matching needs one enabled tool with that plugin and name", () => {

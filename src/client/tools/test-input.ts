@@ -61,6 +61,87 @@ export function argsFromTestInput(
   return { args };
 }
 
+export function argsFromRawJson(
+  parameters: TestParameters,
+  raw: string,
+): { args: Record<string, unknown> } | { error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    if (parameters.required.length === 0) return { args: {} };
+    return { error: "Enter JSON input." };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { error: "Enter valid JSON." };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { error: "Enter a JSON object." };
+  }
+  const input = parsed as Record<string, unknown>;
+  for (const key of Object.keys(input)) {
+    if (!(key in parameters.properties)) return { error: `${key} is not a parameter on this tool.` };
+  }
+  const args: Record<string, unknown> = {};
+  for (const [name, property] of Object.entries(parameters.properties)) {
+    const required = parameters.required.includes(name);
+    const present = Object.prototype.hasOwnProperty.call(input, name) && input[name] !== undefined;
+    if (!present) {
+      if (required) return { error: `Missing ${name}.` };
+      if (property.type === "boolean") args[name] = false;
+      continue;
+    }
+    const read = readRawField(property, input[name], name);
+    if ("error" in read) return read;
+    args[name] = read.value;
+  }
+  return { args };
+}
+
+function readRawField(
+  property: TestProperty,
+  raw: unknown,
+  name: string,
+): { value: unknown } | { error: string } {
+  if (property.enum && property.enum.length > 0) {
+    if (typeof raw !== "string" || !property.enum.includes(raw)) {
+      return { error: `${name} must be one of: ${property.enum.join(", ")}.` };
+    }
+    return { value: raw };
+  }
+  if (property.type === "boolean") {
+    if (typeof raw !== "boolean") return { error: `${name} must be true or false.` };
+    return { value: raw };
+  }
+  if (property.type === "number") {
+    if (typeof raw !== "number" || !Number.isFinite(raw)) return { error: `${name} must be a number.` };
+    return { value: raw };
+  }
+  if (property.type === "array") {
+    if (!Array.isArray(raw)) return { error: `${name} must be a list.` };
+    return { value: raw };
+  }
+  if (property.type === "object") {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: `${name} must be an object.` };
+    return { value: raw };
+  }
+  const asString = scalarStringForPlaceholder(raw);
+  if (asString === null) return { error: `${name} must be text, a number, true or false, or JSON.` };
+  return { value: asString };
+}
+
+function scalarStringForPlaceholder(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (value !== null && typeof value === "object") return JSON.stringify(value);
+  return null;
+}
+
 export function prettyTestOutput(output: string): string {
   try {
     return JSON.stringify(JSON.parse(output), null, 2);

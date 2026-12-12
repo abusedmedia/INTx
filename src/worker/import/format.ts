@@ -3,6 +3,10 @@ import { agentSharing, type AgentSharing } from "../agents/agent-sharing.ts";
 import { reservedIdent } from "../agents/agent-store.ts";
 import { MAX_AGENT_INSTRUCTIONS } from "../agents/agents-defaults.ts";
 import { normalizeInterfaceName } from "../apps/app-source.ts";
+import { isToolKey } from "../../tools/select.ts";
+import { MAX_CRAFTED_CODE, MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../tools/crafted-source.ts";
+import { isPresetName } from "../tools/tool-preset.ts";
+import { MAX_SIDEBAR_FOLDER } from "../shell/sidebar-placement.ts";
 import { MAX_WORKFLOW_DESCRIPTION, MAX_WORKFLOW_NAME } from "../workflows/steps.ts";
 
 export const EXPORT_FORMAT = "intx.export";
@@ -11,7 +15,7 @@ export const EXPORT_VERSION = 1;
 export const CODE_PLUGIN_KEY = "code";
 export const MAX_EXPORT_CHARS = 2_000_000;
 
-export type ItemKind = "app" | "agent" | "workflow";
+export type ItemKind = "app" | "agent" | "workflow" | "tool";
 
 export type ToolRef = {
   pluginKey: string;
@@ -59,10 +63,46 @@ export type WorkflowPayload = {
   steps: PortableStep[];
 };
 
+export type ToolExportPreset = {
+  name: string;
+  enabled: boolean;
+  description: string;
+  inputSchema: string;
+  fixedPayload: string;
+};
+
+export type ToolInstancePayload = {
+  kind: "instance";
+  name: string;
+  description: string;
+  pluginKey: string;
+  settings: Record<string, unknown>;
+  folder: string;
+  starred: boolean;
+  enabled: boolean;
+  followup: string | null;
+  presets: ToolExportPreset[];
+};
+
+export type ToolCodePayload = {
+  kind: "code";
+  name: string;
+  description: string;
+  parameters: unknown;
+  code: string;
+  secrets: string[];
+  folder: string;
+  starred: boolean;
+  enabled: boolean;
+};
+
+export type ToolPayload = ToolInstancePayload | ToolCodePayload;
+
 export type ExportItem =
   | { ref: string; kind: "agent"; payload: AgentPayload }
   | { ref: string; kind: "app"; payload: AppPayload }
-  | { ref: string; kind: "workflow"; payload: WorkflowPayload };
+  | { ref: string; kind: "workflow"; payload: WorkflowPayload }
+  | { ref: string; kind: "tool"; payload: ToolPayload };
 
 export type ExportEdge =
   | { from: string; rel: "tool"; tool: ToolRef }
@@ -208,6 +248,11 @@ function readItem(value: unknown): { item: ExportItem } | { error: string } {
   }
   if (kind === "app") {
     const payload = readAppPayload(body.payload);
+    if ("error" in payload) return payload;
+    return { item: { ref, kind, payload: payload.payload } };
+  }
+  if (kind === "tool") {
+    const payload = readToolPayload(body.payload);
     if ("error" in payload) return payload;
     return { item: { ref, kind, payload: payload.payload } };
   }
@@ -383,8 +428,100 @@ function readWarnings(value: unknown): { warnings: string[] } | { error: string 
   return { warnings: value };
 }
 
+function readToolPayload(value: unknown): { payload: ToolPayload } | { error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "A tool in the export is not valid." };
+  const body = value as Record<string, unknown>;
+  const folder = readExportFolder(body.folder);
+  if (folder === null) return { error: "A tool folder name is too long." };
+  const starred = body.starred === true;
+  const enabled = body.enabled !== false;
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name || name.length > MAX_CRAFTED_NAME) return { error: "Name each tool." };
+  const description = typeof body.description === "string" ? body.description : "";
+  if (description.length > MAX_CRAFTED_DESCRIPTION) return { error: "A tool description is too long." };
+  if (body.kind === "code") {
+    const code = typeof body.code === "string" ? body.code : "";
+    if (code.length > MAX_CRAFTED_CODE) return { error: "A tool's source is too long." };
+    const secrets = Array.isArray(body.secrets) ? body.secrets.filter((item): item is string => typeof item === "string") : [];
+    if (secrets.length > 16) return { error: "A tool lists too many secret names." };
+    return {
+      payload: {
+        kind: "code",
+        name,
+        description,
+        parameters: body.parameters ?? {},
+        code,
+        secrets,
+        folder,
+        starred,
+        enabled,
+      },
+    };
+  }
+  if (body.kind !== "instance") return { error: "A tool in the export is not valid." };
+  const pluginKey = typeof body.pluginKey === "string" ? body.pluginKey.trim() : "";
+  if (!pluginKey || !isToolKey(pluginKey)) return { error: "A tool in the export is not valid." };
+  if (!body.settings || typeof body.settings !== "object" || Array.isArray(body.settings)) {
+    return { error: "A tool in the export is not valid." };
+  }
+  const followup =
+    body.followup === null || body.followup === undefined
+      ? null
+      : typeof body.followup === "string"
+        ? body.followup
+        : null;
+  if (body.followup !== null && body.followup !== undefined && followup === null) {
+    return { error: "A tool follow-up is too long." };
+  }
+  if (followup !== null && followup.length > MAX_CRAFTED_CODE) return { error: "A tool follow-up is too long." };
+  const presets = readToolExportPresets(body.presets);
+  if (!presets) return { error: "A tool preset in the export is not valid." };
+  return {
+    payload: {
+      kind: "instance",
+      name,
+      description,
+      pluginKey,
+      settings: body.settings as Record<string, unknown>,
+      folder,
+      starred,
+      enabled,
+      followup,
+      presets,
+    },
+  };
+}
+
+function readToolExportPresets(value: unknown): ToolExportPreset[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 16) return null;
+  const presets: ToolExportPreset[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const body = item as Record<string, unknown>;
+    const name = typeof body.name === "string" ? body.name.trim().toLowerCase() : "";
+    if (!isPresetName(name)) return null;
+    if (typeof body.enabled !== "boolean") return null;
+    const description = typeof body.description === "string" ? body.description : "";
+    if (description.length > 300) return null;
+    const inputSchema = typeof body.inputSchema === "string" ? body.inputSchema : "";
+    const fixedPayload = typeof body.fixedPayload === "string" ? body.fixedPayload : "";
+    if (inputSchema.length > 8000 || fixedPayload.length > 8000) return null;
+    presets.push({ name, enabled: body.enabled, description, inputSchema, fixedPayload });
+  }
+  return presets;
+}
+
+function readExportFolder(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return "";
+  if (typeof value !== "string") return null;
+  const folder = value.trim();
+  if (folder.length > MAX_SIDEBAR_FOLDER) return null;
+  return folder;
+}
+
 function itemKind(value: unknown): ItemKind | null {
-  if (value === "app" || value === "agent" || value === "workflow") return value;
+  if (value === "app" || value === "agent" || value === "workflow" || value === "tool") return value;
   return null;
 }
 

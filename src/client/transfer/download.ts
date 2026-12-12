@@ -25,7 +25,16 @@ export function exportFileName(name: string): string {
   return `${cleaned || "export"}-bundle.intx.json`;
 }
 
-export function openImported(kind: "app" | "agent" | "workflow", id: string): void {
+export function openImported(kind: "app" | "agent" | "workflow" | "tool", id: string): void {
+  if (kind === "tool") {
+    const next = `/tools?t=${encodeURIComponent(id)}`;
+    if (isExtensionContext()) {
+      window.location.assign(`${window.location.pathname}${window.location.search}#${next}`);
+      return;
+    }
+    window.location.assign(next);
+    return;
+  }
   const path = kind === "agent" ? "/agents" : kind === "app" ? "/apps" : "/workflows";
   const key = kind === "agent" ? "a" : kind === "app" ? "i" : "w";
   const next = `${path}?${key}=${encodeURIComponent(id)}`;

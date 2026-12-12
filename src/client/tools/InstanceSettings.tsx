@@ -8,6 +8,7 @@ import {
 } from "../../tools/bridge/tool";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
+import { downloadExport, exportFileName } from "../transfer/download";
 
 export type InstanceField = {
   type: "choice" | "string" | "text" | "secret" | "secrets" | "headers" | "url";
@@ -40,6 +41,7 @@ export function InstanceSettings({
   onPlacement,
   onToggleEnabled,
   onDelete,
+  toolKey,
 }: {
   name: string;
   description: string;
@@ -55,6 +57,7 @@ export function InstanceSettings({
   onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
   onToggleEnabled: (enabled: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
+  toolKey: string;
 }) {
   const savedJson = JSON.stringify(savedSettings ?? {});
   const fieldsJson = JSON.stringify(fields);
@@ -64,6 +67,7 @@ export function InstanceSettings({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setName(savedName);
@@ -75,7 +79,20 @@ export function InstanceSettings({
   const identityDirty = trimmed !== savedName || trimmedDescription !== savedDescription;
   const settingsDirty = JSON.stringify(values) !== JSON.stringify(initialValues(fields, JSON.parse(savedJson) as InstanceValues));
   const dirty = identityDirty || settingsDirty;
-  const locked = busy || saving || deleting;
+  const locked = busy || saving || deleting || exporting;
+
+  async function exportBundle() {
+    if (locked) return;
+    setExporting(true);
+    setError(null);
+    try {
+      await downloadExport(`/api/admin/tools/${toolKey}/export`, exportFileName(savedName));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function save() {
     if (locked || !fields) return;
@@ -182,11 +199,14 @@ export function InstanceSettings({
           ) : null}
         </Stack>
       </ScrollArea>
-      <div className="intx-aside-footer">
+      <Stack gap="xs" className="intx-aside-footer">
+        <Button fullWidth variant="default" loading={exporting} disabled={saving || deleting} onClick={() => void exportBundle()}>
+          Export
+        </Button>
         <Button fullWidth color="red" variant="light" disabled={locked} onClick={() => setConfirming(true)}>
           Delete
         </Button>
-      </div>
+      </Stack>
       <Modal
         opened={confirming}
         onClose={() => {

@@ -20,6 +20,7 @@ import { PrivateToolSettings, ToolSettings } from "./ToolSettings";
 import { ToolPresets } from "./ToolPresets";
 import { PresetToolTest, ToolTest } from "./ToolTest";
 import { ToolTriggers } from "./ToolTriggers";
+import { ImportModal } from "../transfer/ImportModal";
 
 const CodeToolEditor = lazy(() => import("./CodeToolEditor").then((mod) => ({ default: mod.CodeToolEditor })));
 
@@ -96,6 +97,7 @@ export function ToolsPage({
   const [error, setError] = useState<string | null>(null);
   const [oauthNote, setOauthNote] = useState<string | null>(null);
   const [presetsReload, setPresetsReload] = useState(0);
+  const [importOpen, setImportOpen] = useState(false);
   const creating = useRef(false);
   const selectedKeyRef = useRef(selectedKey);
   const runningRef = useRef(runningByKey);
@@ -415,6 +417,7 @@ export function ToolsPage({
   const showBuild = Boolean(selected && !selected.private && editing && (selected.crafted ? showCodeTools : showTransform));
 
   return (
+    <>
     <IntxShell
       user={user}
       admin={admin}
@@ -437,6 +440,7 @@ export function ToolsPage({
       onNewInstance={(plugin) => void onNewInstance(plugin)}
       editing={editing}
       workerLoaders={workerLoaders}
+      onImport={() => setImportOpen(true)}
     >
       <Box className={`intx-page ${selected ? "intx-page--interface" : "intx-page--empty"}`}>
         {error ? (
@@ -567,6 +571,7 @@ export function ToolsPage({
                       onPlacement={(placement) => onPlacement(selected.key, placement)}
                       onToggleEnabled={(enabled) => onToggleTool(selected, enabled)}
                       onDelete={() => onDelete(selected)}
+                      toolKey={selected.key}
                     />
                   ) : (
                     <ToolSettings
@@ -680,6 +685,8 @@ export function ToolsPage({
         )}
       </Box>
     </IntxShell>
+    <ImportModal opened={importOpen} onClose={() => setImportOpen(false)} />
+    </>
   );
 }
 

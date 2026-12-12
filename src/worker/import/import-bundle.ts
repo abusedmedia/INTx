@@ -26,6 +26,7 @@ import {
   type PortableStep,
   type ToolRef,
 } from "./format.ts";
+import { createImportedTool, rollbackImportedTool, toolExportItem } from "./create-imported-tool.ts";
 import { resolveToolRef, toolCandidates, type ToolCandidate } from "./tool-resolve.ts";
 
 export type ImportedItem = {
@@ -49,6 +50,9 @@ export async function importBundle(
   doc: ExportDocument,
   options: { dryRun?: boolean } = {},
 ): Promise<ImportResult | { error: string }> {
+  if (doc.primary.kind === "tool") {
+    return importToolBundle(env, user, doc, options);
+  }
   if (doc.items.filter((item) => item.kind === "app").length > 1) return { error: "Import one app at a time." };
   const closed = await editingError(env, user, new Set(doc.items.map((item) => item.kind)));
   if (closed) return { error: closed };
@@ -300,11 +304,43 @@ async function rollback(env: Env, userId: string, created: readonly Created[]): 
     try {
       if (item.kind === "app") await deleteApp(env, userId, item.id);
       else if (item.kind === "workflow") await deleteWorkflow(env, userId, item.id);
+      else if (item.kind === "tool") await rollbackImportedTool(env, item.id);
       else await deleteOwnedAgent(env, userId, item.id);
     } catch {
       // Keep removing the rest of this import.
     }
   }
+}
+
+async function importToolBundle(
+  env: Env,
+  user: { id: string; email: string },
+  doc: ExportDocument,
+  options: { dryRun?: boolean } = {},
+): Promise<ImportResult | { error: string }> {
+  const closed = await editingError(env, user, new Set(["tool"]));
+  if (closed) return { error: closed };
+  const payload = toolExportItem(doc);
+  if ("error" in payload) return payload;
+  const ref = doc.primary.ref;
+  const warnings = [...doc.warnings];
+  if (options.dryRun) {
+    return {
+      primary: { kind: "tool", id: "", name: payload.name, ref },
+      created: [{ kind: "tool", id: "", name: payload.name, ref }],
+      warnings,
+    };
+  }
+  const created = await createImportedTool(env, payload);
+  if ("error" in created) return created;
+  if (created.name !== payload.name.trim()) {
+    warnings.push(`Saved as ${created.name} because a tool with that name already exists here.`);
+  }
+  return {
+    primary: { kind: "tool", id: created.key, name: created.name, ref },
+    created: [{ kind: "tool", id: created.key, name: created.name, ref }],
+    warnings,
+  };
 }
 
 function resolveTools(doc: ExportDocument, tools: readonly ToolCandidate[], warnings: string[]): Map<string, string> {
@@ -448,7 +484,8 @@ async function editingError(
     editingForUser(env, user.id, admin),
   ]);
   for (const kind of kinds) {
-    const section = kind === "app" ? "apps" : kind === "agent" ? "agents" : "workflows";
+    const section =
+      kind === "app" ? "apps" : kind === "agent" ? "agents" : kind === "tool" ? "tools" : "workflows";
     if (!sections.includes(section)) return "This section is not open to you.";
     if (!editing.includes(section)) return "Editing is not open for this section.";
   }

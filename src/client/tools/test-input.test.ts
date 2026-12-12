@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { argsFromTestInput, prettyTestOutput } from "./test-input.ts";
+import { argsFromRawJson, argsFromTestInput, prettyTestOutput } from "./test-input.ts";
 
 const parameters = {
   type: "object",
@@ -29,6 +29,26 @@ test("a test input keeps the fields the tool declared", () => {
   assert.equal(argsFromTestInput(parameters, { sql: "select 1", value: "[]" }, {}).error, "Enter an object for value.");
   assert.equal(prettyTestOutput("{\"rows\":[]}"), "{\n  \"rows\": []\n}");
   assert.equal(prettyTestOutput("not json"), "not json");
+});
+
+test("raw JSON input stringifies nested values for string parameters", () => {
+  const http = {
+    type: "object",
+    properties: {
+      range: { type: "string" },
+      rows: { type: "string" },
+    },
+    required: ["range", "rows"],
+  };
+  const built = argsFromRawJson(
+    http,
+    JSON.stringify({ range: "Sheet1!A1", rows: [{ a: 1 }] }),
+  );
+  assert.deepEqual(built, {
+    args: { range: "Sheet1!A1", rows: '[{"a":1}]' },
+  });
+  assert.equal(argsFromRawJson(http, "{}").error, "Missing range.");
+  assert.equal(argsFromRawJson(http, "{\"rows\":[],\"extra\":1}").error, "extra is not a parameter on this tool.");
 });
 
 test("a fixed list uses one of its values", () => {

@@ -6,7 +6,8 @@ function placeholderPattern(): RegExp {
   return /\{([a-z][a-z0-9_]{0,31})\}/g;
 }
 const MAX_FILLED_URL = 4000;
-const MAX_PLACEHOLDER = 500;
+const MAX_URL_PLACEHOLDER = 500;
+const MAX_BODY_PLACEHOLDER = 1_000_000;
 
 export function acceptHttpSettings(
   values: Record<string, ToolSettingValue>,
@@ -128,29 +129,40 @@ function fill(
   names: readonly string[],
   encode: boolean,
 ): string | { error: string } {
-  let missing: string | null = null;
+  const max = encode ? MAX_URL_PLACEHOLDER : MAX_BODY_PLACEHOLDER;
+  let failure: string | null = null;
   const result = template.replace(placeholderPattern(), (match, name: string) => {
-    if (!names.includes(name)) return match;
-    const value = placeholderValue(args[name]);
-    if (value === null) {
-      missing = `Pass ${name}.`;
+    if (!names.includes(name) || failure) return match;
+    const value = placeholderText(args[name], max, !encode);
+    if (typeof value !== "string") {
+      failure = value.error.replace("{name}", name);
       return match;
     }
     return encode ? encodeURIComponent(value) : value;
   });
-  if (missing) return { error: missing };
+  if (failure) return { error: failure };
   return result;
 }
 
-function placeholderValue(value: unknown): string | null {
+function placeholderText(value: unknown, max: number, allowJson: boolean): string | { error: string } {
+  let text: string | null = null;
   if (typeof value === "string") {
     const trimmed = value.trim();
-    if (!trimmed || trimmed.length > MAX_PLACEHOLDER) return null;
-    return trimmed;
+    text = trimmed ? trimmed : null;
+  } else if (typeof value === "number" && Number.isFinite(value)) {
+    text = String(value);
+  } else if (typeof value === "boolean") {
+    text = value ? "true" : "false";
+  } else if (allowJson && value !== null && typeof value === "object") {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = null;
+    }
   }
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  if (typeof value === "boolean") return value ? "true" : "false";
-  return null;
+  if (!text) return { error: "Pass {name}." };
+  if (text.length > max) return { error: "{name} is too long." };
+  return text;
 }
 
 function collect(value: string, names: string[], strict: boolean) {

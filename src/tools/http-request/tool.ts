@@ -36,7 +36,7 @@ const tool: ToolPlugin = {
       type: "text",
       key: "body",
       label: "Body",
-      description: "Sent with POST, PUT, and PATCH. {name} is filled by the model. Leave it empty to send no body.",
+      description: "Sent with POST, PUT, and PATCH. {name} is filled by the model. The name is lowercase. Leave it empty to send no body.",
       maxLength: 8000,
       optional: true,
     },

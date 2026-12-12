@@ -4,7 +4,7 @@ import { api, messageOf } from "../api";
 import { openImported } from "./download";
 
 type Imported = {
-  kind: "app" | "agent" | "workflow";
+  kind: "app" | "agent" | "workflow" | "tool";
   id: string;
   name: string;
   ref: string;
@@ -71,7 +71,8 @@ export function ImportModal({ opened, onClose }: { opened: boolean; onClose: () 
     <Modal opened={opened} onClose={onClose} title="Import" closeOnClickOutside={!busy}>
       <Stack>
         <Text size="sm">
-          Choose an export file. Import creates new items you own. Tools are matched by name on this deployment.
+          Choose an export file. Import creates new items you own. Agent, app, and workflow exports match tools by name on
+          this deployment. A tool export creates a new tool.
         </Text>
         <FileButton accept=".json,application/json" onChange={(file) => void readFile(file)} disabled={busy}>
           {(props) => (
@@ -89,7 +90,14 @@ export function ImportModal({ opened, onClose }: { opened: boolean; onClose: () 
               .filter((item) => item.ref !== preview.primary.ref)
               .map((item) => (
                 <Text key={item.ref} size="sm" c="dimmed">
-                  {item.kind === "agent" ? "Agent" : item.kind === "workflow" ? "Workflow" : "App"} · {item.name}
+                  {item.kind === "agent"
+                    ? "Agent"
+                    : item.kind === "workflow"
+                      ? "Workflow"
+                      : item.kind === "tool"
+                        ? "Tool"
+                        : "App"}{" "}
+                  · {item.name}
                 </Text>
               ))}
           </Stack>

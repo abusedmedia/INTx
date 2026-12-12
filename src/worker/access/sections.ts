@@ -89,6 +89,7 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "PUT" && /^\/api\/admin\/tools\/[^/]+\/triggers$/.test(path)) return "tools";
   if (method === "PUT" && /^\/api\/admin\/tools\/[^/]+\/presets$/.test(path)) return "tools";
   if (method === "PUT" && /^\/api\/admin\/tools\/[^/]+\/pricing$/.test(path)) return "tools";
+  if (method === "GET" && /^\/api\/admin\/tools\/[^/]+\/export$/.test(path)) return "tools";
   if (method === "POST" && /^\/api\/admin\/tools\/[^/]+\/api-token$/.test(path)) return "tools";
   if ((method === "POST" || method === "DELETE") && /^\/api\/admin\/tools\/[^/]+\/oauth$/.test(path)) return "tools";
 

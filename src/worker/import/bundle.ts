@@ -13,6 +13,7 @@ import {
   type ExportItem,
   type ItemKind,
   type PortableStep,
+  type ToolPayload,
   type ToolRef,
 } from "./format.ts";
 
@@ -64,6 +65,20 @@ export type ExportSources = {
   workflows: WorkflowExportSource[];
   tools: Map<string, ToolRef>;
 };
+
+export function assembleToolExport(payload: ToolPayload): ExportDocument {
+  const used = new Set<string>();
+  const ref = slugFor(payload.name, used);
+  return {
+    format: EXPORT_FORMAT,
+    version: EXPORT_VERSION,
+    exportedAt: new Date().toISOString(),
+    primary: { kind: "tool", ref },
+    items: [{ ref, kind: "tool", payload }],
+    edges: [],
+    warnings: [],
+  };
+}
 
 /** One file. `bundle` keeps owned dependencies that were passed in. Others become external links. */
 export function assembleBundle(
@@ -159,7 +174,9 @@ export function assembleBundle(
       ? agentRefs.get(primary.id)
       : primary.kind === "app"
         ? appRefs.get(primary.id)
-        : workflowRefs.get(primary.id);
+        : primary.kind === "workflow"
+          ? workflowRefs.get(primary.id)
+          : undefined;
   if (!primaryRef) return { error: "That item was not found." };
   return {
     format: EXPORT_FORMAT,
@@ -327,7 +344,13 @@ function includedIds(
   const apps = new Map(sources.apps.map((app) => [app.id, app]));
   const workflows = new Map(sources.workflows.map((workflow) => [workflow.id, workflow]));
   const present =
-    primary.kind === "agent" ? agents.has(primary.id) : primary.kind === "app" ? apps.has(primary.id) : workflows.has(primary.id);
+    primary.kind === "agent"
+      ? agents.has(primary.id)
+      : primary.kind === "app"
+        ? apps.has(primary.id)
+        : primary.kind === "workflow"
+          ? workflows.has(primary.id)
+          : false;
   if (!present) return { error: "That item was not found." };
   const keep = { agents: new Set<string>(), apps: new Set<string>(), workflows: new Set<string>() };
   const queue: { kind: ItemKind; id: string }[] = [primary];
