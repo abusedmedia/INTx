@@ -1,5 +1,4 @@
 import {
-  ActionIcon,
   Alert,
   Button,
   Checkbox,
@@ -11,7 +10,7 @@ import {
   TextInput,
   UnstyledButton,
 } from "@mantine/core";
-import { IconChevronRight, IconTrash } from "@tabler/icons-react";
+import { IconChevronRight } from "@tabler/icons-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, messageOf } from "../api";
 import {
@@ -49,11 +48,8 @@ export type GroupRecord = {
   appBuilderMcp?: boolean;
 };
 
-type GroupMember = { id: string; email: string; name: string };
-
 type GroupDetail = {
   group: GroupRecord;
-  members: GroupMember[];
   sections: AppSection[];
   editing: AppSection[];
   settingsPages?: GrantableSettingsPageId[];
@@ -176,7 +172,6 @@ export function GroupEditor({
   const [agentLimit, setAgentLimit] = useState("");
   const [appLimit, setAppLimit] = useState("");
   const [workflowLimit, setWorkflowLimit] = useState("");
-  const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -250,36 +245,6 @@ export function GroupEditor({
     }
   }
 
-  async function onAddMember(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    try {
-      const body = await api<{ members: GroupMember[] }>(`/api/admin/groups/${groupId}/members`, {
-        method: "POST",
-        body: JSON.stringify({ email }),
-      });
-      setEmail("");
-      setDetail((current) => (current ? { ...current, members: body.members } : current));
-      onChanged();
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }
-
-  async function onRemoveMember(userId: string) {
-    setError(null);
-    try {
-      const body = await api<{ members: GroupMember[] }>(
-        `/api/admin/groups/${groupId}/members/${userId}`,
-        { method: "DELETE" },
-      );
-      setDetail((current) => (current ? { ...current, members: body.members } : current));
-      onChanged();
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }
-
   async function onDelete() {
     setError(null);
     try {
@@ -293,7 +258,6 @@ export function GroupEditor({
   if (!detail) return error ? <Alert color="red">{error}</Alert> : <Loader size="sm" />;
 
   return (
-    <>
     <form onSubmit={(event) => void onSave(event)}>
       <Stack gap="md">
         <TextInput label="Name" value={name} onChange={(event) => setName(event.currentTarget.value)} />
@@ -524,38 +488,5 @@ export function GroupEditor({
         </Group>
       </Stack>
     </form>
-    <form onSubmit={(event) => void onAddMember(event)}>
-      <Stack gap="xs" mt="md">
-        <Text fw={600}>People</Text>
-        <Text size="sm" c="dimmed">
-          Add someone who is already on the user list. Add a new person from Users.
-        </Text>
-        {detail.members.map((member) => (
-          <Group key={member.id} justify="space-between">
-            <Text size="sm">{member.email}</Text>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              aria-label={`Remove ${member.email}`}
-              onClick={() => void onRemoveMember(member.id)}
-            >
-              <IconTrash size={16} stroke={1.5} />
-            </ActionIcon>
-          </Group>
-        ))}
-        <Group align="flex-end">
-          <TextInput
-            label="Email"
-            value={email}
-            onChange={(event) => setEmail(event.currentTarget.value)}
-            style={{ flex: 1 }}
-          />
-          <Button type="submit" variant="default">
-            Add person
-          </Button>
-        </Group>
-      </Stack>
-    </form>
-    </>
   );
 }
