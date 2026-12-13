@@ -42,6 +42,7 @@ export type ToolEntityConfig = {
   secrets: string[];
   settings: Record<string, ToolSettingValue> | null;
   triggers: ReturnType<typeof publicToolTriggers> | null;
+  cache: { enabled: boolean; ttlSeconds: number };
 };
 
 export function toolEntityConfig(tool: ToolAdminView, triggers: ToolTriggerSettings | null): ToolEntityConfig {
@@ -54,6 +55,7 @@ export function toolEntityConfig(tool: ToolAdminView, triggers: ToolTriggerSetti
     plugin: tool.pluginName,
     secrets: tool.secrets,
     settings: tool.settings,
+    cache: { enabled: tool.cacheEnabled, ttlSeconds: tool.cacheTtlSeconds },
     triggers: tool.private
       ? null
       : publicToolTriggers(

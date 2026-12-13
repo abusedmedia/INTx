@@ -2,6 +2,7 @@ import {
   applySidebarPlacement,
   placementFromRow,
 } from "../shell/sidebar-placement.ts";
+import { bumpToolCacheGeneration } from "./tool-cache.ts";
 
 export type ToolInstanceRecord = {
   key: string;
@@ -13,6 +14,8 @@ export type ToolInstanceRecord = {
   mcpEnabled: boolean;
   folder: string;
   starred: boolean;
+  cacheEnabled: boolean;
+  cacheTtlSeconds: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -27,12 +30,14 @@ type InstanceRow = {
   mcp_enabled: number;
   folder: string;
   starred: number;
+  cache_enabled: number;
+  cache_ttl_seconds: number;
   created_at: string;
   updated_at: string;
 };
 
 const INSTANCE_COLUMNS =
-  "key, plugin_key, name, description, settings, enabled, mcp_enabled, folder, starred, created_at, updated_at";
+  "key, plugin_key, name, description, settings, enabled, mcp_enabled, folder, starred, cache_enabled, cache_ttl_seconds, created_at, updated_at";
 
 export async function listToolInstances(env: Env): Promise<ToolInstanceRecord[]> {
   const result = await env.DB.prepare(
@@ -81,7 +86,9 @@ export async function writeToolInstance(
     )
       .bind(next.name, next.description, next.settings, now, key)
       .run();
-    return (result.meta.changes ?? 0) > 0;
+    const wrote = (result.meta.changes ?? 0) > 0;
+    if (wrote) await bumpToolCacheGeneration(env, key);
+    return wrote;
   }
   try {
     await env.DB.batch([
@@ -105,6 +112,7 @@ export async function writeToolInstance(
     if (/UNIQUE constraint failed/i.test(message)) return false;
     throw error;
   }
+  await bumpToolCacheGeneration(env, next.key);
   return true;
 }
 
@@ -178,6 +186,8 @@ function instanceFromRow(row: InstanceRow): ToolInstanceRecord {
     mcpEnabled: row.mcp_enabled === 1,
     folder: placement.folder,
     starred: placement.starred,
+    cacheEnabled: row.cache_enabled === 1,
+    cacheTtlSeconds: row.cache_ttl_seconds ?? 3600,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

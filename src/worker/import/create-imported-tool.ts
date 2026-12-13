@@ -7,6 +7,7 @@ import { saveFollowupCode } from "../tools/followup-db.ts";
 import { acceptFollowupCode } from "../tools/followup-source.ts";
 import { createToolInstance, saveToolInstance } from "../tools/tool-instances.ts";
 import { readToolPresetInput, writeToolPresets, type ToolPreset } from "../tools/tool-preset.ts";
+import { CACHE_TTL_DEFAULT } from "../tools/tool-cache.ts";
 import { deleteCraftedTool, listAdminTools } from "../tools/tools.ts";
 import { WORKER_LOADERS_REQUIRED, workerLoadersEnabled } from "../tools/worker-loader.ts";
 import { applySidebarPlacement } from "../shell/sidebar-placement.ts";
@@ -65,8 +66,17 @@ async function createImportedInstanceTool(
       await rollbackImportedTool(env, key);
       return placement;
     }
-    await env.DB.prepare("UPDATE tool_instances SET folder = ?, starred = ?, enabled = ? WHERE key = ?")
-      .bind(placement.folder, placement.starred ? 1 : 0, payload.enabled ? 1 : 0, key)
+    await env.DB.prepare(
+      "UPDATE tool_instances SET folder = ?, starred = ?, enabled = ?, cache_enabled = ?, cache_ttl_seconds = ? WHERE key = ?",
+    )
+      .bind(
+        placement.folder,
+        placement.starred ? 1 : 0,
+        payload.enabled ? 1 : 0,
+        payload.cacheEnabled ? 1 : 0,
+        payload.cacheTtlSeconds ?? CACHE_TTL_DEFAULT,
+        key,
+      )
       .run();
     const presets: ToolPreset[] = [];
     for (const preset of payload.presets) {
@@ -126,9 +136,17 @@ async function createImportedCodeTool(
       code: code.code,
     });
     await env.DB.prepare(
-      "UPDATE crafted_tools SET secrets = ?, enabled = ?, folder = ?, starred = ? WHERE key = ?",
+      "UPDATE crafted_tools SET secrets = ?, enabled = ?, folder = ?, starred = ?, cache_enabled = ?, cache_ttl_seconds = ? WHERE key = ?",
     )
-      .bind(JSON.stringify(secrets.secrets), payload.enabled ? 1 : 0, placement.folder, placement.starred ? 1 : 0, key)
+      .bind(
+        JSON.stringify(secrets.secrets),
+        payload.enabled ? 1 : 0,
+        placement.folder,
+        placement.starred ? 1 : 0,
+        payload.cacheEnabled ? 1 : 0,
+        payload.cacheTtlSeconds ?? CACHE_TTL_DEFAULT,
+        key,
+      )
       .run();
     const row = await readCraftedTool(env, key);
     if (!row) return { error: "The tool could not be saved." };

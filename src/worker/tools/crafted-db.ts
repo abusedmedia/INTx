@@ -5,6 +5,7 @@ import {
   placementFromRow,
 } from "../shell/sidebar-placement.ts";
 import { acceptCraftedCode, acceptParameters, type CraftedDraft } from "./crafted-source.ts";
+import { bumpToolCacheGeneration } from "./tool-cache.ts";
 
 export type CraftedToolRecord = {
   key: string;
@@ -17,6 +18,8 @@ export type CraftedToolRecord = {
   mcpEnabled: boolean;
   folder: string;
   starred: boolean;
+  cacheEnabled: boolean;
+  cacheTtlSeconds: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -39,6 +42,8 @@ type CraftedRow = {
   mcp_enabled: number;
   folder: string;
   starred: number;
+  cache_enabled: number;
+  cache_ttl_seconds: number;
   created_at: string;
   updated_at: string;
 };
@@ -51,7 +56,7 @@ type MessageRow = {
 };
 
 const TOOL_COLUMNS =
-  "key, name, description, parameters, code, secrets, enabled, mcp_enabled, folder, starred, created_at, updated_at";
+  "key, name, description, parameters, code, secrets, enabled, mcp_enabled, folder, starred, cache_enabled, cache_ttl_seconds, created_at, updated_at";
 
 export async function listCraftedTools(env: Env): Promise<CraftedToolRecord[]> {
   const result = await env.DB.prepare(
@@ -125,6 +130,7 @@ export async function saveCraftedCode(
   if ("error" in accepted) return accepted;
   const updated = await writeCraftedCode(env, key, accepted.code);
   if (!updated) return { error: "That tool is not on this deployment." };
+  await bumpToolCacheGeneration(env, key);
   return accepted;
 }
 
@@ -138,7 +144,9 @@ export async function writeCraftedSettings(
   )
     .bind(settings.name, settings.description, JSON.stringify(settings.secrets), key)
     .run();
-  return (result.meta.changes ?? 0) > 0;
+  const wrote = (result.meta.changes ?? 0) > 0;
+  if (wrote) await bumpToolCacheGeneration(env, key);
+  return wrote;
 }
 
 export async function listCraftedMessages(env: Env, key: string): Promise<CraftedMessage[]> {
@@ -210,6 +218,7 @@ export async function commitCraftedTurn(
   }
 
   await env.DB.batch(statements);
+  if (input.changed && input.draft) await bumpToolCacheGeneration(env, key);
   return readCraftedTool(env, key);
 }
 
@@ -272,6 +281,8 @@ function craftedFromRow(row: CraftedRow): CraftedToolRecord | null {
     mcpEnabled: row.mcp_enabled === 1,
     folder: placement.folder,
     starred: placement.starred,
+    cacheEnabled: row.cache_enabled === 1,
+    cacheTtlSeconds: row.cache_ttl_seconds ?? 3600,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

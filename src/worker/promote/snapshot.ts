@@ -108,9 +108,11 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
       mcp_enabled: number;
       folder: string;
       starred: number;
+      cache_enabled: number;
+      cache_ttl_seconds: number;
     }>(
       env,
-      `SELECT key, plugin_key, name, description, settings, enabled, mcp_enabled, folder, starred
+      `SELECT key, plugin_key, name, description, settings, enabled, mcp_enabled, folder, starred, cache_enabled, cache_ttl_seconds
        FROM tool_instances ORDER BY created_at`,
     ),
     all<{
@@ -124,9 +126,11 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
       mcp_enabled: number;
       folder: string;
       starred: number;
+      cache_enabled: number;
+      cache_ttl_seconds: number;
     }>(
       env,
-      `SELECT key, name, description, parameters, code, secrets, enabled, mcp_enabled, folder, starred
+      `SELECT key, name, description, parameters, code, secrets, enabled, mcp_enabled, folder, starred, cache_enabled, cache_ttl_seconds
        FROM crafted_tools ORDER BY created_at`,
     ),
     all<{ key: string; code: string }>(env, "SELECT key, code FROM tool_followups"),
@@ -212,6 +216,8 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
       folder: row.folder,
       starred: row.starred === 1,
       followup: followupByKey.get(row.key) ?? null,
+      cacheEnabled: row.cache_enabled === 1,
+      cacheTtlSeconds: row.cache_ttl_seconds,
       presets: (presetsByTool.get(row.key) ?? []).map((preset) => ({
         name: preset.name,
         enabled: preset.enabled === 1,
@@ -248,6 +254,8 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
       mcpEnabled: row.mcp_enabled === 1,
       folder: row.folder,
       starred: row.starred === 1,
+      cacheEnabled: row.cache_enabled === 1,
+      cacheTtlSeconds: row.cache_ttl_seconds,
       trigger: triggerFrom(toolTriggers.find((item) => item.tool_key === row.key)),
     });
   }

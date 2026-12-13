@@ -2,6 +2,7 @@ import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { isToolKey } from "../../tools/select.ts";
 import type { ToolCallContext, ToolParameters, ToolPlugin, ToolProperty } from "../../tools/types.ts";
 import { bindFollowKey, resolveFollowKey } from "./followup-run.ts";
+import { bumpToolCacheGeneration } from "./tool-cache.ts";
 
 const PRESET_NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const PRESET_KEY = /^(t[0-9a-f]{20})_([a-z][a-z0-9_]{0,39})$/;
@@ -355,6 +356,7 @@ export async function writeToolPresets(env: Env, toolKey: string, presets: reado
     );
   }
   await env.DB.batch(statements);
+  await bumpToolCacheGeneration(env, toolKey);
 }
 
 /** Resolves a callable key to either a base enabled tool or an enabled preset virtual plugin. */

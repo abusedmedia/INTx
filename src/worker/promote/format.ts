@@ -7,6 +7,7 @@ import { isCron } from "../triggers/cron.ts";
 import { webhookUrlError } from "../triggers/triggers.ts";
 import { isPresetName } from "../tools/tool-preset.ts";
 import { isToolKey } from "../../tools/select.ts";
+import { CACHE_TTL_DEFAULT, normalizeCacheSettings } from "../tools/tool-cache.ts";
 
 export const PROMOTE_FORMAT = "intx.promote";
 export const PROMOTE_VERSION = 1;
@@ -121,6 +122,8 @@ export type PromoteInstanceTool = {
   followup: string | null;
   presets: PromoteToolPreset[];
   trigger: PromoteTrigger;
+  cacheEnabled?: boolean;
+  cacheTtlSeconds?: number;
 };
 
 export type PromoteCodeTool = {
@@ -136,6 +139,8 @@ export type PromoteCodeTool = {
   folder: string;
   starred: boolean;
   trigger: PromoteTrigger;
+  cacheEnabled?: boolean;
+  cacheTtlSeconds?: number;
 };
 
 export type PromoteTool = PromoteInstanceTool | PromoteCodeTool;
@@ -451,6 +456,8 @@ function readTool(value: unknown): PromoteTool | { error: string } {
   if (description === null) return { error: `${name} description is too long.` };
   const folder = readFolder(body.folder);
   if (folder === null) return { error: `${name} has a folder name that is too long.` };
+  const cache = readPromoteCache(body);
+  if (cache && "error" in cache) return { error: `${name}: ${cache.error}` };
   const shared = {
     key,
     name,
@@ -460,6 +467,7 @@ function readTool(value: unknown): PromoteTool | { error: string } {
     folder,
     starred: body.starred === true,
     trigger,
+    ...(cache ?? {}),
   };
   if (body.kind === "code") {
     const code = readBounded(body.code, MAX_TEXT);
@@ -486,6 +494,18 @@ function readTool(value: unknown): PromoteTool | { error: string } {
     followup,
     presets,
   };
+}
+
+function readPromoteCache(
+  body: Record<string, unknown>,
+): { cacheEnabled: boolean; cacheTtlSeconds: number } | { error: string } | undefined {
+  if (body.cacheEnabled === undefined && body.cacheTtlSeconds === undefined) return undefined;
+  const settings = normalizeCacheSettings(
+    body.cacheEnabled === undefined ? false : body.cacheEnabled,
+    body.cacheTtlSeconds === undefined ? CACHE_TTL_DEFAULT : body.cacheTtlSeconds,
+  );
+  if ("error" in settings) return settings;
+  return { cacheEnabled: settings.enabled, cacheTtlSeconds: settings.ttlSeconds };
 }
 
 function readToolPresets(value: unknown): PromoteToolPreset[] | null {

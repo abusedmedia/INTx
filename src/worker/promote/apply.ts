@@ -7,6 +7,7 @@ import { acceptFollowupCode } from "../tools/followup-source.ts";
 import { getToolPlugin } from "../../tools/index.ts";
 import { isTemplatePlugin, normalizeInstanceSettings, readCodeSecretNames } from "../../tools/instance-settings.ts";
 import { readToolPresetInput, writeToolPresets, type ToolPreset } from "../tools/tool-preset.ts";
+import { CACHE_TTL_DEFAULT, bumpToolCacheGeneration } from "../tools/tool-cache.ts";
 import { readSteps } from "../workflows/steps.ts";
 import {
   ownerIdForEmail,
@@ -119,6 +120,19 @@ async function loadTarget(env: Env): Promise<PromoteTarget> {
   };
 }
 
+async function applyToolCache(env: Env, tool: PromoteTool, replaced: boolean): Promise<void> {
+  if (tool.cacheEnabled !== undefined || tool.cacheTtlSeconds !== undefined) {
+    const sql =
+      tool.kind === "code"
+        ? "UPDATE crafted_tools SET cache_enabled = ?, cache_ttl_seconds = ? WHERE key = ?"
+        : "UPDATE tool_instances SET cache_enabled = ?, cache_ttl_seconds = ? WHERE key = ?";
+    await env.DB.prepare(sql)
+      .bind(tool.cacheEnabled ? 1 : 0, tool.cacheTtlSeconds ?? CACHE_TTL_DEFAULT, tool.key)
+      .run();
+  }
+  if (replaced) await bumpToolCacheGeneration(env, tool.key);
+}
+
 function ownerMap(rows: readonly { id: string; owner_email: string | null }[]): Map<string, { ownerEmail: string }> {
   const map = new Map<string, { ownerEmail: string }>();
   for (const row of rows) map.set(row.id, { ownerEmail: normalizeEmail(row.owner_email ?? "") ?? "" });
@@ -129,6 +143,7 @@ async function writeTool(env: Env, tool: PromoteTool): Promise<string[]> {
   const warnings: string[] = [];
   const now = new Date().toISOString();
   try {
+    let replaced = false;
     if (tool.kind === "code") {
       const parameters = acceptParameters(tool.parameters);
       const secrets = readCodeSecretNames(tool.secrets);
@@ -136,6 +151,7 @@ async function writeTool(env: Env, tool: PromoteTool): Promise<string[]> {
       if ("error" in code || "error" in parameters || "error" in secrets) return warnings;
       const secretNames = "error" in secrets ? [] : secrets.secrets;
       const existing = await env.DB.prepare("SELECT key FROM crafted_tools WHERE key = ?").bind(tool.key).first();
+      replaced = Boolean(existing);
       if (existing) {
         await env.DB.prepare(
           `UPDATE crafted_tools
@@ -183,6 +199,7 @@ async function writeTool(env: Env, tool: PromoteTool): Promise<string[]> {
       const settings = normalizeInstanceSettings(plugin, tool.settings, "save");
       if ("error" in settings) return warnings;
       const existing = await env.DB.prepare("SELECT key FROM tool_instances WHERE key = ?").bind(tool.key).first();
+      replaced = Boolean(existing);
       if (existing) {
         await env.DB.prepare(
           `UPDATE tool_instances
@@ -243,6 +260,7 @@ async function writeTool(env: Env, tool: PromoteTool): Promise<string[]> {
         }
       }
     }
+    await applyToolCache(env, tool, replaced);
     const tokenWarning = await missingApiToken(env, "tool_triggers", "tool_key", tool.key, tool.trigger.apiEnabled);
     if (tokenWarning) warnings.push(`${tool.name}: ${tokenWarning}`);
     await writeToolTrigger(env, tool.key, settleTrigger(tool.trigger).trigger);

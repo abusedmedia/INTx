@@ -6,6 +6,7 @@ import { normalizeInterfaceName } from "../apps/app-source.ts";
 import { isToolKey } from "../../tools/select.ts";
 import { MAX_CRAFTED_CODE, MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../tools/crafted-source.ts";
 import { isPresetName } from "../tools/tool-preset.ts";
+import { CACHE_TTL_DEFAULT, normalizeCacheSettings } from "../tools/tool-cache.ts";
 import { MAX_SIDEBAR_FOLDER } from "../shell/sidebar-placement.ts";
 import { MAX_WORKFLOW_DESCRIPTION, MAX_WORKFLOW_NAME } from "../workflows/steps.ts";
 
@@ -82,6 +83,8 @@ export type ToolInstancePayload = {
   enabled: boolean;
   followup: string | null;
   presets: ToolExportPreset[];
+  cacheEnabled?: boolean;
+  cacheTtlSeconds?: number;
 };
 
 export type ToolCodePayload = {
@@ -94,6 +97,8 @@ export type ToolCodePayload = {
   folder: string;
   starred: boolean;
   enabled: boolean;
+  cacheEnabled?: boolean;
+  cacheTtlSeconds?: number;
 };
 
 export type ToolPayload = ToolInstancePayload | ToolCodePayload;
@@ -439,6 +444,8 @@ function readToolPayload(value: unknown): { payload: ToolPayload } | { error: st
   if (!name || name.length > MAX_CRAFTED_NAME) return { error: "Name each tool." };
   const description = typeof body.description === "string" ? body.description : "";
   if (description.length > MAX_CRAFTED_DESCRIPTION) return { error: "A tool description is too long." };
+  const cache = readExportCache(body);
+  if ("error" in cache) return cache;
   if (body.kind === "code") {
     const code = typeof body.code === "string" ? body.code : "";
     if (code.length > MAX_CRAFTED_CODE) return { error: "A tool's source is too long." };
@@ -455,6 +462,8 @@ function readToolPayload(value: unknown): { payload: ToolPayload } | { error: st
         folder,
         starred,
         enabled,
+        cacheEnabled: cache.cacheEnabled,
+        cacheTtlSeconds: cache.cacheTtlSeconds,
       },
     };
   }
@@ -488,8 +497,22 @@ function readToolPayload(value: unknown): { payload: ToolPayload } | { error: st
       enabled,
       followup,
       presets,
+      cacheEnabled: cache.cacheEnabled,
+      cacheTtlSeconds: cache.cacheTtlSeconds,
     },
   };
+}
+
+function readExportCache(body: Record<string, unknown>): { cacheEnabled: boolean; cacheTtlSeconds: number } | { error: string } {
+  if (body.cacheEnabled === undefined && body.cacheTtlSeconds === undefined) {
+    return { cacheEnabled: false, cacheTtlSeconds: CACHE_TTL_DEFAULT };
+  }
+  const settings = normalizeCacheSettings(
+    body.cacheEnabled === undefined ? false : body.cacheEnabled,
+    body.cacheTtlSeconds === undefined ? CACHE_TTL_DEFAULT : body.cacheTtlSeconds,
+  );
+  if ("error" in settings) return settings;
+  return { cacheEnabled: settings.enabled, cacheTtlSeconds: settings.ttlSeconds };
 }
 
 function readToolExportPresets(value: unknown): ToolExportPreset[] | null {

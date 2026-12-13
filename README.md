@@ -37,6 +37,8 @@ An admin can download a promotion file from Settings → Promote and apply it on
 
 Template instances other than MCP can also define named **presets** (up to 16 per instance): a locked `fixedPayload` JSON object (with optional `{{field}}` placeholders) plus an optional `inputSchema` declaring only the fields the caller may supply. Agents and apps can grant Full tool access and/or individual enabled presets; workflows can call enabled presets directly; the Tools Test tab can test any saved preset.
 
+Settings can cache a tool's response. It is off until turned on, with a time to live and Clear cache. Entries live in a KV namespace bound as `TOOL_CACHE`, one per person and input. A tool's Schedule and API triggers are not cached. Omit the binding and caching stays off.
+
 **INTx Agents** and **document_read** are private channels: not listed in Tools, not exposed to MCP.
 
 Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_`, `SHEETS_`, `DOCS_`, `GMAIL_`, `TRELLO_`, `HUBSPOT_`. Add each name to `secrets.required` in `wrangler.jsonc`. Gmail stores refresh tokens in D1, encrypted with `SESSION_SECRET`, not as Worker secrets.

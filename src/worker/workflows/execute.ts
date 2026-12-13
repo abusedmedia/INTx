@@ -8,6 +8,7 @@ import { cronMatches, scheduleMinute } from "../triggers/cron.ts";
 import { readMcpCall, readArgumentsObject } from "../tools/tool-triggers.ts";
 import { preparePluginCall, resolveCallablePlugin } from "../tools/tool-preset.ts";
 import { finishService, loadToolCatalog, runPlugin } from "../tools/tools.ts";
+import { openToolCache } from "../tools/tool-cache.ts";
 import { assertToolSpend, recordToolSpend, rollupJobCost } from "../cost/spend.ts";
 import { runMcpCall } from "../tools/mcp-client-oauth.ts";
 import {
@@ -420,6 +421,13 @@ async function callStepTool(
   if ("error" in prepared) {
     throw new PermanentStepError(prepared.error);
   }
+  const cached = await openToolCache(env, {
+    toolKey: prepared.instanceKey,
+    callKey: prepared.plugin.key,
+    userId: spend.personId,
+    input: prepared.args,
+  });
+  if (cached.hit) return cached.output;
   let pricing;
   try {
     pricing = await assertToolSpend(env, spend, instanceKey);
@@ -445,6 +453,7 @@ async function callStepTool(
       : await runPlugin(prepared.plugin, prepared.args, env, { userId: spend.personId });
   const toolRunId = crypto.randomUUID();
   await recordToolSpend(env, { ...spend, parentToolRunId: toolRunId }, instanceKey, pricing);
+  await cached.store(output);
   return output;
 }
 

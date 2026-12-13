@@ -1,0 +1,7 @@
+ALTER TABLE tool_instances ADD COLUMN cache_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tool_instances ADD COLUMN cache_ttl_seconds INTEGER NOT NULL DEFAULT 3600;
+ALTER TABLE tool_instances ADD COLUMN cache_generation INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE crafted_tools ADD COLUMN cache_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE crafted_tools ADD COLUMN cache_ttl_seconds INTEGER NOT NULL DEFAULT 3600;
+ALTER TABLE crafted_tools ADD COLUMN cache_generation INTEGER NOT NULL DEFAULT 0;

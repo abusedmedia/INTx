@@ -9,6 +9,7 @@ import {
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { downloadExport, exportFileName } from "../transfer/download";
+import { readCacheTtl, ToolCacheFields } from "./ToolCacheFields";
 
 export type InstanceField = {
   type: "choice" | "string" | "text" | "secret" | "secrets" | "headers" | "url";
@@ -36,6 +37,8 @@ export function InstanceSettings({
   starred,
   folders,
   enabled,
+  cacheEnabled: savedCacheEnabled,
+  cacheTtlSeconds: savedCacheTtl,
   busy,
   onSave,
   onPlacement,
@@ -52,8 +55,16 @@ export function InstanceSettings({
   starred: boolean;
   folders: readonly string[];
   enabled: boolean;
+  cacheEnabled: boolean;
+  cacheTtlSeconds: number;
   busy: boolean;
-  onSave: (settings: { name: string; description: string; settings: InstanceValues }) => Promise<void>;
+  onSave: (settings: {
+    name: string;
+    description: string;
+    settings: InstanceValues;
+    cacheEnabled: boolean;
+    cacheTtlSeconds: number;
+  }) => Promise<void>;
   onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
   onToggleEnabled: (enabled: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -64,6 +75,8 @@ export function InstanceSettings({
   const [name, setName] = useState(savedName);
   const [description, setDescription] = useState(savedDescription);
   const [values, setValues] = useState<InstanceValues>(() => initialValues(fields, savedSettings));
+  const [cacheEnabled, setCacheEnabled] = useState(savedCacheEnabled);
+  const [cacheTtl, setCacheTtl] = useState(String(savedCacheTtl));
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -73,12 +86,15 @@ export function InstanceSettings({
     setName(savedName);
     setDescription(savedDescription);
     setValues(initialValues(JSON.parse(fieldsJson) as InstanceField[] | null, JSON.parse(savedJson) as InstanceValues));
-  }, [savedName, savedDescription, savedJson, fieldsJson]);
+    setCacheEnabled(savedCacheEnabled);
+    setCacheTtl(String(savedCacheTtl));
+  }, [savedName, savedDescription, savedJson, fieldsJson, savedCacheEnabled, savedCacheTtl]);
   const trimmed = name.trim();
   const trimmedDescription = description.trim();
   const identityDirty = trimmed !== savedName || trimmedDescription !== savedDescription;
   const settingsDirty = JSON.stringify(values) !== JSON.stringify(initialValues(fields, JSON.parse(savedJson) as InstanceValues));
-  const dirty = identityDirty || settingsDirty;
+  const parsedTtl = readCacheTtl(cacheTtl);
+  const dirty = identityDirty || settingsDirty || cacheEnabled !== savedCacheEnabled || (parsedTtl !== null && parsedTtl !== savedCacheTtl);
   const locked = busy || saving || deleting || exporting;
 
   async function exportBundle() {
@@ -101,10 +117,20 @@ export function InstanceSettings({
       return;
     }
     if (!dirty) return;
+    if (cacheEnabled && parsedTtl === null) {
+      setError("Set cache time from 60 to 604800 seconds.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await onSave({ name: trimmed, description: trimmedDescription, settings: values });
+      await onSave({
+        name: trimmed,
+        description: trimmedDescription,
+        settings: values,
+        cacheEnabled,
+        cacheTtlSeconds: parsedTtl ?? savedCacheTtl,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save tool settings.");
     } finally {
@@ -171,6 +197,14 @@ export function InstanceSettings({
                   }}
                 />
               ))}
+              <ToolCacheFields
+                toolKey={toolKey}
+                enabled={cacheEnabled}
+                ttlSeconds={cacheTtl}
+                disabled={locked}
+                onEnabled={setCacheEnabled}
+                onTtl={setCacheTtl}
+              />
               {values.surface === "Send Email" ? (
                 <Text size="xs" c="dimmed">
                   {SEND_EMAIL_NOTICE}

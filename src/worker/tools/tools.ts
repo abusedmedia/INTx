@@ -79,6 +79,7 @@ import {
   writeAgentToolPresets,
   type ToolGrantInput,
 } from "./tool-preset-grants.ts";
+import { CACHE_TTL_DEFAULT, writeToolCacheSettings, type ToolCacheSettings } from "./tool-cache.ts";
 
 export type ToolPresetChoice = {
   name: string;
@@ -105,6 +106,8 @@ export type ToolAdminView = {
   secrets: string[];
   folder: string;
   starred: boolean;
+  cacheEnabled: boolean;
+  cacheTtlSeconds: number;
   createdAt: string;
   private: boolean;
 };
@@ -128,6 +131,7 @@ export type ToolCatalog = {
   craftedSecrets: Map<string, string[]>;
   created: Map<string, string>;
   placement: Map<string, { folder: string; starred: boolean }>;
+  cache: Map<string, { enabled: boolean; ttlSeconds: number }>;
   followups: Map<string, string>;
 };
 
@@ -149,9 +153,11 @@ export async function loadToolCatalog(env: Env): Promise<ToolCatalog> {
   const craftedSecrets = new Map<string, string[]>();
   const created = new Map<string, string>();
   const placement = new Map<string, { folder: string; starred: boolean }>();
+  const cache = new Map<string, { enabled: boolean; ttlSeconds: number }>();
   for (const tool of crafted) {
     created.set(tool.key, tool.createdAt);
     placement.set(tool.key, { folder: tool.folder, starred: tool.starred });
+    cache.set(tool.key, { enabled: tool.cacheEnabled, ttlSeconds: tool.cacheTtlSeconds });
     if (pluginKeys.has(tool.key)) continue;
     enabled.set(tool.key, tool.enabled);
     mcp.set(tool.key, tool.mcpEnabled);
@@ -164,6 +170,7 @@ export async function loadToolCatalog(env: Env): Promise<ToolCatalog> {
   for (const row of instanceRows) {
     created.set(row.key, row.createdAt);
     placement.set(row.key, { folder: row.folder, starred: row.starred });
+    cache.set(row.key, { enabled: row.cacheEnabled, ttlSeconds: row.cacheTtlSeconds });
     const template = templates.get(row.pluginKey);
     if (!template) {
       orphans.push(row);
@@ -186,6 +193,7 @@ export async function loadToolCatalog(env: Env): Promise<ToolCatalog> {
     craftedSecrets,
     created,
     placement,
+    cache,
     followups,
   };
 }
@@ -214,6 +222,8 @@ export async function listAdminTools(env: Env): Promise<ToolAdminView[]> {
       secrets: [],
       folder: row.folder,
       starred: row.starred,
+      cacheEnabled: row.cacheEnabled,
+      cacheTtlSeconds: row.cacheTtlSeconds,
       createdAt: row.createdAt,
       private: false,
     });
@@ -243,6 +253,8 @@ function adminView(plugin: ToolPlugin, catalog: ToolCatalog): ToolAdminView {
     secrets: catalog.craftedSecrets.get(plugin.key) ?? [],
     folder: place?.folder ?? "",
     starred: place?.starred ?? false,
+    cacheEnabled: catalog.cache.get(plugin.key)?.enabled ?? false,
+    cacheTtlSeconds: catalog.cache.get(plugin.key)?.ttlSeconds ?? CACHE_TTL_DEFAULT,
     createdAt: catalog.created.get(plugin.key) ?? "",
     private: plugin.private === true,
   };
@@ -322,7 +334,7 @@ export async function readCraftedTurn(env: Env, key: string): Promise<CraftedTur
 export async function saveCraftedToolSettings(
   env: Env,
   key: string,
-  input: { name: string; description: string; secrets: unknown },
+  input: { name: string; description: string; secrets: unknown; cache?: ToolCacheSettings },
 ): Promise<{ tool: ToolAdminView } | { error: string }> {
   if (getToolPlugin(key)) return { error: "That tool is installed with the deployment." };
   const named = normalizeCraftedName(input.name);
@@ -337,6 +349,10 @@ export async function saveCraftedToolSettings(
     secrets: secrets.secrets,
   });
   if (!updated) return { error: "That tool is not on this deployment." };
+  if (input.cache) {
+    const wrote = await writeToolCacheSettings(env, key, input.cache);
+    if (!wrote) return { error: "That tool is not on this deployment." };
+  }
   const tools = await listAdminTools(env);
   const tool = tools.find((item) => item.key === key);
   if (!tool) return { error: "That tool is not on this deployment." };
@@ -400,10 +416,14 @@ export async function saveFollowupToolCode(
 export async function saveInstanceTool(
   env: Env,
   key: string,
-  input: { name: string; description: string; settings: unknown },
+  input: { name: string; description: string; settings: unknown; cache?: ToolCacheSettings },
 ): Promise<{ tool: ToolAdminView } | { error: string }> {
   const saved = await saveToolInstance(env, key, input);
   if ("error" in saved) return saved;
+  if (input.cache) {
+    const wrote = await writeToolCacheSettings(env, key, input.cache);
+    if (!wrote) return { error: "That tool is not on this deployment." };
+  }
   const tools = await listAdminTools(env);
   const tool = tools.find((item) => item.key === saved.key);
   if (!tool) return { error: "That tool is not on this deployment." };

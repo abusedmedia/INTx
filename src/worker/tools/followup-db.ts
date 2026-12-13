@@ -1,4 +1,5 @@
 import { acceptFollowupCode } from "./followup-source.ts";
+import { bumpToolCacheGeneration } from "./tool-cache.ts";
 
 export async function listFollowupCodes(env: Env): Promise<Map<string, string>> {
   const result = await env.DB.prepare("SELECT key, code FROM tool_followups").all<{ key: string; code: string }>();
@@ -24,5 +25,6 @@ export async function saveFollowupCode(
   )
     .bind(key, accepted.code, now)
     .run();
+  await bumpToolCacheGeneration(env, key);
   return accepted;
 }

@@ -8,6 +8,7 @@ import { mergePresetPayload, presetCapable, readToolPresets } from "./tool-prese
 import { readTestArgs } from "./tool-test-input.ts";
 import { finishService, loadToolCatalog, runPlugin } from "./tools.ts";
 import { runMcpCall } from "./mcp-client-oauth.ts";
+import { openToolCache } from "./tool-cache.ts";
 
 export { readTestArgs };
 
@@ -37,6 +38,14 @@ export async function testTool(
     if ("error" in merged) return { error: merged.error };
     effectiveArgs = merged.args;
   }
+  let cacheInput: unknown = effectiveArgs;
+  if (meta?.pluginKey === MCP_PLUGIN_KEY) {
+    const remoteName = remoteToolName(name);
+    if (!remoteName) return { error: "Choose a tool." };
+    cacheInput = { name: remoteName, arguments: args };
+  }
+  const cached = await openToolCache(env, { toolKey: key, userId, input: cacheInput });
+  if (cached.hit) return { output: cached.output };
   const startedAt = new Date().toISOString();
   const spend = { consumerKind: "tool" as const, consumerId: key, personId: userId, trigger: "test" };
   const pricing = await assertToolSpend(env, spend, key);
@@ -75,6 +84,7 @@ export async function testTool(
         promptTokens: priced.promptTokens,
         completionTokens: priced.completionTokens,
       });
+      await cached.store(output);
       return { output };
     } catch (error) {
       const message = error instanceof Error ? error.message : "The tool call failed.";
@@ -112,6 +122,7 @@ export async function testTool(
       promptTokens: priced.promptTokens,
       completionTokens: priced.completionTokens,
     });
+    await cached.store(output);
     return { output };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The tool call failed.";

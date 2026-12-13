@@ -5,6 +5,7 @@ import { downloadExport, exportFileName } from "../transfer/download";
 import { CODE_SECRET_PREFIX } from "../../tools/types";
 import { MAX_CRAFTED_DESCRIPTION, MAX_CRAFTED_NAME } from "../../worker/tools/crafted-source";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
+import { readCacheTtl, ToolCacheFields } from "./ToolCacheFields";
 
 export function ToolSettings({
   name: savedName,
@@ -14,6 +15,8 @@ export function ToolSettings({
   starred,
   folders,
   enabled,
+  cacheEnabled: savedCacheEnabled,
+  cacheTtlSeconds: savedCacheTtl,
   busy,
   onSave,
   onPlacement,
@@ -28,8 +31,16 @@ export function ToolSettings({
   starred: boolean;
   folders: readonly string[];
   enabled: boolean;
+  cacheEnabled: boolean;
+  cacheTtlSeconds: number;
   busy: boolean;
-  onSave?: (settings: { name: string; description: string; secrets: string[] }) => Promise<void>;
+  onSave?: (settings: {
+    name: string;
+    description: string;
+    secrets: string[];
+    cacheEnabled: boolean;
+    cacheTtlSeconds: number;
+  }) => Promise<void>;
   onPlacement?: (placement: SidebarPlacementValue) => Promise<void>;
   onToggleEnabled: (enabled: boolean) => Promise<void>;
   onDelete?: () => Promise<void>;
@@ -38,6 +49,8 @@ export function ToolSettings({
   const [name, setName] = useState(savedName);
   const [description, setDescription] = useState(savedDescription);
   const [secrets, setSecrets] = useState<string[]>(savedSecrets);
+  const [cacheEnabled, setCacheEnabled] = useState(savedCacheEnabled);
+  const [cacheTtl, setCacheTtl] = useState(String(savedCacheTtl));
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -48,14 +61,19 @@ export function ToolSettings({
     setName(savedName);
     setDescription(savedDescription);
     setSecrets(savedSecretKey ? savedSecretKey.split("\n") : []);
-  }, [savedName, savedDescription, savedSecretKey]);
+    setCacheEnabled(savedCacheEnabled);
+    setCacheTtl(String(savedCacheTtl));
+  }, [savedName, savedDescription, savedSecretKey, savedCacheEnabled, savedCacheTtl]);
   const trimmed = name.trim();
   const trimmedDescription = description.trim();
   const nextSecrets = secrets.map((item) => item.trim()).filter(Boolean);
+  const parsedTtl = readCacheTtl(cacheTtl);
   const dirty =
     trimmed !== savedName ||
     trimmedDescription !== savedDescription ||
-    JSON.stringify(nextSecrets) !== JSON.stringify(savedSecrets);
+    JSON.stringify(nextSecrets) !== JSON.stringify(savedSecrets) ||
+    cacheEnabled !== savedCacheEnabled ||
+    (parsedTtl !== null && parsedTtl !== savedCacheTtl);
   const locked = busy || saving || deleting || exporting;
 
   async function exportBundle() {
@@ -78,10 +96,20 @@ export function ToolSettings({
       return;
     }
     if (!dirty) return;
+    if (cacheEnabled && parsedTtl === null) {
+      setError("Set cache time from 60 to 604800 seconds.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await onSave({ name: trimmed, description: trimmedDescription, secrets: nextSecrets });
+      await onSave({
+        name: trimmed,
+        description: trimmedDescription,
+        secrets: nextSecrets,
+        cacheEnabled,
+        cacheTtlSeconds: parsedTtl ?? savedCacheTtl,
+      });
       setName(trimmed);
       setDescription(trimmedDescription);
       setSecrets(nextSecrets);
@@ -138,6 +166,16 @@ export function ToolSettings({
           ) : null}
           <SecretNameList names={secrets} disabled={locked} onChange={setSecrets} />
           {toolKey ? <ToolPricing key={toolKey} toolKey={toolKey} disabled={locked} /> : null}
+          {toolKey ? (
+            <ToolCacheFields
+              toolKey={toolKey}
+              enabled={cacheEnabled}
+              ttlSeconds={cacheTtl}
+              disabled={locked}
+              onEnabled={setCacheEnabled}
+              onTtl={setCacheTtl}
+            />
+          ) : null}
           <Group justify="flex-end">
             <Button loading={saving} disabled={locked || trimmed.length < 1 || !dirty} onClick={() => void save()}>
               Save

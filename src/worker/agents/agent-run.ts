@@ -522,6 +522,7 @@ async function executeToolCall(
       () => runPlugin(prepared.plugin, prepared.args, env, { userId: callUserId }),
       callUserId,
       spend,
+      prepared.plugin.key,
     );
   }
   const fn = functions.find((item) => item.name === call.name);

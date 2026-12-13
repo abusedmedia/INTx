@@ -57,6 +57,14 @@
     "binding": "AI",
     "remote": true
   },
+  // Tool response cache. Create a namespace and put its id here, and in the local wrangler.jsonc.
+  // When this binding is omitted, tool caching stays off.
+  "kv_namespaces": [
+    {
+      "binding": "TOOL_CACHE",
+      "id": "<KV_NAMESPACE_ID>"
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

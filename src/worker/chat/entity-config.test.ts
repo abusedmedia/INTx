@@ -42,6 +42,8 @@ describe("entity config shapes", () => {
     assert.equal(tool.triggers?.schedule.cron, "0 8 * * *");
     assert.equal(tool.triggers?.api.tokenPrefix, "abcd1234");
     assert.equal(tool.triggers?.mcp.enabled, true);
+    assert.equal(tool.cache.enabled, false);
+    assert.equal(tool.cache.ttlSeconds, 3600);
   });
 
   it("omits triggers for a private tool", () => {
@@ -112,6 +114,8 @@ function sampleTool(): ToolAdminView {
     secrets: ["TOOL_API"],
     folder: "",
     starred: false,
+    cacheEnabled: false,
+    cacheTtlSeconds: 3600,
     createdAt: "2026-01-01T00:00:00.000Z",
     private: false,
   };

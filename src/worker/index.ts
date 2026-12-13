@@ -99,6 +99,7 @@ import {
   saveToolTriggers,
   shareableTool,
 } from "./tools/tool-trigger-run";
+import { purgeToolCache, readCachePatch, writeToolCacheSettings } from "./tools/tool-cache.ts";
 import { runDueWorkflowSchedules } from "./workflows/execute";
 import { findOffer, isLlmProviderId } from "../llm-providers";
 import {
@@ -971,25 +972,43 @@ app.patch("/api/admin/tools/:key", async (c) => {
     code?: unknown;
     folder?: unknown;
     starred?: unknown;
+    cacheEnabled?: unknown;
+    cacheTtlSeconds?: unknown;
   }>().catch(() => null);
-  if (body && (body.folder !== undefined || body.starred !== undefined) && body.code === undefined) {
-    const onlyPlacement =
-      body.name === undefined &&
-      body.description === undefined &&
-      body.settings === undefined &&
-      body.secrets === undefined &&
-      body.key === undefined;
-    if (onlyPlacement) {
-      const saved = await saveToolPlacement(c.env, key, {
-        ...(body.folder !== undefined ? { folder: body.folder } : {}),
-        ...(body.starred !== undefined ? { starred: body.starred } : {}),
-      });
-      if ("error" in saved) {
-        const status = saved.error === "That tool is not on this deployment." ? 404 : 400;
-        return c.json({ error: saved.error }, status);
-      }
-      return c.json(saved);
+  const cachePatch = readCachePatch(body);
+  if (cachePatch && "error" in cachePatch) return c.json({ error: cachePatch.error }, 400);
+  const cache = cachePatch && !("error" in cachePatch) ? cachePatch : undefined;
+  const defines =
+    body?.name !== undefined ||
+    body?.description !== undefined ||
+    body?.settings !== undefined ||
+    body?.secrets !== undefined ||
+    body?.code !== undefined ||
+    body?.key !== undefined;
+  if (body && (body.folder !== undefined || body.starred !== undefined) && !defines) {
+    const saved = await saveToolPlacement(c.env, key, {
+      ...(body.folder !== undefined ? { folder: body.folder } : {}),
+      ...(body.starred !== undefined ? { starred: body.starred } : {}),
+    });
+    if ("error" in saved) {
+      const status = saved.error === "That tool is not on this deployment." ? 404 : 400;
+      return c.json({ error: saved.error }, status);
     }
+    if (!cache) return c.json(saved);
+    const wrote = await writeToolCacheSettings(c.env, key, cache);
+    if (!wrote) return c.json({ error: "That tool is not on this deployment." }, 404);
+    const tools = await listAdminTools(c.env);
+    const tool = tools.find((item) => item.key === key);
+    if (!tool) return c.json({ error: "That tool is not on this deployment." }, 404);
+    return c.json({ tool });
+  }
+  if (cache && !defines) {
+    const wrote = await writeToolCacheSettings(c.env, key, cache);
+    if (!wrote) return c.json({ error: "That tool is not on this deployment." }, 404);
+    const tools = await listAdminTools(c.env);
+    const tool = tools.find((item) => item.key === key);
+    if (!tool) return c.json({ error: "That tool is not on this deployment." }, 404);
+    return c.json({ tool });
   }
   if (typeof body?.code === "string") {
     const current = await readCraftedTurn(c.env, key);
@@ -1011,6 +1030,7 @@ app.patch("/api/admin/tools/:key", async (c) => {
       name: typeof body?.name === "string" ? body.name : instance.name,
       description: typeof body?.description === "string" ? body.description : instance.description,
       settings: body && "settings" in body ? body.settings : parseSettings(instance.settings),
+      ...(cache ? { cache } : {}),
     });
     if ("error" in saved) return c.json({ error: saved.error }, 400);
     return c.json(saved);
@@ -1021,9 +1041,21 @@ app.patch("/api/admin/tools/:key", async (c) => {
     name: typeof body?.name === "string" ? body.name : current.tool.name,
     description: typeof body?.description === "string" ? body.description : current.tool.description,
     secrets: body && "secrets" in body ? body.secrets : current.tool.secrets,
+    ...(cache ? { cache } : {}),
   });
   if ("error" in saved) return c.json({ error: saved.error }, 400);
   return c.json(saved);
+});
+
+app.post("/api/admin/tools/:key/cache/purge", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not on this deployment." }, 400);
+  const purged = await purgeToolCache(c.env, key);
+  if (!purged) return c.json({ error: "That tool is not on this deployment." }, 404);
+  const tools = await listAdminTools(c.env);
+  const tool = tools.find((item) => item.key === key);
+  if (!tool) return c.json({ error: "That tool is not on this deployment." }, 404);
+  return c.json({ tool });
 });
 
 app.get("/api/admin/tools/:key/presets", async (c) => {

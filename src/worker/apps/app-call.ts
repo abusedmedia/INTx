@@ -45,6 +45,7 @@ export async function callFromApp(
           personId: launcherUserId || userId,
           trigger: "app",
         },
+        prepared.plugin.key,
       );
       return { result };
     } catch (error) {

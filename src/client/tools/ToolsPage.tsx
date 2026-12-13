@@ -47,6 +47,8 @@ type AdminTool = {
   secrets: string[];
   folder?: string;
   starred?: boolean;
+  cacheEnabled?: boolean;
+  cacheTtlSeconds?: number;
   createdAt: string;
   private: boolean;
 };
@@ -251,7 +253,14 @@ export function ToolsPage({
 
   async function onSaveSettings(
     key: string,
-    settings: { name: string; description: string; settings?: InstanceValues; secrets?: string[] },
+    settings: {
+      name: string;
+      description: string;
+      settings?: InstanceValues;
+      secrets?: string[];
+      cacheEnabled?: boolean;
+      cacheTtlSeconds?: number;
+    },
   ) {
     const body = await api<{ tool: AdminTool }>(`/api/admin/tools/${key}`, {
       method: "PATCH",
@@ -566,6 +575,8 @@ export function ToolsPage({
                       starred={selected.starred === true}
                       folders={sidebarFolderNames(tools)}
                       enabled={selected.enabled}
+                      cacheEnabled={selected.cacheEnabled === true}
+                      cacheTtlSeconds={selected.cacheTtlSeconds ?? 3600}
                       busy={toolBusy === selected.key}
                       onSave={(settings) => onSaveSettings(selected.key, settings)}
                       onPlacement={(placement) => onPlacement(selected.key, placement)}
@@ -583,6 +594,8 @@ export function ToolsPage({
                       starred={selected.starred === true}
                       folders={sidebarFolderNames(tools)}
                       enabled={selected.enabled}
+                      cacheEnabled={selected.cacheEnabled === true}
+                      cacheTtlSeconds={selected.cacheTtlSeconds ?? 3600}
                       busy={toolBusy === selected.key || runningByKey[selected.key] === true}
                       onSave={(settings) => onSaveSettings(selected.key, settings)}
                       onPlacement={(placement) => onPlacement(selected.key, placement)}

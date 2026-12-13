@@ -30,6 +30,7 @@ import { rememberToolRun } from "../activities/tool-runs-db.ts";
 import { assertToolSpend, recordToolSpend, type SpendContext } from "../cost/spend.ts";
 import { finishService, loadToolCatalog, runPlugin, setToolMcp } from "./tools.ts";
 import { runMcpCall } from "./mcp-client-oauth.ts";
+import { openToolCache } from "./tool-cache.ts";
 
 export type ToolRunResult = { output: string } | { error: string; status: number };
 
@@ -198,7 +199,10 @@ export async function noteToolResult(
   run: () => Promise<string>,
   userId = "",
   spend?: SpendContext,
+  callKey = "",
 ): Promise<string> {
+  const cached = await openToolCache(env, { toolKey, callKey, userId, input });
+  if (cached.hit) return cached.output;
   const closed = toolMcpClosed(toolKey);
   const startedAt = new Date().toISOString();
   const context = spend ?? toolSpend(trigger, toolKey, userId);
@@ -224,6 +228,7 @@ export async function noteToolResult(
       promptTokens: priced.promptTokens,
       completionTokens: priced.completionTokens,
     });
+    await cached.store(output);
     return output;
   } catch (error) {
     const message = (error instanceof Error ? error.message : "The tool call failed.").slice(0, 500);

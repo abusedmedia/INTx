@@ -20,6 +20,8 @@ npx wrangler d1 create intx
 npm run db:migrate:remote
 ```
 
+Optional tool response cache: create a KV namespace in the dashboard or with Wrangler, then add a `kv_namespaces` entry with binding `TOOL_CACHE` in `wrangler.jsonc`, matching `wrangler.jsonc.example`. Caching stays off until a tool turns it on in Settings. Without that binding, cache settings have no effect.
+
 5. Create a Google OAuth client. In [Google Cloud Console](https://console.cloud.google.com/), open **Google Auth Platform** → **Audience** (older consoles call this **APIs & Services** → **OAuth consent screen**). Choose **External**. While the app is in **Testing**, only accounts you list as test users can sign in. Add your own Google account. Add anyone you want to share an agent with, or publish the app later. Create a client: **Google Auth Platform** → **Clients** → **Create client** → **Web application**. Copy the client id and client secret. Login scopes stay `openid`, `email`, and `profile`. Add the Worker origin and redirect URI after the first deploy, once the host is known.
 6. Deploy:
 

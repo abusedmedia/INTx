@@ -94,6 +94,8 @@ export async function callMcpTool(
         return call.key === AGENTS_KEY ? finishService(env, AGENTS_KEY, service) : service;
       },
       userId,
+      undefined,
+      tool.key,
     );
     return result.slice(0, MAX_RESULT);
   }

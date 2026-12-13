@@ -29,6 +29,8 @@ async function loadToolPayload(env: Env, toolKey: string): Promise<{ payload: To
       folder: crafted.folder,
       starred: crafted.starred,
       enabled: crafted.enabled,
+      cacheEnabled: crafted.cacheEnabled,
+      cacheTtlSeconds: crafted.cacheTtlSeconds,
     };
     return { payload };
   }
@@ -61,6 +63,8 @@ async function loadToolPayload(env: Env, toolKey: string): Promise<{ payload: To
     enabled: instance.enabled,
     followup,
     presets,
+    cacheEnabled: instance.cacheEnabled,
+    cacheTtlSeconds: instance.cacheTtlSeconds,
   };
   return { payload };
 }
