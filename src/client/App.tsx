@@ -27,6 +27,7 @@ type Session = {
   settingsEditing: GrantableSettingsPageId[];
   workerLoaders: boolean;
   browserRun: boolean;
+  artifactsEnabled: boolean;
 };
 
 function isAppsPath(path: string): boolean {
@@ -103,6 +104,7 @@ export function App() {
             settingsEditing?: unknown;
             workerLoaders?: unknown;
             browserRun?: unknown;
+            artifactsEnabled?: unknown;
           };
           const admin = Boolean(body.admin);
           setSession({
@@ -114,6 +116,7 @@ export function App() {
             settingsEditing: readSettingsEditing(admin, body.settingsEditing),
             workerLoaders: body.workerLoaders === true,
             browserRun: body.browserRun === true,
+            artifactsEnabled: body.artifactsEnabled === true,
           });
         })
         .catch(() => {
@@ -221,6 +224,7 @@ export function App() {
               editing={session.editing.includes("tools")}
               workerLoaders={session.workerLoaders}
               browserRun={session.browserRun}
+              artifactsEnabled={session.artifactsEnabled}
             />,
           )
         : null}

@@ -8,6 +8,9 @@ import {
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { canonicalUrl } from "../../tools/mcp/oauth.ts";
 import { BROWSER_PLUGIN_KEY, BROWSER_RUN_REQUIRED, browserRunEnabled } from "../../tools/browser/binding.ts";
+import { ARTIFACTS_PLUGIN_KEY, ARTIFACTS_REQUIRED, artifactsEnabled } from "../../tools/artifacts/binding.ts";
+import { lockRepoName } from "../../tools/artifacts/paths.ts";
+import { deleteArtifactsRepos, ensureArtifactsRepo, readArtifactsSettings } from "../../tools/artifacts/provision.ts";
 import { getToolPlugin, listToolPlugins } from "../../tools/index.ts";
 import {
   defaultSettingValues,
@@ -69,10 +72,17 @@ export async function createToolInstance(env: Env, pluginKey: string): Promise<{
   const template = getToolPlugin(pluginKey);
   if (!template || !isTemplatePlugin(template)) return { error: "That tool has no instances." };
   if (template.key === BROWSER_PLUGIN_KEY && !browserRunEnabled(env)) return { error: BROWSER_RUN_REQUIRED };
+  if (template.key === ARTIFACTS_PLUGIN_KEY && !artifactsEnabled(env)) return { error: ARTIFACTS_REQUIRED };
   const taken = await takenKeys(env);
   const key = generateToolId(taken);
   if (!key) return { error: "The tool could not be saved." };
   const values = defaultSettingValues(template.settings ?? []);
+  if (template.key === ARTIFACTS_PLUGIN_KEY) {
+    const repoName = lockRepoName(key, "", "");
+    values.repoName = repoName;
+    const ensured = await ensureArtifactsRepo(env, repoName, false);
+    if ("error" in ensured) return ensured;
+  }
   const identity =
     template.key === BRIDGE_PLUGIN_KEY ? bridgeIdentity(bridgeSurface(values)) : { name: template.name, description: template.description };
   const settings = JSON.stringify(values);
@@ -85,6 +95,9 @@ export async function createToolInstance(env: Env, pluginKey: string): Promise<{
       settings,
     });
   } catch (error) {
+    if (template.key === ARTIFACTS_PLUGIN_KEY && typeof values.repoName === "string") {
+      await deleteArtifactsRepos(env, values.repoName);
+    }
     const message = error instanceof Error ? error.message : "";
     if (/UNIQUE constraint failed/i.test(message)) return { error: "Choose a different tool. That name is already in use." };
     throw error;
@@ -116,6 +129,13 @@ export async function saveToolInstance(
       nextDescription = identity.description;
     }
   }
+  if (current.pluginKey === ARTIFACTS_PLUGIN_KEY) {
+    const prior = storedInstanceValues(template, current);
+    const repoName = lockRepoName(key, prior.repoName, settings.values.repoName);
+    settings.values = { ...settings.values, repoName };
+    const ensured = await ensureArtifactsRepo(env, repoName, readArtifactsSettings(settings.values).access === "read_only");
+    if ("error" in ensured) return ensured;
+  }
   const updated = await writeToolInstance(env, key, {
     key,
     name: nextName,
@@ -135,6 +155,14 @@ export async function setInstanceEnabled(env: Env, key: string, enabled: boolean
   if (enabled) {
     const ready = await instanceReady(current);
     if (ready) return { found: true, error: ready };
+    if (current.pluginKey === ARTIFACTS_PLUGIN_KEY) {
+      const template = getToolPlugin(current.pluginKey);
+      if (!template) return { found: true, error: "That plugin is no longer installed." };
+      const values = storedInstanceValues(template, current);
+      const repoName = lockRepoName(current.key, values.repoName, values.repoName);
+      const ensured = await ensureArtifactsRepo(env, repoName, readArtifactsSettings(values).access === "read_only");
+      if ("error" in ensured) return { found: true, error: ensured.error };
+    }
   }
   const updated = await writeInstanceEnabled(env, key, enabled);
   if (!updated) return { found: true, error: "That tool is not on this deployment." };
@@ -154,6 +182,14 @@ export async function setInstanceMcp(env: Env, key: string, mcpEnabled: boolean)
 }
 
 export async function removeToolInstance(env: Env, key: string): Promise<boolean> {
+  const current = await readToolInstance(env, key);
+  if (!current) return false;
+  if (current.pluginKey === ARTIFACTS_PLUGIN_KEY) {
+    const template = getToolPlugin(current.pluginKey);
+    const values = template ? storedInstanceValues(template, current) : {};
+    const repoName = lockRepoName(key, values.repoName, "");
+    await deleteArtifactsRepos(env, repoName);
+  }
   return deleteToolInstanceRow(env, key);
 }
 

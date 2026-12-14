@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { argsFromRawJson, argsFromTestInput, prettyTestOutput } from "./test-input.ts";
+import {
+  argsFromRawJson,
+  argsFromTestInput,
+  defaultTestText,
+  prettyTestOutput,
+} from "./test-input.ts";
 
 const parameters = {
   type: "object",
@@ -13,6 +18,14 @@ const parameters = {
   },
   required: ["sql"],
 };
+
+test("postgres test prefills a table listing statement", () => {
+  const sql = defaultTestText("postgres", parameters).sql;
+  assert.equal(typeof sql, "string");
+  assert.match(sql ?? "", /information_schema\.tables/i);
+  assert.deepEqual(defaultTestText("http_request", parameters), {});
+  assert.deepEqual(defaultTestText("postgres", { type: "object", properties: {}, required: [] }), {});
+});
 
 test("a test input keeps the fields the tool declared", () => {
   const built = argsFromTestInput(

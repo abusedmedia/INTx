@@ -34,6 +34,7 @@ import {
   IconDatabase,
   IconFileSpreadsheet,
   IconFileText,
+  IconGitBranch,
   IconMail,
   IconLayout,
   IconLogout,
@@ -242,6 +243,7 @@ export type ToolListKind =
   | "trello"
   | "hubspot"
   | "browser"
+  | "artifacts"
   | "bridge";
 
 const TOOL_KIND_ICON = {
@@ -257,6 +259,7 @@ const TOOL_KIND_ICON = {
   trello: IconBrandTrello,
   hubspot: IconAddressBook,
   browser: IconWorld,
+  artifacts: IconGitBranch,
   bridge: IconArrowsRightLeft,
 } as const;
 
@@ -287,6 +290,7 @@ const TOOL_KIND_GROUPS: {
   { id: "pg", label: "Postgres", match: (tool) => tool.kind === "pg" },
   { id: "mcp", label: "MCPs", match: (tool) => tool.kind === "mcp" },
   { id: "browser", label: "Browser", match: (tool) => tool.kind === "browser" },
+  { id: "artifacts", label: "Artifacts", match: (tool) => tool.kind === "artifacts" },
   { id: "dropbox", label: "Dropbox", match: (tool) => tool.kind === "dropbox" },
   { id: "trello", label: "Trello", match: (tool) => tool.kind === "trello" },
   { id: "hubspot", label: "HubSpot", match: (tool) => tool.kind === "hubspot" },
@@ -311,6 +315,7 @@ type ToolsShellProps = {
   editing: boolean;
   workerLoaders?: boolean;
   browserRun?: boolean;
+  artifactsEnabled?: boolean;
   onImport?: () => void;
   children: ReactNode;
 };
@@ -847,6 +852,17 @@ export function IntxShell(
                       }}
                     >
                       Browser
+                    </Menu.Item>
+                  ) : null}
+                  {toolsProps.artifactsEnabled ? (
+                    <Menu.Item
+                      leftSection={<IconGitBranch size={16} stroke={1.5} />}
+                      onClick={() => {
+                        closeNavIfMobile();
+                        toolsProps.onNewInstance("artifacts");
+                      }}
+                    >
+                      Artifacts
                     </Menu.Item>
                   ) : null}
                   <Menu.Item

@@ -64,6 +64,15 @@
     "binding": "BROWSER",
     "remote": true
   },
+  // Artifacts. Omit this binding and Tools hides New Artifacts.
+  // A named environment does not inherit it. Add the same block under each env that should store files.
+  // Omit remote to use the local simulator. remote uses deployed Artifacts, which does not share local repos.
+  "artifacts": [
+    {
+      "binding": "ARTIFACTS",
+      "namespace": "default"
+    }
+  ],
   // Tool response cache. Create a namespace and put its id here, and in the local wrangler.jsonc.
   // When this binding is omitted, tool caching stays off.
   "kv_namespaces": [

@@ -3,23 +3,31 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, messageOf } from "../api";
 import { CodeField } from "./CodeField";
 import type { ToolPresetView } from "./ToolPresets";
-import { argsFromRawJson, argsFromTestInput, prettyTestOutput, type TestParameters } from "./test-input";
+import {
+  argsFromRawJson,
+  argsFromTestInput,
+  defaultTestText,
+  prettyTestOutput,
+  type TestParameters,
+} from "./test-input";
 
 export function ToolTest({
   toolKey,
+  pluginKey,
   parameters,
   callName,
   presetName,
   leading,
 }: {
   toolKey: string;
+  pluginKey?: string | null;
   parameters: TestParameters;
   callName?: string;
   presetName?: string;
   leading?: ReactNode;
 }) {
   const names = Object.keys(parameters.properties);
-  const [text, setText] = useState<Record<string, string>>({});
+  const [text, setText] = useState<Record<string, string>>(() => defaultTestText(pluginKey, parameters));
   const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [rawJson, setRawJson] = useState(false);
   const [rawText, setRawText] = useState("{}");
@@ -216,9 +224,11 @@ function parametersFromInputSchema(schema: string): TestParameters {
 
 export function PresetToolTest({
   toolKey,
+  pluginKey,
   parameters,
 }: {
   toolKey: string;
+  pluginKey?: string | null;
   parameters: TestParameters;
 }) {
   const [presets, setPresets] = useState<ToolPresetView[]>([]);
@@ -246,6 +256,7 @@ export function PresetToolTest({
     <ToolTest
       key={`${toolKey}:${selectedPreset}`}
       toolKey={toolKey}
+      pluginKey={pluginKey}
       parameters={activeParameters}
       presetName={activePreset ? activePreset.name : undefined}
       leading={

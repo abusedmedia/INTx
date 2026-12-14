@@ -245,6 +245,7 @@ function bridgeToolKind(pluginKey: string | null, crafted: boolean): string {
   if (pluginKey === "trello") return "trello";
   if (pluginKey === "hubspot") return "hubspot";
   if (pluginKey === "browser") return "browser";
+  if (pluginKey === "artifacts") return "artifacts";
   if (pluginKey === BRIDGE_PLUGIN_KEY) return "bridge";
   if (crafted) return "code";
   return "other";

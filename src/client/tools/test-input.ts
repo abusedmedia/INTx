@@ -10,6 +10,21 @@ export type TestParameters = {
   required: string[];
 };
 
+const POSTGRES_TEST_SQL = `SELECT table_schema, table_name
+FROM information_schema.tables
+WHERE table_type = 'BASE TABLE'
+  AND table_schema NOT IN ('pg_catalog', 'information_schema')
+ORDER BY table_schema, table_name`;
+
+/** Prefilled Test fields for a template. Omitted keys stay empty. */
+export function defaultTestText(
+  pluginKey: string | null | undefined,
+  parameters: TestParameters,
+): Record<string, string> {
+  if (pluginKey !== "postgres" || !("sql" in parameters.properties)) return {};
+  return { sql: POSTGRES_TEST_SQL };
+}
+
 export function argsFromTestInput(
   parameters: TestParameters,
   text: Record<string, string>,

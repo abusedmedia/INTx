@@ -65,6 +65,7 @@ function toolKind(tool: AdminTool): ToolListKind | null {
   if (tool.pluginKey === "trello") return "trello";
   if (tool.pluginKey === "hubspot") return "hubspot";
   if (tool.pluginKey === "browser") return "browser";
+  if (tool.pluginKey === "artifacts") return "artifacts";
   if (tool.pluginKey === BRIDGE_PLUGIN_KEY) return "bridge";
   if (tool.crafted) return "code";
   return null;
@@ -83,6 +84,7 @@ export function ToolsPage({
   editing,
   workerLoaders,
   browserRun,
+  artifactsEnabled,
 }: {
   user: User;
   admin: boolean;
@@ -90,6 +92,7 @@ export function ToolsPage({
   editing: boolean;
   workerLoaders: boolean;
   browserRun: boolean;
+  artifactsEnabled: boolean;
 }) {
   const [tools, setTools] = useState<AdminTool[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -453,6 +456,7 @@ export function ToolsPage({
       editing={editing}
       workerLoaders={workerLoaders}
       browserRun={browserRun}
+      artifactsEnabled={artifactsEnabled}
       onImport={() => setImportOpen(true)}
     >
       <Box className={`intx-page ${selected ? "intx-page--interface" : "intx-page--empty"}`}>
@@ -516,10 +520,16 @@ export function ToolsPage({
                     <PresetToolTest
                       key={`${selected.key}:${presetsReload}`}
                       toolKey={selected.key}
+                      pluginKey={selected.pluginKey}
                       parameters={selected.parameters}
                     />
                   ) : (
-                    <ToolTest key={selected.key} toolKey={selected.key} parameters={selected.parameters} />
+                    <ToolTest
+                      key={selected.key}
+                      toolKey={selected.key}
+                      pluginKey={selected.pluginKey}
+                      parameters={selected.parameters}
+                    />
                   )}
                 </Tabs.Panel>
                 )}
@@ -573,6 +583,7 @@ export function ToolsPage({
                       name={selected.name}
                       description={selected.description}
                       pluginName={selected.pluginName}
+                      pluginKey={selected.pluginKey}
                       fields={selected.fields}
                       settings={selected.settings}
                       folder={selected.folder ?? ""}

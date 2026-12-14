@@ -31,6 +31,7 @@ export function InstanceSettings({
   name: savedName,
   description: savedDescription,
   pluginName,
+  pluginKey,
   fields,
   settings: savedSettings,
   folder,
@@ -49,6 +50,7 @@ export function InstanceSettings({
   name: string;
   description: string;
   pluginName: string | null;
+  pluginKey: string | null;
   fields: InstanceField[] | null;
   settings: InstanceValues | null;
   folder: string;
@@ -249,7 +251,11 @@ export function InstanceSettings({
         title="Delete tool"
       >
         <Stack>
-          <Text size="sm">Delete {savedName}? Agents will no longer be able to call it.</Text>
+          <Text size="sm">
+            {pluginKey === "artifacts"
+              ? `Delete ${savedName}? This also deletes its repository. Agents will no longer be able to call it.`
+              : `Delete ${savedName}? Agents will no longer be able to call it.`}
+          </Text>
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setConfirming(false)} disabled={deleting}>
               Cancel
@@ -410,7 +416,7 @@ function SettingField({
       description={field.description}
       placeholder={field.prefix}
       value={typeof value === "string" ? value : ""}
-      disabled={disabled}
+      disabled={disabled || field.key === "repoName"}
       maxLength={field.type === "url" ? 2000 : field.maxLength}
       onChange={(event) => onChange(event.currentTarget.value)}
     />
