@@ -1,4 +1,4 @@
-import { rememberToolRun } from "../activities/tool-runs-db.ts";
+import { rememberToolCacheHit, rememberToolRun } from "../activities/tool-runs-db.ts";
 import { assertToolSpend, recordToolSpend } from "../cost/spend.ts";
 import { AGENTS_KEY, runAgentsTool } from "../agents/agents-tool.ts";
 import { mcpCallTool } from "../../tools/mcp/client.ts";
@@ -45,7 +45,16 @@ export async function testTool(
     cacheInput = { name: remoteName, arguments: args };
   }
   const cached = await openToolCache(env, { toolKey: key, userId, input: cacheInput });
-  if (cached.hit) return { output: cached.output };
+  if (cached.hit) {
+    await rememberToolCacheHit(env, {
+      toolKey: key,
+      userId,
+      trigger: "test",
+      input: cacheInput,
+      output: cached.output,
+    });
+    return { output: cached.output };
+  }
   const startedAt = new Date().toISOString();
   const spend = { consumerKind: "tool" as const, consumerId: key, personId: userId, trigger: "test" };
   const pricing = await assertToolSpend(env, spend, key);

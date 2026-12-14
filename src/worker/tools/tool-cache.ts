@@ -1,7 +1,8 @@
 import { readConnectionRequired } from "../../tools/connection.ts";
-import { MAX_TOOL_RUN_PAYLOAD } from "../activities/tool-runs-db.ts";
 
 export const CACHE_TTL_MIN = 60;
+/** Workers KV allows 25 MiB per value; Activities still clips runs at 100k. */
+export const MAX_TOOL_CACHE_PAYLOAD = 25 * 1024 * 1024;
 export const CACHE_TTL_MAX = 604_800;
 export const CACHE_TTL_DEFAULT = 3600;
 
@@ -61,7 +62,7 @@ export function buildCacheKey(toolKey: string, userId: string, digest: string, g
 }
 
 export function cacheableOutput(output: string): boolean {
-  if (output.length > MAX_TOOL_RUN_PAYLOAD) return false;
+  if (output.length > MAX_TOOL_CACHE_PAYLOAD) return false;
   if (readConnectionRequired(output)) return false;
   const trimmed = output.trim();
   if (!trimmed.startsWith("{")) return true;

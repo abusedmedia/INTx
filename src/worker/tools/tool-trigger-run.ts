@@ -26,7 +26,7 @@ import {
   type ToolTriggerSettings,
   type ToolWebhookBody,
 } from "./tool-triggers.ts";
-import { rememberToolRun } from "../activities/tool-runs-db.ts";
+import { rememberToolCacheHit, rememberToolRun } from "../activities/tool-runs-db.ts";
 import { assertToolSpend, recordToolSpend, type SpendContext } from "../cost/spend.ts";
 import { finishService, loadToolCatalog, runPlugin, setToolMcp } from "./tools.ts";
 import { runMcpCall } from "./mcp-client-oauth.ts";
@@ -202,7 +202,16 @@ export async function noteToolResult(
   callKey = "",
 ): Promise<string> {
   const cached = await openToolCache(env, { toolKey, callKey, userId, input });
-  if (cached.hit) return cached.output;
+  if (cached.hit) {
+    await rememberToolCacheHit(env, {
+      toolKey,
+      userId,
+      trigger,
+      input,
+      output: cached.output,
+    });
+    return cached.output;
+  }
   const closed = toolMcpClosed(toolKey);
   const startedAt = new Date().toISOString();
   const context = spend ?? toolSpend(trigger, toolKey, userId);

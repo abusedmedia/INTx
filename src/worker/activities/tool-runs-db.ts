@@ -27,6 +27,7 @@ export type ToolRunRow = {
   output: string;
   createdAt: string;
   finishedAt: string | null;
+  fromCache: boolean;
 };
 
 export type ToolTriggerTotal = {
@@ -56,6 +57,7 @@ export type ToolRunRecord = {
   promptTokens?: number | null;
   completionTokens?: number | null;
   id?: string;
+  fromCache?: boolean;
 };
 
 type ToolListRow = {
@@ -78,6 +80,7 @@ type RunRow = {
   output: string;
   created_at: string;
   finished_at: string | null;
+  from_cache: number;
 };
 
 const TRIGGERS = new Set<ToolRunTrigger>(["test", "schedule", "api", "agent", "app", "mcp"]);
@@ -106,8 +109,8 @@ export async function recordToolRun(env: Env, input: ToolRunRecord): Promise<str
   await env.DB.prepare(
     `INSERT INTO tool_runs (
        id, tool_key, user_id, caller, trigger, status, error, input, output, created_at, finished_at,
-       cost_usd, prompt_tokens, completion_tokens
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       cost_usd, prompt_tokens, completion_tokens, from_cache
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -124,6 +127,7 @@ export async function recordToolRun(env: Env, input: ToolRunRecord): Promise<str
       input.costUsd ?? null,
       input.promptTokens ?? null,
       input.completionTokens ?? null,
+      input.fromCache ? 1 : 0,
     )
     .run();
   return id;
@@ -136,6 +140,19 @@ export async function rememberToolRun(env: Env, input: ToolRunRecord): Promise<v
   } catch {
     // Recording is separate from the call.
   }
+}
+
+/** Cache hits still appear in Activities, without spend, webhooks, or running the tool. */
+export async function rememberToolCacheHit(
+  env: Env,
+  input: Pick<ToolRunRecord, "toolKey" | "userId" | "caller" | "trigger" | "input" | "output">,
+): Promise<void> {
+  await rememberToolRun(env, {
+    ...input,
+    status: "done",
+    error: null,
+    fromCache: true,
+  });
 }
 
 async function toolNames(env: Env): Promise<Map<string, string>> {
@@ -224,7 +241,8 @@ export async function readToolActivity(
        COALESCE(r.input, '') AS input,
        COALESCE(r.output, '') AS output,
        r.created_at AS created_at,
-       r.finished_at AS finished_at
+       r.finished_at AS finished_at,
+       r.from_cache AS from_cache
      FROM tool_runs r
      LEFT JOIN users u ON u.id = r.user_id
      WHERE r.tool_key = ? ${since ? "AND r.created_at >= ?" : ""}
@@ -250,6 +268,7 @@ export async function readToolActivity(
       output: row.output ?? "",
       createdAt: row.created_at,
       finishedAt: row.finished_at,
+      fromCache: row.from_cache === 1,
     })),
   };
 }

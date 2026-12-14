@@ -90,6 +90,38 @@ test("a priced tool call stores the ledger tokens and the USD", async () => {
   assert.equal(inserts[0]?.[11], 0.0005);
   assert.equal(inserts[0]?.[12], 1000);
   assert.equal(inserts[0]?.[13], 0);
+  assert.equal(inserts[0]?.[14], 0);
+});
+
+test("a cache hit is recorded without cost and marked in Activities", async () => {
+  const inserts: unknown[][] = [];
+  const env = {
+    DB: {
+      prepare(sql: string) {
+        return {
+          bind(...args: unknown[]) {
+            return {
+              async run() {
+                if (sql.includes("INSERT INTO tool_runs")) inserts.push(args);
+              },
+            };
+          },
+        };
+      },
+    },
+  } as unknown as Env;
+  const { rememberToolCacheHit } = await import("./tool-runs-db.ts");
+  await rememberToolCacheHit(env, {
+    toolKey: "lookup",
+    userId: "user-1",
+    trigger: "agent",
+    input: { q: "a" },
+    output: '{"cached":true}',
+  });
+  assert.equal(inserts.length, 1);
+  assert.equal(inserts[0]?.[5], "done");
+  assert.equal(inserts[0]?.[11], null);
+  assert.equal(inserts[0]?.[14], 1);
 });
 
 test("a failed activity write does not throw", async () => {

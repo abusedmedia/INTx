@@ -6,6 +6,7 @@ import {
   buildCacheKey,
   bumpToolCacheGeneration,
   cacheableOutput,
+  MAX_TOOL_CACHE_PAYLOAD,
   normalizeCacheSettings,
   openToolCache,
   stableJson,
@@ -70,14 +71,19 @@ test("failures and oversized responses are not stored", async () => {
   const opened = await openToolCache(env, { toolKey: "lookup_notes", userId: "user-1", input: {} });
   await opened.store(JSON.stringify({ error: "The tool call failed." }));
   await opened.store(connectionRequired("lookup_notes", "Mail", "personal"));
-  await opened.store("x".repeat(MAX_TOOL_RUN_PAYLOAD + 1));
   assert.equal(kv.store.size, 0);
+  const large = await openToolCache(env, { toolKey: "lookup_notes", userId: "user-1", input: { page: 1 } });
+  await large.store("x".repeat(MAX_TOOL_RUN_PAYLOAD + 1));
+  assert.equal(kv.store.size, 1);
+  assert.equal(cacheableOutput("x".repeat(MAX_TOOL_RUN_PAYLOAD)), true);
+  assert.equal(cacheableOutput({ length: MAX_TOOL_CACHE_PAYLOAD + 1 } as unknown as string), false);
   assert.equal(cacheableOutput('{"error":""}'), true);
   assert.equal(cacheableOutput("plain text"), true);
   const off = memoryDb({ enabled: 0, ttl: 120, generation: 0 });
-  const closed = await openToolCache(fakeEnv(off, kv), { toolKey: "lookup_notes", userId: "user-1", input: {} });
+  const offKv = memoryKv();
+  const closed = await openToolCache(fakeEnv(off, offKv), { toolKey: "lookup_notes", userId: "user-1", input: {} });
   await closed.store('{"ok":true}');
-  assert.equal(kv.store.size, 0);
+  assert.equal(offKv.store.size, 0);
 });
 
 test("caching stays off when KV is not bound", async () => {

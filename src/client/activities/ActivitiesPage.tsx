@@ -132,6 +132,7 @@ type ToolRun = {
   output: string;
   createdAt: string;
   finishedAt: string | null;
+  fromCache: boolean;
 };
 type ToolDetail = {
   tool: { key: string; name: string };
@@ -354,6 +355,11 @@ function ToolActivity({
                         <Badge size="xs" variant="outline" color="gray">
                           {run.trigger}
                         </Badge>
+                        {run.fromCache ? (
+                          <Badge size="xs" variant="outline" color="teal">
+                            Cache
+                          </Badge>
+                        ) : null}
                         <Text size="sm" truncate>
                           {toolRunnerLabel(run)}
                         </Text>
@@ -421,7 +427,13 @@ function ToolRunDetails({ run, name, now }: { run: ToolRun; name: string; now: n
         <Badge size="sm" variant="outline" color="gray">
           {run.trigger}
         </Badge>
+        {run.fromCache ? (
+          <Badge size="sm" variant="outline" color="teal">
+            Cache
+          </Badge>
+        ) : null}
       </Group>
+      {run.fromCache ? <Field label="Source">Response cache (the tool did not run)</Field> : null}
       <Field label="How it started">{toolRunnerLabel(run)}</Field>
       <Field label="Started">{absoluteTime(run.createdAt)}</Field>
       <Field label="Finished">{run.finishedAt ? absoluteTime(run.finishedAt) : "Not recorded"}</Field>
