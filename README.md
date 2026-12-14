@@ -12,7 +12,7 @@ Agents, apps, and workflows can be **archived** in Settings to hide them from th
 | --- | --- |
 | **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database. |
 | **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb`), and workflows (`intx.callWorkflow`). |
-| **Tools** | Twelve instantiable kinds: Code, API, Postgres, MCP, Dropbox, Google Drive / Sheets / Docs, Gmail, Trello, HubSpot, INTx Bridge. Build + Test + Presets (on non-Code, non-MCP instances) + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. Gmail and MCP can be a shared account or a personal connection. |
+| **Tools** | Thirteen instantiable kinds: Code, API, Postgres, MCP, Browser, Dropbox, Google Drive / Sheets / Docs, Gmail, Trello, HubSpot, INTx Bridge. Build + Test + Presets (on non-Code, non-MCP instances) + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. Gmail and MCP can be a shared account or a personal connection. Browser uses the `BROWSER` binding. |
 | **Workflows** | Deterministic steps over tools, agent database calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
 | **Activities** | Agent runs, app opens, tool calls, workflow jobs, and a Cost view (USD and tokens by model, tool, agent, app, workflow, group, and user). |
 | **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools for apps, workflows, and agents. |
@@ -32,7 +32,7 @@ An admin can download a promotion file from Settings → Promote and apply it on
 
 - **Code** — `run(args, secrets)` in a Worker Loader isolate (`LOADER`; needs Workers Paid).
 - **API** — method, URL, headers, and body. `{name}` in the path, query, or body is required; `{name?}` in the query is optional (omit the argument to leave that parameter out). The host stays fixed.
-- **PG / MCP / Dropbox / Drive / Sheets / Docs / Gmail / Trello / HubSpot** — call the service, then optional follow-up code. Sheets and Docs Write start off. Gmail Drafts start off. Gmail and MCP Account is Personal or Shared. Personal connects from the tool, from an app that has it checked (`intx.connection` / `intx.connect`), or from an agent chat. Shared is connected by someone who can edit Tools.
+- **PG / MCP / Browser / Dropbox / Drive / Sheets / Docs / Gmail / Trello / HubSpot** — call the service, then optional follow-up code. Sheets and Docs Write start off. Gmail Drafts start off. Gmail and MCP Account is Personal or Shared. Personal connects from the tool, from an app that has it checked (`intx.connection` / `intx.connect`), or from an agent chat. Shared is connected by someone who can edit Tools. Browser opens one URL with the `BROWSER` binding and returns rendered HTML, Markdown, or scraped elements.
 - **INTx Bridge** — Current User, Agents, Apps, Tools, Agent Activity, App Activity, Tool Activity, App Source, or Send Email (`EMAIL_FROM` + Email Routing).
 
 Template instances other than MCP can also define named **presets** (up to 16 per instance): a locked `fixedPayload` JSON object (with optional `{{field}}` placeholders) plus an optional `inputSchema` declaring only the fields the caller may supply. Agents and apps can grant Full tool access and/or individual enabled presets; workflows can call enabled presets directly; the Tools Test tab can test any saved preset.
@@ -41,7 +41,7 @@ Settings can cache a tool's response. It is off until turned on, with a time to 
 
 **INTx Agents** and **document_read** are private channels: not listed in Tools, not exposed to MCP.
 
-Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_`, `SHEETS_`, `DOCS_`, `GMAIL_`, `TRELLO_`, `HUBSPOT_`. Add each name to `secrets.required` in `wrangler.jsonc`. Gmail stores refresh tokens in D1, encrypted with `SESSION_SECRET`, not as Worker secrets.
+Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_`, `SHEETS_`, `DOCS_`, `GMAIL_`, `TRELLO_`, `HUBSPOT_`. Add each name to `secrets.required` in `wrangler.jsonc`. Gmail stores refresh tokens in D1, encrypted with `SESSION_SECRET`, not as Worker secrets. A Browser tool uses the `BROWSER` binding and has no secret.
 
 ## Access
 

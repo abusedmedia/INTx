@@ -7,6 +7,7 @@ import {
 } from "../../tools/bridge/tool.ts";
 import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { canonicalUrl } from "../../tools/mcp/oauth.ts";
+import { BROWSER_PLUGIN_KEY, BROWSER_RUN_REQUIRED, browserRunEnabled } from "../../tools/browser/binding.ts";
 import { getToolPlugin, listToolPlugins } from "../../tools/index.ts";
 import {
   defaultSettingValues,
@@ -67,6 +68,7 @@ export function instanceMeta(template: ToolPlugin, values: Record<string, ToolSe
 export async function createToolInstance(env: Env, pluginKey: string): Promise<{ key: string } | { error: string }> {
   const template = getToolPlugin(pluginKey);
   if (!template || !isTemplatePlugin(template)) return { error: "That tool has no instances." };
+  if (template.key === BROWSER_PLUGIN_KEY && !browserRunEnabled(env)) return { error: BROWSER_RUN_REQUIRED };
   const taken = await takenKeys(env);
   const key = generateToolId(taken);
   if (!key) return { error: "The tool could not be saved." };

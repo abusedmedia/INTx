@@ -60,6 +60,7 @@ import { extractDocument } from "./chat/extract";
 import { openNovaDictationSocket } from "./chat/live-dictation";
 import { MAX_CRAFTED_MESSAGE } from "./tools/crafted-source";
 import { replyToolBuilder } from "./tools/followup-turn";
+import { browserRunEnabled } from "../tools/browser/binding";
 import { workerLoadersEnabled } from "./tools/worker-loader";
 import {
   createCraftedTool,
@@ -217,6 +218,7 @@ app.get("/api/session", async (c) => {
     settingsPages: await settingsPagesForUser(c.env, user.id, admin),
     settingsEditing: await settingsEditingForUser(c.env, user.id, admin),
     workerLoaders: workerLoadersEnabled(c.env),
+    browserRun: browserRunEnabled(c.env),
     liveDictation: liveDictationEnabled(c.env),
   });
 });

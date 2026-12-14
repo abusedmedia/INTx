@@ -50,6 +50,7 @@ import {
   IconUser,
   IconUsers,
   IconWebhook,
+  IconWorld,
 } from "@tabler/icons-react";
 import { BRIDGE_PLUGIN_KEY } from "../../tools/bridge/key";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
@@ -240,6 +241,7 @@ export type ToolListKind =
   | "gmail"
   | "trello"
   | "hubspot"
+  | "browser"
   | "bridge";
 
 const TOOL_KIND_ICON = {
@@ -254,6 +256,7 @@ const TOOL_KIND_ICON = {
   gmail: IconMail,
   trello: IconBrandTrello,
   hubspot: IconAddressBook,
+  browser: IconWorld,
   bridge: IconArrowsRightLeft,
 } as const;
 
@@ -283,6 +286,7 @@ const TOOL_KIND_GROUPS: {
   { id: "api", label: "APIs", match: (tool) => tool.kind === "api" },
   { id: "pg", label: "Postgres", match: (tool) => tool.kind === "pg" },
   { id: "mcp", label: "MCPs", match: (tool) => tool.kind === "mcp" },
+  { id: "browser", label: "Browser", match: (tool) => tool.kind === "browser" },
   { id: "dropbox", label: "Dropbox", match: (tool) => tool.kind === "dropbox" },
   { id: "trello", label: "Trello", match: (tool) => tool.kind === "trello" },
   { id: "hubspot", label: "HubSpot", match: (tool) => tool.kind === "hubspot" },
@@ -306,6 +310,7 @@ type ToolsShellProps = {
   onNewInstance: (pluginKey: string) => void;
   editing: boolean;
   workerLoaders?: boolean;
+  browserRun?: boolean;
   onImport?: () => void;
   children: ReactNode;
 };
@@ -833,6 +838,17 @@ export function IntxShell(
                   >
                     API Request
                   </Menu.Item>
+                  {toolsProps.browserRun ? (
+                    <Menu.Item
+                      leftSection={<IconWorld size={16} stroke={1.5} />}
+                      onClick={() => {
+                        closeNavIfMobile();
+                        toolsProps.onNewInstance("browser");
+                      }}
+                    >
+                      Browser
+                    </Menu.Item>
+                  ) : null}
                   <Menu.Item
                     leftSection={<IconDatabase size={16} stroke={1.5} />}
                     onClick={() => {

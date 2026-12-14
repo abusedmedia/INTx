@@ -26,6 +26,7 @@ type Session = {
   settingsPages: SettingsPageId[];
   settingsEditing: GrantableSettingsPageId[];
   workerLoaders: boolean;
+  browserRun: boolean;
 };
 
 function isAppsPath(path: string): boolean {
@@ -101,6 +102,7 @@ export function App() {
             settingsPages?: unknown;
             settingsEditing?: unknown;
             workerLoaders?: unknown;
+            browserRun?: unknown;
           };
           const admin = Boolean(body.admin);
           setSession({
@@ -111,6 +113,7 @@ export function App() {
             settingsPages: readSettingsPages(admin, body.settingsPages),
             settingsEditing: readSettingsEditing(admin, body.settingsEditing),
             workerLoaders: body.workerLoaders === true,
+            browserRun: body.browserRun === true,
           });
         })
         .catch(() => {
@@ -217,6 +220,7 @@ export function App() {
               sections={session.sections}
               editing={session.editing.includes("tools")}
               workerLoaders={session.workerLoaders}
+              browserRun={session.browserRun}
             />,
           )
         : null}

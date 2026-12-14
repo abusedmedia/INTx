@@ -2,6 +2,7 @@ import {
   documentTitleFromFileName,
   MAX_DOCUMENT_CHARS,
 } from "../agents/agent-documents.ts";
+import { bodyFromWorkersAiConversion, fileToMarkdown } from "../markdown/convert.ts";
 
 /** Same size cap as dictation and pasted images. */
 export const MAX_EXTRACT_BYTES = 8 * 1024 * 1024;
@@ -115,12 +116,7 @@ export function isExtractableDocumentFile(file: { name: string; type: string }):
 
 /** Map a toMarkdown conversion result to document body text, or throw. */
 export function bodyFromConversion(result: ConversionResponse): string {
-  if (result.format === "error") {
-    throw new Error(result.error?.trim() || "The file could not be converted.");
-  }
-  const body = typeof result.data === "string" ? result.data.trim() : "";
-  if (!body) throw new Error("The conversion returned no text.");
-  return body;
+  return bodyFromWorkersAiConversion(result);
 }
 
 export async function extractDocument(env: Env, file: ExtractUpload): Promise<ExtractedDocument> {
@@ -131,26 +127,7 @@ export async function extractDocument(env: Env, file: ExtractUpload): Promise<Ex
   if (file.size > MAX_EXTRACT_BYTES) throw new Error("Keep an attached file under 8 MB.");
 
   const name = file.name.replace(/^.*[/\\]/, "").trim() || "document";
-  const type = file.type.trim() || undefined;
-  const blob = type && file.blob.type !== type ? new Blob([file.blob], { type }) : file.blob;
-
-  let result: ConversionResponse;
-  try {
-    result = await env.AI.toMarkdown(
-      { name, blob },
-      {
-        conversionOptions: {
-          output: { format: "text" },
-          pdf: { metadata: false },
-        },
-      },
-    );
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "Workers AI could not convert the file.";
-    throw new Error(detail);
-  }
-
-  const body = bodyFromConversion(result);
+  const body = await fileToMarkdown(env.AI, { name, type: file.type, blob: file.blob });
   if (body.length > MAX_DOCUMENT_CHARS) {
     throw new Error(`Keep each document within ${MAX_DOCUMENT_CHARS} characters.`);
   }

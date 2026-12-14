@@ -57,6 +57,13 @@
     "binding": "AI",
     "remote": true
   },
+  // Browser Run. Omit this binding and Tools hides New Browser.
+  // A named environment does not inherit it. Add the same block under each env that should open pages.
+  // remote uses Cloudflare's browser during local development. Without it, Wrangler uses local Chrome.
+  "browser": {
+    "binding": "BROWSER",
+    "remote": true
+  },
   // Tool response cache. Create a namespace and put its id here, and in the local wrangler.jsonc.
   // When this binding is omitted, tool caching stays off.
   "kv_namespaces": [

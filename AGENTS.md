@@ -88,7 +88,7 @@ Gmail and an MCP server can ask for a connection. Settings chooses Shared (one g
 
 ### Tools
 
-A tool is instantiable or private. **New tool** offers twelve instantiable kinds: code, API request, PG, MCP server, Dropbox, Google Drive, Google Sheets, Google Docs, Gmail, Trello, HubSpot, INTx Bridge. Each save creates an instance with a generated id (unique, hidden, not edited). The model calls that id.
+A tool is instantiable or private. **New tool** offers thirteen instantiable kinds: code, API request, PG, MCP server, Browser, Dropbox, Google Drive, Google Sheets, Google Docs, Gmail, Trello, HubSpot, INTx Bridge. Each save creates an instance with a generated id (unique, hidden, not edited). The model calls that id.
 
 - An MCP server is one tool; the model calls the tools that server lists (generated ids, hidden; the list shows the name; at most 40). Test calls one. With MCP on, an external client sees those tools. The template's own id is not offered. The MCP URL stays fixed.
 - INTx Agents is a private channel: not listed in Tools, not a checkbox on an agent or app, not exposed to MCP. Private channels have no Tools-page entry and no Triggers tab.
@@ -104,7 +104,7 @@ A tool is instantiable or private. **New tool** offers twelve instantiable kinds
 
 **Editor, Test, Settings.** Selecting a tool shows its payload. A code tool has no service: source is an editor, Save writes it, Test runs the saved source. Any other tool calls its service, then follow-up code in the same kind of Worker. `data` is the service response; the default follow-up returns `data`. Build revises that source; Save writes it. An MCP follow-up runs on each of that server's results.
 
-- Sidebars — code: Build, Test, Triggers, Settings. API, PG, Dropbox, Drive, Sheets, Docs, Gmail, Trello, HubSpot, Bridge: Build, Test, Presets (while Editing is on), Triggers, Settings. MCP: Build, Test, Triggers, Settings (no Presets).
+- Sidebars — code: Build, Test, Triggers, Settings. API, PG, Browser, Dropbox, Drive, Sheets, Docs, Gmail, Trello, HubSpot, Bridge: Build, Test, Presets (while Editing is on), Triggers, Settings. MCP: Build, Test, Triggers, Settings (no Presets).
 - Test stays at the top, including when Editing is closed for Tools. Each input starts as one line and grows. Code Test shows the source result; others show the follow-up.
 - Settings: name, description, preferred or folder, Worker secrets, enable, delete.
 
@@ -119,7 +119,7 @@ A tool is instantiable or private. **New tool** offers twelve instantiable kinds
 
 **Cache.** Off until Settings turns it on for that crafted tool or instance. Time to live is 60 seconds to 7 days; the default is 1 hour. Responses are stored in the `TOOL_CACHE` KV namespace. The key is the tool id, the person id, a digest of the input, and a generation counter. When the call is one tool on an MCP server, that digest also includes that tool's id. A second call with the same person and input returns the stored response and does not run the tool, spend, or send the webhook. Activities still records the call and marks it as cache. A tool Schedule or API trigger has no person and is not cached. A workflow step is cached for the owner or the person who started the job. Clear cache in Settings bumps the generation, and so does saving code, follow-up, settings, secrets, or presets. A failed call, a connect request, and a response larger than the KV value limit (25 MiB) are not stored. Activities still clips what it saves separately. When `TOOL_CACHE` is not bound, caching stays off.
 
-**Secrets and connectors.** `run` reads named values from `env`. They stay out of D1, Settings, the client, and the model. Add each name to `secrets.required`. Prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_`, `SHEETS_`, `DOCS_`, `GMAIL_`, `TRELLO_`, `HUBSPOT_`.
+**Secrets and connectors.** `run` reads named values from `env`. They stay out of D1, Settings, the client, and the model. Add each name to `secrets.required`. Prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_`, `SHEETS_`, `DOCS_`, `GMAIL_`, `TRELLO_`, `HUBSPOT_`. A Browser tool uses the `BROWSER` binding and has no secret.
 
 - Code and API tools can name a list of secrets. A PG tool names one connection. Dropbox: app key, app secret, refresh token. Drive, Sheets, Docs: client id, client secret, refresh token. Sheets Write and Docs Write start off. Trello: API key and token. HubSpot: access token and client token.
 - MCP server: https URL; optional bearer secret; or OAuth via Connect (refresh token encrypted with `SESSION_SECRET`). A call sends the access token and refreshes it. A named bearer secret replaces that sign-in.
@@ -231,7 +231,7 @@ External clients connect to `/mcp`. INTx is the OAuth 2.1 authorization server. 
 Agents, Apps, Tools, and Workflows list by created time, oldest first. An archived agent, app, or workflow stays out of that section sidebar until the person turns on Show archived. The owner marks an item archived in Settings. Archiving an agent or a workflow that has triggers on asks for confirmation, then turns Schedule, API, Webhook, and MCP off. On Apps, Agents, and Tools, Arrange pins items and folders into `sidebar_order` for that person. Pinned rows stay at the top; a pinned folder moves as one row. Tool type groups are not pinned. Unpinned rows keep the automatic order. A name filter turns Arrange off.
 
 - Preferred items sit between the filter and the rest of the list, outside every folder, with a star. Settings on an agent, an app, or a tool can mark it preferred or put it in a named folder (existing or new). Preferred and folder are alternatives: starring clears the folder, and a folder clears the star. Named folders come next, then remaining items.
-- Remaining tools group by type when that type has at least one: Code, APIs, Postgres, MCPs, Dropbox, Trello, HubSpot, Google Drive, Google Sheets, Google Docs, Bridges. An agent shows an icon for each trigger that is on: Schedule, API, Webhook, MCP.
+- Remaining tools group by type when that type has at least one: Code, APIs, Postgres, MCPs, Browser, Dropbox, Trello, HubSpot, Google Drive, Google Sheets, Google Docs, Gmail, Bridges. An agent shows an icon for each trigger that is on: Schedule, API, Webhook, MCP.
 - Small screen: header keeps company name or logo and Sign out as an icon; account name and section list are in the sidebar. Home keeps the welcome picture and name, and one widget per open section except Models. Someone in no group sees the welcome only.
 
 ### Import and export

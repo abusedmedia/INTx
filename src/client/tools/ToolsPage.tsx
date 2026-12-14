@@ -64,6 +64,7 @@ function toolKind(tool: AdminTool): ToolListKind | null {
   if (tool.pluginKey === "gmail") return "gmail";
   if (tool.pluginKey === "trello") return "trello";
   if (tool.pluginKey === "hubspot") return "hubspot";
+  if (tool.pluginKey === "browser") return "browser";
   if (tool.pluginKey === BRIDGE_PLUGIN_KEY) return "bridge";
   if (tool.crafted) return "code";
   return null;
@@ -81,12 +82,14 @@ export function ToolsPage({
   sections,
   editing,
   workerLoaders,
+  browserRun,
 }: {
   user: User;
   admin: boolean;
   sections: AppSection[];
   editing: boolean;
   workerLoaders: boolean;
+  browserRun: boolean;
 }) {
   const [tools, setTools] = useState<AdminTool[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -449,6 +452,7 @@ export function ToolsPage({
       onNewInstance={(plugin) => void onNewInstance(plugin)}
       editing={editing}
       workerLoaders={workerLoaders}
+      browserRun={browserRun}
       onImport={() => setImportOpen(true)}
     >
       <Box className={`intx-page ${selected ? "intx-page--interface" : "intx-page--empty"}`}>
