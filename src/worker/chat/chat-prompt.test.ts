@@ -90,6 +90,13 @@ describe("buildAgentSystemPrompt", () => {
     );
   });
 
+  it("names the file repository when Artifacts is bound", () => {
+    const prompt = buildAgentSystemPrompt("Be brief.", [], null, "", undefined, "", false, "widget", false, true);
+    assert.match(prompt, /agent_files/);
+    assert.match(prompt, /first file call creates the repository/);
+    assert.doesNotMatch(buildAgentSystemPrompt("Be brief.", []), /agent_files/);
+  });
+
   it("says when the agent has no tables and when the database could not be read", () => {
     assert.match(buildAgentSystemPrompt("Be brief.", [], null, "", undefined, ""), /This agent has no tables yet/);
     assert.match(

@@ -40,6 +40,7 @@ test("the apps guide names the write contract and the six tools", () => {
   assert.match(guide, /intx\.callTool\(key/);
   assert.match(guide, /intx\.callAgent\(agentId/);
   assert.match(guide, /intx\.callAgentDb/);
+  assert.match(guide, /intx\.callAgentFiles/);
   assert.match(guide, /app_data/);
   assert.match(guide, /app_bind/);
   assert.match(guide, /app_save/);

@@ -3,6 +3,9 @@ import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
 import { selectAgentDbCall } from "../agents/agent-db-call.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { runAgentDbContract } from "../agents/agent-db-run.ts";
+import { selectAgentFileCall } from "../agents/agent-file-call.ts";
+import { readAgentFileCalls } from "../agents/agent-file-call-db.ts";
+import { runAgentFileContract } from "../agents/agent-file-run.ts";
 import { getAgentForOwner } from "../agents/agents-db.ts";
 import { cronMatches, scheduleMinute } from "../triggers/cron.ts";
 import { readMcpCall, readArgumentsObject } from "../tools/tool-triggers.ts";
@@ -197,7 +200,9 @@ export async function executeWorkflowStep(
     const text = step.workflowId
       ? await callStepWorkflow(env, step, args.arguments, job, nest)
       : step.agentId
-        ? await callStepDatabase(env, step, args.arguments, { ownerId: job.ownerId, userId: job.userId })
+        ? step.callKind === "files"
+          ? await callStepFile(env, step, args.arguments, { ownerId: job.ownerId, userId: job.userId })
+          : await callStepDatabase(env, step, args.arguments, { ownerId: job.ownerId, userId: job.userId })
         : await callStepTool(env, step.toolKey, args.arguments, {
             consumerKind: "workflow",
             consumerId: job.workflowId,
@@ -297,7 +302,9 @@ export async function previewWorkflowStep(
       };
     }
     const text = step.agentId
-      ? await callStepDatabase(env, step, args.arguments, { ownerId: userId, userId })
+      ? step.callKind === "files"
+        ? await callStepFile(env, step, args.arguments, { ownerId: userId, userId })
+        : await callStepDatabase(env, step, args.arguments, { ownerId: userId, userId })
       : await callStepTool(env, step.toolKey, args.arguments, {
           consumerKind: "workflow",
           consumerId: step.workflowId ?? "",
@@ -470,6 +477,23 @@ async function callStepDatabase(
   if ("error" in contract) throw new PermanentStepError(contract.error);
   const personId = who.userId || who.ownerId;
   const ran = await runAgentDbContract(env, who.ownerId, agentId, contract, args, personId);
+  if ("error" in ran) throw new PermanentStepError(ran.error);
+  return ran.result;
+}
+
+async function callStepFile(
+  env: Env,
+  step: WorkflowStepDef,
+  args: Record<string, unknown>,
+  who: { ownerId: string; userId: string },
+): Promise<string> {
+  const agentId = step.agentId ?? "";
+  const agent = await getAgentForOwner(env, who.ownerId, agentId);
+  if (!agent) throw new PermanentStepError("Each file step needs an agent you own.");
+  const contract = selectAgentFileCall(await readAgentFileCalls(env, agentId), step.callName ?? "");
+  if ("error" in contract) throw new PermanentStepError(contract.error);
+  const personId = who.userId || who.ownerId;
+  const ran = await runAgentFileContract(env, who.ownerId, agentId, contract, args, personId);
   if ("error" in ran) throw new PermanentStepError(ran.error);
   return ran.result;
 }

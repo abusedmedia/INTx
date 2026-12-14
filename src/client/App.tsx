@@ -190,6 +190,7 @@ export function App() {
             sections={session.sections}
             editing={session.editing.includes("agents")}
             active={showAgents}
+            artifactsEnabled={session.artifactsEnabled}
           />
         </KeptPage>
       ) : null}

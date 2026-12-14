@@ -21,6 +21,7 @@ import {
   INTX_CALL_DISCONNECT,
   INTX_CALL_AGENT,
   INTX_CALL_AGENT_DB,
+  INTX_CALL_AGENT_FILES,
   INTX_CALL_TOOL,
   INTX_CALL_WORKFLOW,
   INTX_SET_INPUT,
@@ -53,6 +54,11 @@ type RuntimeGlobals = typeof globalThis & {
     setInput: (values: Record<string, unknown>) => void;
     callTool: (name: string, args?: Record<string, unknown>) => Promise<string>;
     callAgent: (agentId: string, input: string) => Promise<string>;
+    callAgentFiles: (
+      agentId: string,
+      nameOrPayload?: string | Record<string, unknown>,
+      payload?: Record<string, unknown>,
+    ) => Promise<string>;
     callAgentDb: (
       agentId: string,
       nameOrPayload?: string | Record<string, unknown>,
@@ -221,6 +227,16 @@ runtime.intx = {
   },
   disconnect(name) {
     return callParent({ kind: INTX_CALL_DISCONNECT, name: typeof name === "string" ? name : "" });
+  },
+  callAgentFiles(agentId, nameOrPayload, payload) {
+    if (typeof nameOrPayload === "string") {
+      return callParent({ kind: INTX_CALL_AGENT_FILES, agentId, name: nameOrPayload, args: payload ?? {} });
+    }
+    return callParent({
+      kind: INTX_CALL_AGENT_FILES,
+      agentId,
+      args: (nameOrPayload ?? {}) as Record<string, unknown>,
+    });
   },
   callAgentDb(agentId, nameOrPayload, payload) {
     if (typeof nameOrPayload === "string") {

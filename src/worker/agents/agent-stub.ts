@@ -1,3 +1,5 @@
+import { agentRepoName, personAgentRepoName } from "../../tools/artifacts/paths.ts";
+import { deleteArtifactsRepo, deleteArtifactsRepos } from "../../tools/artifacts/provision.ts";
 import { getAgentByName } from "agents";
 import { documentReadCall } from "./agent-documents.ts";
 import { agentObjectName } from "./agent-name.ts";
@@ -202,7 +204,10 @@ export async function deleteOwnedAgent(env: Env, ownerId: string, agentId: strin
   } catch {
     // The agent record is still removed when the object cannot be reached.
   }
-  return deleteAgentForOwner(env, ownerId, agentId);
+  const removed = await deleteAgentForOwner(env, ownerId, agentId);
+  const base = agentRepoName(agentId);
+  if (!("error" in base)) await deleteArtifactsRepos(env, base.name);
+  return removed;
 }
 
 /** Removes personal chats this person has on agents they do not own. */
@@ -216,6 +221,8 @@ export async function discardUserAgentStores(env: Env, userId: string): Promise<
     } catch {
       // The account is still removed when an object cannot be reached.
     }
+    const person = personAgentRepoName(store.agentId, userId);
+    if (!("error" in person)) await deleteArtifactsRepo(env, person.name);
   }
   await deleteAgentStoresForUser(env, userId);
 }

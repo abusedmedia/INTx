@@ -1,6 +1,6 @@
 import type { ToolSettingValue } from "../types.ts";
 import { ARTIFACTS_REQUIRED, artifactsBinding } from "./binding.ts";
-import { artifactsCode, isRepoName, personRepoName } from "./paths.ts";
+import { agentRepoName, artifactsCode, isRepoName, personAgentRepoName, personRepoName } from "./paths.ts";
 
 export type ArtifactsSettings = {
   sharing: "shared" | "personal";
@@ -115,6 +115,37 @@ export async function ensurePersonRepo(
   return ensureArtifactsRepo(env, personName, readOnly);
 }
 
+/**
+ * Shared agent repository, or an empty personal repository when this person is not the owner.
+ * Personal repositories are created with artifacts.create. They are not forks.
+ */
+export async function openAgentRepo(
+  env: object,
+  options: {
+    agentId: string;
+    sharing: "shared" | "personal";
+    ownerId: string;
+    storeUserId: string;
+  },
+): Promise<{ name: string } | { error: string }> {
+  const base = agentRepoName(options.agentId);
+  if ("error" in base) return base;
+  const personal =
+    options.sharing === "personal" &&
+    Boolean(options.storeUserId) &&
+    options.storeUserId !== options.ownerId;
+  if (!personal) {
+    const ensured = await ensureArtifactsRepo(env, base.name, false);
+    if ("error" in ensured) return ensured;
+    return { name: base.name };
+  }
+  const person = personAgentRepoName(options.agentId, options.storeUserId);
+  if ("error" in person) return person;
+  const ensured = await ensureArtifactsRepo(env, person.name, false);
+  if ("error" in ensured) return ensured;
+  return person;
+}
+
 export async function openInstanceRepo(
   env: object,
   settings: ArtifactsSettings,
@@ -154,6 +185,16 @@ export async function withArtifactsRepo<T>(
     return await run(repo);
   } finally {
     await disposeRepo(repo);
+  }
+}
+
+export async function deleteArtifactsRepo(env: object, name: string): Promise<void> {
+  const artifacts = artifactsBinding(env);
+  if (!artifacts || !isRepoName(name)) return;
+  try {
+    await artifacts.delete(name);
+  } catch {
+    // Already gone.
   }
 }
 

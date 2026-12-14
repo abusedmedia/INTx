@@ -94,6 +94,7 @@ type AgentChoice = {
   plainLanguage: boolean;
   shared: boolean;
   calls: { name: string; selected: boolean }[];
+  fileCalls?: { name: string; selected: boolean }[];
 };
 
 function toolGrant(tool: ToolChoice): ToolGrant {
@@ -113,6 +114,7 @@ function agentGrant(agent: AgentChoice): AgentGrant {
     description: agent.shared ? "Shared" : "",
     plainLanguage: agent.plainLanguage,
     calls: agent.calls ?? [],
+    fileCalls: agent.fileCalls ?? [],
   };
 }
 

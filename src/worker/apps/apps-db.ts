@@ -779,6 +779,7 @@ export async function deleteApp(env: Env, ownerId: string, appId: string): Promi
     env.DB.prepare("DELETE FROM app_tools WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_tool_presets WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_agent_db_calls WHERE app_id = ?").bind(appId),
+    env.DB.prepare("DELETE FROM app_agent_file_calls WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_agents WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_workflows WHERE app_id = ?").bind(appId),
     env.DB.prepare("DELETE FROM app_versions WHERE app_id = ?").bind(appId),
@@ -798,6 +799,8 @@ export type AppFocusRows = {
   agentIds: string[];
   /** Agents with at least one granted database call (intx.callAgentDb). */
   databaseAgentIds: string[];
+  /** Agents with at least one granted file call (intx.callAgentFiles). */
+  fileAgentIds: string[];
 };
 
 export async function readAppFocus(env: Env, appId: string): Promise<AppFocusRows | null> {
@@ -807,12 +810,13 @@ export async function readAppFocus(env: Env, appId: string): Promise<AppFocusRow
   if (!row) return null;
   const toolsConfigured = row.tools_set === 1;
   const agentsConfigured = row.agents_set === 1;
-  const [toolKeys, agentIds, databaseAgentIds] = await Promise.all([
+  const [toolKeys, agentIds, databaseAgentIds, fileAgentIds] = await Promise.all([
     toolsConfigured ? readAppToolKeys(env, appId) : Promise.resolve([] as string[]),
     agentsConfigured ? readAppAgentIds(env, appId) : Promise.resolve([] as string[]),
     agentsConfigured ? readAppDatabaseAgentIds(env, appId) : Promise.resolve([] as string[]),
+    agentsConfigured ? readAppFileAgentIds(env, appId) : Promise.resolve([] as string[]),
   ]);
-  return { toolsConfigured, toolKeys, agentsConfigured, agentIds, databaseAgentIds };
+  return { toolsConfigured, toolKeys, agentsConfigured, agentIds, databaseAgentIds, fileAgentIds };
 }
 
 async function readAppToolKeys(env: Env, appId: string): Promise<string[]> {
@@ -824,6 +828,15 @@ async function readAppToolKeys(env: Env, appId: string): Promise<string[]> {
 
 async function readAppAgentIds(env: Env, appId: string): Promise<string[]> {
   const result = await env.DB.prepare("SELECT agent_id FROM app_agents WHERE app_id = ? ORDER BY agent_id")
+    .bind(appId)
+    .all<{ agent_id: string }>();
+  return result.results.map((row) => row.agent_id);
+}
+
+async function readAppFileAgentIds(env: Env, appId: string): Promise<string[]> {
+  const result = await env.DB.prepare(
+    "SELECT DISTINCT agent_id FROM app_agent_file_calls WHERE app_id = ? ORDER BY agent_id",
+  )
     .bind(appId)
     .all<{ agent_id: string }>();
   return result.results.map((row) => row.agent_id);

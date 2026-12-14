@@ -1,6 +1,9 @@
 import { selectAgentDbCall } from "../agents/agent-db-call";
 import { readAgentDbCalls } from "../agents/agent-db-call-db";
 import { runAgentDbContract } from "../agents/agent-db-run";
+import { selectAgentFileCall } from "../agents/agent-file-call";
+import { readAgentFileCalls } from "../agents/agent-file-call-db";
+import { runAgentFileContract } from "../agents/agent-file-run";
 import { waitForRun } from "../agents/agent-run";
 import { startAgentTurn } from "../agents/agent-stub";
 import { getAgentById } from "../agents/agents-db";
@@ -8,7 +11,7 @@ import { appMayRunWorkflow } from "../workflows/grants";
 import { startWorkflowJob } from "../workflows/execute";
 import { workflowJobJson } from "../workflows/http";
 import { interfaceFocus } from "./app-focus";
-import { readAppCall } from "./app-call-input";
+import { readAppCall, refuseAppFileCall } from "./app-call-input";
 import { preparePluginCall } from "../tools/tool-preset.ts";
 import { noteToolResult } from "../tools/tool-trigger-run";
 import { runPlugin } from "../tools/tools";
@@ -81,6 +84,17 @@ export async function callFromApp(
     if ("error" in contract) return contract;
     if (!granted.includes(contract.name)) return { error: "This app cannot call that database call." };
     return runAgentDbContract(env, owner.owner_id, owner.id, contract, call.args, storeUserId || owner.owner_id);
+  }
+  if (call.kind === "agent-files") {
+    const granted = focus.fileCalls.get(call.agentId) ?? [];
+    const refused = refuseAppFileCall(actor, focus.fileAgentIds, granted, call);
+    if (refused) return { error: refused };
+    const owner = await getAgentById(env, call.agentId);
+    if (!owner) return { error: "Agent not found." };
+    const contract = selectAgentFileCall(await readAgentFileCalls(env, call.agentId), call.name || granted[0]!);
+    if ("error" in contract) return contract;
+    if (!granted.includes(contract.name)) return { error: "This app cannot call that file call." };
+    return runAgentFileContract(env, owner.owner_id, owner.id, contract, call.args, storeUserId || owner.owner_id);
   }
   // App binding is enough; the caller does not need a group agent grant or the Agents section.
   if (!focus.agents.some((agent) => agent.id === call.agentId && agent.plainLanguage)) {

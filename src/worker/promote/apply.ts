@@ -1,4 +1,5 @@
 import { writeAgentDbCalls } from "../agents/agent-db-call-db.ts";
+import { writeAgentFileCalls } from "../agents/agent-file-call-db.ts";
 import { promoteAgentSchema } from "../agents/agent-stub.ts";
 import { compileInterfaceSource } from "../apps/app-compile.ts";
 import { normalizeEmail } from "../access/users.ts";
@@ -329,8 +330,12 @@ async function writeAgent(env: Env, agent: PromoteAgent, ownerId: string): Promi
   await replaceToolGrants(env, "agent_tools", "agent_id", agent.id, agent.toolKeys);
   await replacePresetGrants(env, "agent_tool_presets", "agent_id", agent.id, agent.toolPresets);
   await replaceAgentLinks(env, "agent_agents", "agent_agent_db_calls", "agent_id", "callee_id", agent.id, agent.agents);
+  if (agent.files || agent.agents.some((link) => Array.isArray(link.fileCalls))) {
+    await replaceFileLinks(env, "agent_agent_file_calls", "agent_id", "callee_id", agent.id, agent.agents);
+  }
   await replaceIds(env, "agent_workflows", "agent_id", "workflow_id", agent.id, agent.workflowIds);
   await writeAgentDbCalls(env, agent.id, agent.calls);
+  if (agent.files) await writeAgentFileCalls(env, agent.id, agent.files);
   const tokenWarning = await missingApiToken(env, "agent_triggers", "agent_id", agent.id, agent.trigger.apiEnabled);
   if (tokenWarning) warnings.push(`${agent.name}: ${tokenWarning}`);
   await writeAgentTrigger(env, agent.id, settleTrigger(agent.trigger).trigger);
@@ -433,6 +438,9 @@ async function writeApp(env: Env, app: PromoteApp, ownerId: string): Promise<str
   await replaceToolGrants(env, "app_tools", "app_id", app.id, app.toolKeys);
   await replacePresetGrants(env, "app_tool_presets", "app_id", app.id, app.toolPresets);
   await replaceAgentLinks(env, "app_agents", "app_agent_db_calls", "app_id", "agent_id", app.id, app.agents);
+  if (app.agents.some((link) => Array.isArray(link.fileCalls))) {
+    await replaceFileLinks(env, "app_agent_file_calls", "app_id", "agent_id", app.id, app.agents);
+  }
   await replaceIds(env, "app_workflows", "app_id", "workflow_id", app.id, app.workflowIds);
   return [];
 }
@@ -459,6 +467,25 @@ async function replacePresetGrants(
     for (const preset of grant.presets) {
       statements.push(
         env.DB.prepare(`INSERT INTO ${table} (${column}, tool_key, preset_name) VALUES (?, ?, ?)`).bind(id, grant.toolKey, preset),
+      );
+    }
+  }
+  await runBatch(env, statements);
+}
+
+async function replaceFileLinks(
+  env: Env,
+  table: "agent_agent_file_calls" | "app_agent_file_calls",
+  column: "agent_id" | "app_id",
+  other: "callee_id" | "agent_id",
+  id: string,
+  links: readonly { id: string; fileCalls?: string[] }[],
+): Promise<void> {
+  const statements = [env.DB.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).bind(id)];
+  for (const link of links) {
+    for (const callName of link.fileCalls ?? []) {
+      statements.push(
+        env.DB.prepare(`INSERT INTO ${table} (${column}, ${other}, call_name) VALUES (?, ?, ?)`).bind(id, link.id, callName),
       );
     }
   }

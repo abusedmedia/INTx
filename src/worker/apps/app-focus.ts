@@ -2,6 +2,9 @@ import { filterPickerToolRows, pickableToolKeySet } from "../access/groups.ts";
 import { toolPickerKeysForUser } from "../access/groups-db.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db";
 import { readAppAgentDbCalls, writeAppAgentDbCalls } from "../agents/agent-db-call-grants";
+import { readAgentFileCalls } from "../agents/agent-file-call-db";
+import { readAppAgentFileCalls, writeAppAgentFileCalls } from "../agents/agent-file-call-grants";
+import { artifactsEnabled } from "../../tools/artifacts/binding";
 import { selectConfiguredAgents } from "../agents/agent-functions";
 import { getAgentById, listAgentsForUser } from "../agents/agents-db";
 import { isToolEnabled, selectAgentTools, toolPickerClosed } from "../../tools/select.ts";
@@ -28,6 +31,7 @@ export type FocusAgent = {
   plainLanguage: boolean;
   apiResponseSchema: string;
   dbCalls: FocusDbCall[];
+  fileCalls: FocusDbCall[];
 };
 
 export type InterfaceToolChoice = {
@@ -50,6 +54,7 @@ export type InterfaceAgentChoice = {
   plainLanguage: boolean;
   shared: boolean;
   calls: InterfaceAgentCallChoice[];
+  fileCalls: InterfaceAgentCallChoice[];
 };
 
 export async function interfaceFocus(
@@ -61,6 +66,8 @@ export async function interfaceFocus(
   agents: FocusAgent[];
   databaseAgentIds: string[];
   databaseCalls: Map<string, string[]>;
+  fileAgentIds: string[];
+  fileCalls: Map<string, string[]>;
   workflows: { id: string; name: string; inputSchema: string }[];
   ownerId: string;
 } | null> {
@@ -101,16 +108,24 @@ export async function interfaceFocus(
   const tools = [...expanded, ...presetPlugins];
   const plainIds = focus?.agentsConfigured ? focus.agentIds : [];
   const databaseAgentIds = focus?.agentsConfigured ? focus.databaseAgentIds : [];
-  const boundIds = [...new Set([...plainIds, ...databaseAgentIds])];
+  const fileAgentIds = focus?.agentsConfigured ? focus.fileAgentIds : [];
+  const boundIds = [...new Set([...plainIds, ...databaseAgentIds, ...fileAgentIds])];
   const plain = new Set(plainIds);
   const bound = (
     await Promise.all(boundIds.map((agentId) => getAgentById(env, agentId)))
   ).filter((agent): agent is NonNullable<typeof agent> => agent !== null);
-  const [triggerRows, dbCalls, grantedCalls] = await Promise.all([
+  const filesOn = artifactsEnabled(env);
+  const [triggerRows, dbCalls, grantedCalls, agentFileCalls, grantedFileCalls] = await Promise.all([
     Promise.all(bound.map((agent) => readTriggers(env, agent.id))),
     Promise.all(bound.map((agent) => readAgentDbCalls(env, agent.id))),
     focus?.agentsConfigured
       ? readAppAgentDbCalls(env, appId, databaseAgentIds)
+      : Promise.resolve(new Map<string, string[]>()),
+    filesOn
+      ? Promise.all(bound.map((agent) => readAgentFileCalls(env, agent.id)))
+      : Promise.resolve(bound.map(() => [])),
+    focus?.agentsConfigured && filesOn
+      ? readAppAgentFileCalls(env, appId, fileAgentIds)
       : Promise.resolve(new Map<string, string[]>()),
   ]);
   return {
@@ -118,7 +133,9 @@ export async function interfaceFocus(
     agents: bound.map((agent, index) => {
       const triggers = triggerRows[index]!;
       const database = dbCalls[index] ?? [];
+      const files = agentFileCalls[index] ?? [];
       const allowed = new Set(grantedCalls.get(agent.id) ?? []);
+      const allowedFiles = new Set(grantedFileCalls.get(agent.id) ?? []);
       return {
         id: agent.id,
         name: agent.name,
@@ -131,10 +148,19 @@ export async function interfaceFocus(
             inputSchema: call.inputSchema,
             outputSchema: call.outputSchema,
           })),
+        fileCalls: files
+          .filter((call) => call.enabled && call.outputSchema.trim() && allowedFiles.has(call.name))
+          .map((call) => ({
+            name: call.name,
+            inputSchema: call.inputSchema,
+            outputSchema: call.outputSchema,
+          })),
       };
     }),
     databaseAgentIds,
     databaseCalls: grantedCalls,
+    fileAgentIds,
+    fileCalls: grantedFileCalls,
     workflows: await workflowsForApp(env, appId),
     ownerId: opened.ownerId,
   };
@@ -243,17 +269,26 @@ export async function interfaceAgentChoices(
   ).map((agent) => agent.id);
   const plain = new Set(plainIds);
   const grantIds = focus?.agentsConfigured
-    ? [...new Set([...plainIds, ...(focus.databaseAgentIds ?? [])])]
+    ? [...new Set([...plainIds, ...(focus.databaseAgentIds ?? []), ...(focus.fileAgentIds ?? [])])]
     : [];
-  const [dbCalls, granted] = await Promise.all([
+  const filesOn = artifactsEnabled(env);
+  const [dbCalls, granted, fileRows, fileGranted] = await Promise.all([
     Promise.all(agents.map((agent) => readAgentDbCalls(env, agent.id))),
     focus?.agentsConfigured
       ? readAppAgentDbCalls(env, appId, grantIds)
       : Promise.resolve(new Map<string, string[]>()),
+    filesOn
+      ? Promise.all(agents.map((agent) => readAgentFileCalls(env, agent.id)))
+      : Promise.resolve(agents.map(() => [])),
+    focus?.agentsConfigured && filesOn
+      ? readAppAgentFileCalls(env, appId, grantIds)
+      : Promise.resolve(new Map<string, string[]>()),
   ]);
   return agents.map((agent, index) => {
     const enabled = (dbCalls[index] ?? []).filter((call) => call.enabled);
+    const enabledFiles = (fileRows[index] ?? []).filter((call) => call.enabled);
     const grantedNames = new Set(granted.get(agent.id) ?? []);
+    const grantedFiles = new Set(fileGranted.get(agent.id) ?? []);
     return {
       id: agent.id,
       name: agent.name,
@@ -262,6 +297,10 @@ export async function interfaceAgentChoices(
       calls: enabled.map((call) => ({
         name: call.name,
         selected: grantedNames.has(call.name),
+      })),
+      fileCalls: enabledFiles.map((call) => ({
+        name: call.name,
+        selected: grantedFiles.has(call.name),
       })),
     };
   });
@@ -279,7 +318,7 @@ export async function saveInterfaceAgentChoices(
   const chosen: AgentGrantInput[] = [];
   for (const grant of grants) {
     if (!allowed.has(grant.id) || chosen.some((item) => item.id === grant.id)) continue;
-    if (!grant.plainLanguage && grant.calls.length === 0) continue;
+    if (!grant.plainLanguage && grant.calls.length === 0 && (grant.fileCalls ?? []).length === 0) continue;
     chosen.push(grant);
   }
   const enabledByAgent = new Map(
@@ -294,8 +333,21 @@ export async function saveInterfaceAgentChoices(
     agentId: grant.id,
     calls: grant.calls.filter((name) => enabledByAgent.get(grant.id)?.has(name)),
   }));
+  const enabledFilesByAgent = new Map(
+    await Promise.all(
+      chosen.map(async (grant) => {
+        const calls = artifactsEnabled(env) ? await readAgentFileCalls(env, grant.id) : [];
+        return [grant.id, new Set(calls.filter((call) => call.enabled).map((call) => call.name))] as const;
+      }),
+    ),
+  );
+  const fileNormalized = chosen.map((grant) => ({
+    agentId: grant.id,
+    calls: (grant.fileCalls ?? []).filter((name) => enabledFilesByAgent.get(grant.id)?.has(name)),
+  }));
   const plainIds = chosen.filter((grant) => grant.plainLanguage).map((grant) => grant.id);
   await writeAppAgents(env, appId, plainIds);
   await writeAppAgentDbCalls(env, appId, normalized);
+  await writeAppAgentFileCalls(env, appId, fileNormalized);
   return interfaceAgentChoices(env, userId, appId);
 }

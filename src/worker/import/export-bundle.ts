@@ -1,6 +1,12 @@
 import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { listAgentAgentDbGrantCalleeIds, readAgentAgentDbCalls } from "../agents/agent-db-call-grants.ts";
 import { readAppAgentDbCalls } from "../agents/agent-db-call-grants.ts";
+import { readAgentFileCalls } from "../agents/agent-file-call-db.ts";
+import {
+  listAgentAgentFileGrantCalleeIds,
+  readAgentAgentFileCalls,
+} from "../agents/agent-file-call-grants.ts";
+import { readAppAgentFileCalls } from "../agents/agent-file-call-grants.ts";
 import { getAgentForOwner } from "../agents/agents-db.ts";
 import { agentStub } from "../agents/agent-stub.ts";
 import { readApp, readAppFocus } from "../apps/apps-db.ts";
@@ -95,8 +101,9 @@ async function loadClosure(
 async function loadAgent(env: Env, userId: string, agentId: string): Promise<AgentExportSource | { error: string }> {
   const agent = await getAgentForOwner(env, userId, agentId);
   if (!agent) return { error: "Agent not found." };
-  const [calls, tools, selection, workflowIds] = await Promise.all([
+  const [calls, files, tools, selection, workflowIds] = await Promise.all([
     readAgentDbCalls(env, agentId),
+    readAgentFileCalls(env, agentId),
     readAgentToolSelection(env, agentId),
     readAgentAgentSelection(env, agentId),
     readWorkflowIds(env, "agent_workflows", "agent_id", agentId),
@@ -116,6 +123,7 @@ async function loadAgent(env: Env, userId: string, agentId: string): Promise<Age
     model: agent.model,
     sharing: agent.sharing,
     calls,
+    ...(files.length > 0 ? { files } : {}),
     schema,
     toolKeys: tools.configured ? tools.keys : [],
     agents,
@@ -124,13 +132,27 @@ async function loadAgent(env: Env, userId: string, agentId: string): Promise<Age
 }
 
 async function agentGrants(env: Env, agentId: string, plainIds: readonly string[]): Promise<AgentGrantSource[]> {
-  const dbIds = await listAgentAgentDbGrantCalleeIds(env, agentId);
-  const ids = [...new Set([...plainIds, ...dbIds])].filter((id) => id !== agentId);
-  const granted = await readAgentAgentDbCalls(env, agentId, ids);
+  const [dbIds, fileIds] = await Promise.all([
+    listAgentAgentDbGrantCalleeIds(env, agentId),
+    listAgentAgentFileGrantCalleeIds(env, agentId),
+  ]);
+  const ids = [...new Set([...plainIds, ...dbIds, ...fileIds])].filter((id) => id !== agentId);
+  const [granted, fileGranted] = await Promise.all([
+    readAgentAgentDbCalls(env, agentId, ids),
+    readAgentAgentFileCalls(env, agentId, ids),
+  ]);
   const plain = new Set(plainIds);
   return ids
-    .map((id) => ({ id, plainLanguage: plain.has(id), calls: granted.get(id) ?? [] }))
-    .filter((grant) => grant.plainLanguage || grant.calls.length > 0);
+    .map((id) => {
+      const fileCalls = fileGranted.get(id) ?? [];
+      return {
+        id,
+        plainLanguage: plain.has(id),
+        calls: granted.get(id) ?? [],
+        ...(fileCalls.length > 0 ? { fileCalls } : {}),
+      };
+    })
+    .filter((grant) => grant.plainLanguage || grant.calls.length > 0 || (grant.fileCalls?.length ?? 0) > 0);
 }
 
 async function loadApp(env: Env, userId: string, appId: string): Promise<AppExportSource | { error: string }> {
@@ -138,12 +160,23 @@ async function loadApp(env: Env, userId: string, appId: string): Promise<AppExpo
   if (!app) return { error: "App not found." };
   const focus = await readAppFocus(env, appId);
   if (!focus) return { error: "App not found." };
-  const agentIds = focus.agentsConfigured ? [...new Set([...focus.agentIds, ...focus.databaseAgentIds])] : [];
+  const agentIds = focus.agentsConfigured
+    ? [...new Set([...focus.agentIds, ...focus.databaseAgentIds, ...focus.fileAgentIds])]
+    : [];
   const granted = focus.agentsConfigured ? await readAppAgentDbCalls(env, appId, agentIds) : new Map<string, string[]>();
+  const fileGranted = focus.agentsConfigured ? await readAppAgentFileCalls(env, appId, agentIds) : new Map<string, string[]>();
   const plain = new Set(focus.agentIds);
   const agents = agentIds
-    .map((id) => ({ id, plainLanguage: plain.has(id), calls: granted.get(id) ?? [] }))
-    .filter((grant) => grant.plainLanguage || grant.calls.length > 0);
+    .map((id) => {
+      const fileCalls = fileGranted.get(id) ?? [];
+      return {
+        id,
+        plainLanguage: plain.has(id),
+        calls: granted.get(id) ?? [],
+        ...(fileCalls.length > 0 ? { fileCalls } : {}),
+      };
+    })
+    .filter((grant) => grant.plainLanguage || grant.calls.length > 0 || (grant.fileCalls?.length ?? 0) > 0);
   return {
     id: app.id,
     name: app.name,

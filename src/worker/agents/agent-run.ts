@@ -13,7 +13,9 @@ import {
   DOCUMENT_READ_TOOL,
 } from "./agent-documents.ts";
 import { readAgentStoreSchema, runAgentDocumentRead, runAgentStore, startAgentTurn } from "./agent-stub";
+import { AGENT_FILES, AGENT_FILES_LABEL, AGENT_FILES_TOOL, runAgentFiles } from "./agent-files";
 import { AGENT_STORE_LABELS, AGENT_STORE_TOOLS } from "./agent-store";
+import { artifactsEnabled } from "../../tools/artifacts/binding";
 import { buildAgentSystemPrompt, type AgentReplyMode } from "../chat/chat-prompt";
 import { databaseProposalCorrection, databaseProposalReply } from "../apps/app-database-proposal.ts";
 import { asksForEntityConfig, withEntityConfig } from "../chat/entity-config";
@@ -22,6 +24,9 @@ import { interfacePromptForMessages } from "../apps/apps-db";
 import { selectAgentDbCall } from "./agent-db-call";
 import { readAgentDbCalls } from "./agent-db-call-db";
 import { runAgentDbContract } from "./agent-db-run";
+import { selectAgentFileCall } from "./agent-file-call";
+import { readAgentFileCalls } from "./agent-file-call-db";
+import { runAgentFileContract } from "./agent-file-run";
 import { listSelectedAgentTools } from "./agent-callables";
 import { listSelectedWorkflowTools, agentMayRunWorkflow } from "../workflows/grants";
 import { startWorkflowJob, waitForWorkflowJob } from "../workflows/execute";
@@ -100,9 +105,11 @@ export async function runTurn(
 ): Promise<TurnResult> {
   const plugins = await listToolsForAgent(env, options.agentId, options.callUserId ?? "");
   const functions = await listSelectedAgentTools(env, options.ownerId, options.agentId, options.visited);
+  const filesOn = artifactsEnabled(env);
   const taken = new Set<string>([
     ...AGENT_STORE_TOOLS.map((tool) => tool.name),
     DOCUMENT_READ,
+    ...(filesOn ? [AGENT_FILES] : []),
     ...plugins.map((plugin) => plugin.key),
     ...functions.map((fn) => fn.name),
   ]);
@@ -111,6 +118,7 @@ export async function runTurn(
   const tools = [
     ...AGENT_STORE_TOOLS,
     DOCUMENT_READ_TOOL,
+    ...(filesOn ? [AGENT_FILES_TOOL] : []),
     ...plugins.map(pluginToLlmTool),
     ...callables.map((fn) => ({
       name: fn.name,
@@ -125,6 +133,7 @@ export async function runTurn(
     ),
     ...AGENT_STORE_LABELS,
     [DOCUMENT_READ, DOCUMENT_READ_LABEL],
+    ...(filesOn ? [[AGENT_FILES, AGENT_FILES_LABEL] as const] : []),
   ]);
 
   const jsonSchema = options.jsonSchema ?? null;
@@ -170,6 +179,7 @@ export async function runTurn(
           Boolean(options.chatUserId),
           replyMode,
           Boolean(options.chatUserId && options.chatUserId === options.ownerId),
+          filesOn,
         ),
         entityConfig,
       ),
@@ -510,6 +520,8 @@ async function executeToolCall(
   if (stored !== null) return stored;
   const document = await runAgentDocumentRead(env, ownerId, agentId, call.name, call.arguments, storeUserId);
   if (document !== null) return document;
+  const files = await runAgentFiles(env, ownerId, agentId, storeUserId, call.name, call.arguments);
+  if (files !== null) return files;
   const plugin = plugins.find((item) => item.key === call.name);
   if (plugin) {
     const prepared = preparePluginCall(plugin, call.arguments);
@@ -558,6 +570,26 @@ async function executeToolCall(
         ? (call.arguments as Record<string, unknown>)
         : {};
     const ran = await runAgentDbContract(
+      env,
+      owner.owner_id,
+      owner.id,
+      contract,
+      payload,
+      callUserId || owner.owner_id,
+    );
+    if ("error" in ran) return ran.error;
+    return ran.result;
+  }
+  if (fn.fileCallName) {
+    const owner = await getAgentById(env, fn.agentId);
+    if (!owner) return "Agent not found.";
+    const contract = selectAgentFileCall(await readAgentFileCalls(env, fn.agentId), fn.fileCallName);
+    if ("error" in contract) return contract.error;
+    const payload =
+      call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+        ? (call.arguments as Record<string, unknown>)
+        : {};
+    const ran = await runAgentFileContract(
       env,
       owner.owner_id,
       owner.id,

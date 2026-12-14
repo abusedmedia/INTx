@@ -2,7 +2,7 @@ import { completeText } from "../llm/llm-complete.ts";
 import { resolveStoredAppModel } from "../llm/llm-config.ts";
 import { editedHistory } from "../chat/edit-message.ts";
 import { listCallableToolsForUser } from "../tools/tools.ts";
-import { listWorkflowDatabaseCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
+import { listWorkflowDatabaseCalls, listWorkflowFileCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
 import { workflowSavePlan } from "./workflow-builder-plan.ts";
 import {
   mergeWorkflowTestNotes,
@@ -54,6 +54,7 @@ export async function replyWorkflowChat(
     workflow: workflowChatView(current),
     tools: catalog.tools,
     databaseCalls: catalog.databaseCalls,
+    fileCalls: catalog.fileCalls,
     workflows: catalog.workflows.filter((workflow) => workflow.id !== workflowId),
     test,
   });
@@ -140,17 +141,19 @@ async function testForPrompt(env: Env, workflowId: string, testValue: unknown): 
 async function workflowChatCatalog(env: Env, ownerId: string): Promise<{
   tools: { key: string; name: string; description: string; parameters: string[] }[];
   databaseCalls: Awaited<ReturnType<typeof listWorkflowDatabaseCalls>>;
+  fileCalls: Awaited<ReturnType<typeof listWorkflowFileCalls>>;
   workflows: { id: string; name: string; description: string }[];
 }> {
-  const [tools, databaseCalls, owned] = await Promise.all([
+  const [tools, databaseCalls, fileCalls, owned] = await Promise.all([
     listCallableToolsForUser(env, ownerId),
     listWorkflowDatabaseCalls(env, ownerId),
+    listWorkflowFileCalls(env, ownerId),
     listWorkflowsForOwner(env, ownerId),
   ]);
   const workflows = owned
     .filter((workflow) => workflow.enabled)
     .map((workflow) => ({ id: workflow.id, name: workflow.name, description: workflow.description }));
-  return { tools, databaseCalls, workflows };
+  return { tools, databaseCalls, fileCalls, workflows };
 }
 
 function draftArgs(draft: WorkflowChatDraft): Record<string, unknown> {

@@ -5,6 +5,14 @@ import {
   readAgentAgentDbCalls,
   writeAgentAgentDbCalls,
 } from "./agent-db-call-grants.ts";
+import { readAgentFileCalls } from "./agent-file-call-db.ts";
+import {
+  listAgentAgentFileGrantCalleeIds,
+  readAgentAgentFileCalls,
+  writeAgentAgentFileCalls,
+} from "./agent-file-call-grants.ts";
+import { artifactsEnabled } from "../../tools/artifacts/binding.ts";
+import { AGENT_FILES } from "./agent-files.ts";
 import type { AgentGrantInput } from "../apps/app-selection.ts";
 import { readAgentAgentSelection, writeAgentAgentSelection } from "../tools/tools-db.ts";
 import {
@@ -27,6 +35,7 @@ export type AgentCallableChoice = {
   plainLanguage: boolean;
   shared: boolean;
   calls: AgentCallableCallChoice[];
+  fileCalls: AgentCallableCallChoice[];
 };
 
 /** Agents this owner can open, excluding the caller. */
@@ -35,29 +44,39 @@ export async function listAgentCallableChoices(
   ownerId: string,
   agentId: string,
 ): Promise<AgentCallableChoice[]> {
-  const [agents, selection, dbCalleeIds] = await Promise.all([
+  const [agents, selection, dbCalleeIds, fileCalleeIds] = await Promise.all([
     listAgentsForUser(env, ownerId),
     readAgentAgentSelection(env, agentId),
     listAgentAgentDbGrantCalleeIds(env, agentId),
+    listAgentAgentFileGrantCalleeIds(env, agentId),
   ]);
   const plainIds = selection.configured ? selection.ids.filter((id) => id !== agentId) : [];
   const plain = new Set(plainIds);
   const grantIds = selection.configured
-    ? [...new Set([...plainIds, ...dbCalleeIds.filter((id) => id !== agentId)])]
+    ? [...new Set([...plainIds, ...dbCalleeIds.filter((id) => id !== agentId), ...fileCalleeIds.filter((id) => id !== agentId)])]
     : [];
   const visible = new Set(grantIds);
   const others = agents.filter(
     (agent) => agent.id !== agentId && (!agent.archived || visible.has(agent.id) || plain.has(agent.id)),
   );
-  const [dbCalls, granted] = await Promise.all([
+  const filesOn = artifactsEnabled(env);
+  const [dbCalls, fileCalls, granted, fileGranted] = await Promise.all([
     Promise.all(others.map((agent) => readAgentDbCalls(env, agent.id))),
+    filesOn
+      ? Promise.all(others.map((agent) => readAgentFileCalls(env, agent.id)))
+      : Promise.resolve(others.map(() => [])),
     selection.configured
       ? readAgentAgentDbCalls(env, agentId, grantIds)
+      : Promise.resolve(new Map<string, string[]>()),
+    selection.configured && filesOn
+      ? readAgentAgentFileCalls(env, agentId, grantIds)
       : Promise.resolve(new Map<string, string[]>()),
   ]);
   return others.map((agent, index) => {
     const enabled = (dbCalls[index] ?? []).filter((call) => call.enabled);
+    const enabledFiles = (fileCalls[index] ?? []).filter((call) => call.enabled);
     const grantedNames = new Set(granted.get(agent.id) ?? []);
+    const grantedFiles = new Set(fileGranted.get(agent.id) ?? []);
     return {
       id: agent.id,
       name: agent.name,
@@ -66,6 +85,10 @@ export async function listAgentCallableChoices(
       calls: enabled.map((call) => ({
         name: call.name,
         selected: grantedNames.has(call.name),
+      })),
+      fileCalls: enabledFiles.map((call) => ({
+        name: call.name,
+        selected: grantedFiles.has(call.name),
       })),
     };
   });
@@ -84,7 +107,8 @@ export async function saveAgentCallableChoices(
   const chosen: AgentGrantInput[] = [];
   for (const grant of grants) {
     if (!allowed.has(grant.id) || chosen.some((item) => item.id === grant.id)) continue;
-    if (!grant.plainLanguage && grant.calls.length === 0) continue;
+    const fileCalls = grant.fileCalls ?? [];
+    if (!grant.plainLanguage && grant.calls.length === 0 && fileCalls.length === 0) continue;
     chosen.push(grant);
   }
   const enabledByAgent = new Map(
@@ -95,13 +119,26 @@ export async function saveAgentCallableChoices(
       }),
     ),
   );
+  const enabledFilesByAgent = new Map(
+    await Promise.all(
+      chosen.map(async (grant) => {
+        const calls = artifactsEnabled(env) ? await readAgentFileCalls(env, grant.id) : [];
+        return [grant.id, new Set(calls.filter((call) => call.enabled).map((call) => call.name))] as const;
+      }),
+    ),
+  );
   const normalized = chosen.map((grant) => ({
     calleeId: grant.id,
     calls: grant.calls.filter((name) => enabledByAgent.get(grant.id)?.has(name)),
   }));
+  const fileNormalized = chosen.map((grant) => ({
+    calleeId: grant.id,
+    calls: (grant.fileCalls ?? []).filter((name) => enabledFilesByAgent.get(grant.id)?.has(name)),
+  }));
   const plainIds = chosen.filter((grant) => grant.plainLanguage).map((grant) => grant.id);
   await writeAgentAgentSelection(env, agentId, plainIds);
   await writeAgentAgentDbCalls(env, agentId, normalized);
+  await writeAgentAgentFileCalls(env, agentId, fileNormalized);
   return listAgentCallableChoices(env, ownerId, agentId);
 }
 
@@ -112,24 +149,30 @@ export async function listSelectedAgentTools(
   agentId: string,
   exceptAgentIds: readonly string[],
 ): Promise<FunctionTool[]> {
-  const [selection, dbCalleeIds] = await Promise.all([
+  const [selection, dbCalleeIds, fileCalleeIds] = await Promise.all([
     readAgentAgentSelection(env, agentId),
     listAgentAgentDbGrantCalleeIds(env, agentId),
+    listAgentAgentFileGrantCalleeIds(env, agentId),
   ]);
   if (!selection.configured) return [];
   const plain = new Set(selection.ids);
   const hidden = new Set([...exceptAgentIds, agentId]);
   const agents = await listAgentsForUser(env, ownerId);
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  const calleeIds = [...new Set([...selection.ids, ...dbCalleeIds])].filter(
+  const calleeIds = [...new Set([...selection.ids, ...dbCalleeIds, ...fileCalleeIds])].filter(
     (id) => !hidden.has(id) && byId.has(id),
   );
   if (calleeIds.length === 0) return [];
-  const [granted, dbCalls] = await Promise.all([
+  const filesOn = artifactsEnabled(env);
+  const [granted, dbCalls, fileGranted, fileCalls] = await Promise.all([
     readAgentAgentDbCalls(env, agentId, calleeIds),
     Promise.all(calleeIds.map((id) => readAgentDbCalls(env, id))),
+    filesOn ? readAgentAgentFileCalls(env, agentId, calleeIds) : Promise.resolve(new Map<string, string[]>()),
+    filesOn
+      ? Promise.all(calleeIds.map((id) => readAgentFileCalls(env, id)))
+      : Promise.resolve(calleeIds.map(() => [])),
   ]);
-  const taken = new Set<string>();
+  const taken = new Set<string>([AGENT_FILES]);
   const tools: FunctionTool[] = [];
   for (let index = 0; index < calleeIds.length; index += 1) {
     const calleeId = calleeIds[index]!;
@@ -160,6 +203,19 @@ export async function listSelectedAgentTools(
         description: `Database call ${call.name} on ${agent.name}. Returns JSON matching that call's output. Does not start a model turn.`,
         parameters: parametersFromInputSchema(call.inputSchema),
         dbCallName: call.name,
+      });
+    }
+    const allowedFiles = new Set(fileGranted.get(calleeId) ?? []);
+    for (const call of fileCalls[index] ?? []) {
+      if (!call.enabled || !allowedFiles.has(call.name)) continue;
+      const callToolName = uniqueName(slug(`${agent.name}_${call.name}_files`), `${agent.id}_${call.name}`, taken);
+      tools.push({
+        agentId: agent.id,
+        agentName: agent.name,
+        name: callToolName,
+        description: `File call ${call.name} on ${agent.name}. Returns JSON matching that call's output. Does not start a model turn.`,
+        parameters: parametersFromInputSchema(call.inputSchema),
+        fileCallName: call.name,
       });
     }
   }

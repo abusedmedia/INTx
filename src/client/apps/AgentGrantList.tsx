@@ -14,22 +14,27 @@ export type AgentGrant = {
   description: string;
   plainLanguage: boolean;
   calls: AgentGrantCall[];
+  fileCalls: AgentGrantCall[];
 };
 
 export type AgentGrantSave = {
   id: string;
   plainLanguage: boolean;
   calls: string[];
+  fileCalls: string[];
 };
 
 function channelCount(item: AgentGrant): { selected: number; total: number } {
-  const total = 1 + item.calls.length;
-  const selected = (item.plainLanguage ? 1 : 0) + item.calls.filter((call) => call.selected).length;
+  const total = 1 + item.calls.length + item.fileCalls.length;
+  const selected =
+    (item.plainLanguage ? 1 : 0) +
+    item.calls.filter((call) => call.selected).length +
+    item.fileCalls.filter((call) => call.selected).length;
   return { selected, total };
 }
 
 function hasGrant(item: AgentGrant): boolean {
-  return item.plainLanguage || item.calls.some((call) => call.selected);
+  return item.plainLanguage || item.calls.some((call) => call.selected) || item.fileCalls.some((call) => call.selected);
 }
 
 export function AgentGrantList({
@@ -90,6 +95,7 @@ export function AgentGrantList({
       id: item.id,
       plainLanguage: item.plainLanguage,
       calls: item.calls.filter((call) => call.selected).map((call) => call.name),
+      fileCalls: item.fileCalls.filter((call) => call.selected).map((call) => call.name),
     }));
     chain.current = chain.current.then(async () => {
       try {
@@ -128,6 +134,22 @@ export function AgentGrantList({
         return {
           ...item,
           calls: item.calls.map((call) =>
+            call.name === callName ? { ...call, selected: checked } : call,
+          ),
+        };
+      }),
+    );
+    if (checked) setOpened((current) => ({ ...current, [agentId]: true }));
+  }
+
+  function toggleFileCall(agentId: string, callName: string, checked: boolean) {
+    if (disabled) return;
+    persist(
+      rowsRef.current.map((item) => {
+        if (item.id !== agentId) return item;
+        return {
+          ...item,
+          fileCalls: item.fileCalls.map((call) =>
             call.name === callName ? { ...call, selected: checked } : call,
           ),
         };
@@ -188,6 +210,11 @@ export function AgentGrantList({
               disabled={disabled}
               onChange={(event) => togglePlainLanguage(item.id, event.currentTarget.checked)}
             />
+            {item.calls.length > 0 ? (
+              <Text size="xs" c="dimmed">
+                Database calls
+              </Text>
+            ) : null}
             {item.calls.map((call) => (
               <Checkbox
                 key={call.name || "__default"}
@@ -196,6 +223,21 @@ export function AgentGrantList({
                 checked={call.selected}
                 disabled={disabled}
                 onChange={(event) => toggleCall(item.id, call.name, event.currentTarget.checked)}
+              />
+            ))}
+            {item.fileCalls.length > 0 ? (
+              <Text size="xs" c="dimmed">
+                File calls
+              </Text>
+            ) : null}
+            {item.fileCalls.map((call) => (
+              <Checkbox
+                key={`file:${call.name}`}
+                label={call.name}
+                description="File call"
+                checked={call.selected}
+                disabled={disabled}
+                onChange={(event) => toggleFileCall(item.id, call.name, event.currentTarget.checked)}
               />
             ))}
           </Stack>

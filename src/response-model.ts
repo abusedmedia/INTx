@@ -184,6 +184,7 @@ export function agentCatalogLine(agent: {
   plainLanguage?: boolean;
   apiResponseSchema?: string;
   dbCalls?: { name: string; inputSchema: string; outputSchema: string }[];
+  fileCalls?: { name: string; inputSchema: string; outputSchema: string }[];
 }): string {
   const name = agent.name.replace(/\s+/g, " ").trim().slice(0, 80);
   const plainLanguage = agent.plainLanguage !== false;
@@ -194,7 +195,15 @@ export function agentCatalogLine(agent: {
       : `${agent.id} (${name}). Reply: {"type":"text","content":"markdown"}.`
     : `${agent.id} (${name}). Database only.`;
   const calls = (agent.dbCalls ?? []).filter((call) => call.outputSchema.trim());
-  if (calls.length === 0) return reply;
+  const fileCalls = (agent.fileCalls ?? []).filter((call) => call.outputSchema.trim());
+  const fileListed = fileCalls
+    .map((call) => {
+      const input = call.inputSchema.trim();
+      const output = clipCatalogSchema(call.outputSchema);
+      return `File call ${call.name}. Input: ${input ? clipCatalogSchema(input) : "{}"}. Output: ${output}. Call with intx.callAgentFiles.`;
+    })
+    .join(" ");
+  if (calls.length === 0 && !fileListed) return reply;
   const listed = calls
     .map((call) => {
       const input = call.inputSchema.trim();
@@ -203,7 +212,7 @@ export function agentCatalogLine(agent: {
       return call.name ? `Database call ${call.name}. ${fields}` : `Database input: ${input ? clipCatalogSchema(input) : "{}"}. Database output: ${output}.`;
     })
     .join(" ");
-  return `${reply} ${listed}`;
+  return [reply, calls.length ? listed : "", fileListed].filter(Boolean).join(" ");
 }
 
 function clipCatalogSchema(listed: string): string {

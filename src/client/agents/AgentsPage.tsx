@@ -30,6 +30,7 @@ import { sidebarFolderNames } from "../shell/sidebar-list";
 import type { SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { EMPTY_AGENT_TRIGGERS, type AgentTriggerFlags } from "../../agent-triggers";
 import { AgentDatabase } from "./AgentDatabase";
+import { AgentFiles } from "./AgentFiles";
 import { ImportModal } from "../transfer/ImportModal";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
 import { NewAgentModal } from "./NewAgentModal";
@@ -105,6 +106,7 @@ function loadAgentAgents(agentId: string): Promise<AgentGrant[]> {
       plainLanguage: boolean;
       shared: boolean;
       calls: { name: string; selected: boolean }[];
+      fileCalls?: { name: string; selected: boolean }[];
     }[];
   }>(`/api/agents/${agentId}/agents`).then((body) =>
     body.agents.map((agent) => ({
@@ -113,6 +115,7 @@ function loadAgentAgents(agentId: string): Promise<AgentGrant[]> {
       description: agent.shared ? "Shared with you" : "",
       plainLanguage: agent.plainLanguage,
       calls: agent.calls ?? [],
+      fileCalls: agent.fileCalls ?? [],
     })),
   );
 }
@@ -125,6 +128,7 @@ function saveAgentAgents(agentId: string, agents: AgentGrantSave[]): Promise<Age
       plainLanguage: boolean;
       shared: boolean;
       calls: { name: string; selected: boolean }[];
+      fileCalls?: { name: string; selected: boolean }[];
     }[];
   }>(`/api/agents/${agentId}/agents`, {
     method: "PUT",
@@ -136,6 +140,7 @@ function saveAgentAgents(agentId: string, agents: AgentGrantSave[]): Promise<Age
       description: agent.shared ? "Shared with you" : "",
       plainLanguage: agent.plainLanguage,
       calls: agent.calls ?? [],
+      fileCalls: agent.fileCalls ?? [],
     })),
   );
 }
@@ -266,6 +271,7 @@ function AgentWorkspace({
   onDelete,
   onTriggers,
   editing,
+  artifactsEnabled,
 }: {
   agent: Agent;
   asideOpen: boolean;
@@ -297,6 +303,7 @@ function AgentWorkspace({
   onDelete: () => Promise<void>;
   onTriggers: (triggers: AgentTriggerFlags) => void;
   editing: boolean;
+  artifactsEnabled: boolean;
 }) {
   const [asideTab, setAsideTab] = useState<string | null>("settings");
   useEffect(() => {
@@ -347,6 +354,7 @@ function AgentWorkspace({
               <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
               <Tabs.Tab value="triggers">Triggers</Tabs.Tab>
               <Tabs.Tab value="database">Database</Tabs.Tab>
+              {artifactsEnabled ? <Tabs.Tab value="files">Files</Tabs.Tab> : null}
             </Tabs.List>
             <ActionIcon
               variant="subtle"
@@ -404,6 +412,13 @@ function AgentWorkspace({
               <AgentDatabase agentId={agent.id} personal={agent.sharing === "personal"} />
             ) : null}
           </Tabs.Panel>
+          {artifactsEnabled ? (
+            <Tabs.Panel value="files" className="intx-interface-tab">
+              {asideTab === "files" ? (
+                <AgentFiles agentId={agent.id} personal={agent.sharing === "personal"} />
+              ) : null}
+            </Tabs.Panel>
+          ) : null}
         </Tabs>
       }
     >
@@ -418,12 +433,14 @@ export function AgentsPage({
   sections,
   editing,
   active,
+  artifactsEnabled,
 }: {
   user: User;
   admin: boolean;
   sections: AppSection[];
   editing: boolean;
   active: boolean;
+  artifactsEnabled: boolean;
 }) {
   const {
     agents,
@@ -976,6 +993,7 @@ export function AgentsPage({
             onDelete={() => handleDeleteAgent(selected.id)}
             onTriggers={(triggers) => setAgentTriggers(selected.id, triggers)}
             editing={editing}
+            artifactsEnabled={artifactsEnabled}
           />
         )}
       </Box>

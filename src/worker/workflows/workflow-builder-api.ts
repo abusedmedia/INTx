@@ -2,7 +2,7 @@ import { isAdminEmail } from "../auth/admins.ts";
 import { editingForUser, sectionsForUser } from "../access/groups-db.ts";
 import { readUser } from "../access/users-db.ts";
 import { listCallableToolsForUser } from "../tools/tools.ts";
-import { listWorkflowDatabaseCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
+import { listWorkflowDatabaseCalls, listWorkflowFileCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
 import { workflowSavePlan } from "./workflow-builder-plan.ts";
 import type { WorkflowDefinition } from "./steps.ts";
 import {
@@ -21,6 +21,7 @@ export async function listOwnedWorkflows(
       workflows: { id: string; name: string; description: string; enabled: boolean }[];
       tools: WorkflowToolChoice[];
       databaseCalls: Awaited<ReturnType<typeof listWorkflowDatabaseCalls>>;
+      fileCalls: Awaited<ReturnType<typeof listWorkflowFileCalls>>;
     }
   | { error: string }
 > {
@@ -50,6 +51,7 @@ export async function readOwnedWorkflowForBuilder(
       workflow: ReturnType<typeof workflowBuilderView>;
       tools: WorkflowToolChoice[];
       databaseCalls: Awaited<ReturnType<typeof listWorkflowDatabaseCalls>>;
+      fileCalls: Awaited<ReturnType<typeof listWorkflowFileCalls>>;
     }
   | { error: string }
 > {
@@ -107,12 +109,14 @@ type WorkflowToolChoice = { key: string; name: string; description: string; para
 async function workflowBuilderCatalog(env: Env, ownerId: string): Promise<{
   tools: WorkflowToolChoice[];
   databaseCalls: Awaited<ReturnType<typeof listWorkflowDatabaseCalls>>;
+  fileCalls: Awaited<ReturnType<typeof listWorkflowFileCalls>>;
 }> {
-  const [tools, databaseCalls] = await Promise.all([
+  const [tools, databaseCalls, fileCalls] = await Promise.all([
     listCallableToolsForUser(env, ownerId),
     listWorkflowDatabaseCalls(env, ownerId),
+    listWorkflowFileCalls(env, ownerId),
   ]);
-  return { tools, databaseCalls };
+  return { tools, databaseCalls, fileCalls };
 }
 
 async function stepsError(

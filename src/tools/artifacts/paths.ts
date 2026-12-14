@@ -4,6 +4,8 @@ export const MAX_ARTIFACT_TEXT = 100_000;
 export const MAX_ARTIFACT_BINARY = 200_000;
 export const MAX_WRITE_FILES = 16;
 export const MAX_TREE_ENTRIES = 200;
+export const MAX_SEARCH_HITS = 50;
+export const MAX_SEARCH_DEPTH = 12;
 export const MAX_LOG = 50;
 export const DEFAULT_REF = "main";
 export const TOKEN_TTL_SECONDS = 300;
@@ -25,6 +27,21 @@ export function lockRepoName(toolKey: string, prior: unknown, incoming: unknown)
   if (typeof prior === "string" && isRepoName(prior.trim())) return prior.trim();
   if (typeof incoming === "string" && isRepoName(incoming.trim())) return incoming.trim();
   return instanceRepoName(toolKey);
+}
+
+/** Shared repository for one agent's files. Distinct from tool repos (`a…`). */
+export function agentRepoName(agentId: string): { name: string } | { error: string } {
+  const slug = agentId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
+  const name = `g${slug}`;
+  if (!isRepoName(name)) return { error: "The repository name is not valid." };
+  return { name };
+}
+
+/** Empty personal repository. Not a fork of the shared agent repository. */
+export function personAgentRepoName(agentId: string, userId: string): { name: string } | { error: string } {
+  const base = agentRepoName(agentId);
+  if ("error" in base) return base;
+  return personRepoName(base.name, userId);
 }
 
 export function personRepoName(base: string, userId: string): { name: string } | { error: string } {

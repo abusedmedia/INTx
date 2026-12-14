@@ -23,6 +23,9 @@ test("reads agent grants with plain language and nested calls", () => {
     { id: "a1", plainLanguage: true, calls: [] },
   ]);
   assert.equal(readAgentGrants([{ id: "a1", plainLanguage: false, calls: [] }]), null);
+  assert.deepEqual(readAgentGrants([{ id: "a1", plainLanguage: false, calls: [], fileCalls: ["read_note"] }]), [
+    { id: "a1", plainLanguage: false, calls: [], fileCalls: ["read_note"] },
+  ]);
   assert.equal(readAgentGrants([{ id: "a1", calls: ["list"] }, { id: "a1", calls: [] }]), null);
   assert.equal(readAgentGrants([{ id: "a1", calls: ["bad-name!"] }]), null);
   assert.equal(readAgentGrants([{ id: "a1" }]), null);

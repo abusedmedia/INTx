@@ -1,6 +1,7 @@
 import { jsonSchemaPrompt, type ResponseSchema } from "../../response-model.ts";
 import { widgetPrompt } from "../../widgets/registry.ts";
 import { databaseProposalShapePrompt } from "../apps/app-database-proposal.ts";
+import { filesPrompt } from "../agents/agent-files-prompt.ts";
 import { storePrompt } from "../agents/agent-store.ts";
 
 const FALLBACK_INSTRUCTIONS = "You are a helpful assistant. Answer clearly and concisely.";
@@ -22,6 +23,7 @@ export function buildAgentSystemPrompt(
   choices = true,
   replyMode: AgentReplyMode = jsonSchema ? "json" : "widget",
   databaseCalls = false,
+  files = false,
 ): string {
   const parts = [instructions.trim() || FALLBACK_INSTRUCTIONS];
   const listed = tools.flatMap((tool) => toolLine(tool));
@@ -37,6 +39,7 @@ export function buildAgentSystemPrompt(
   const interfaceBlock = mode === "widget" ? interfaces.trim() : "";
   if (interfaceBlock) parts.push("", interfaceBlock);
   if (storeSchema !== undefined) parts.push("", storePrompt(storeSchema));
+  if (files) parts.push("", filesPrompt());
   if (databaseCalls && mode === "widget") {
     parts.push(
       "",

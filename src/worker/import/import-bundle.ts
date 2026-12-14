@@ -1,6 +1,7 @@
 import { findOffer, type LlmModelRef } from "../../llm-providers.ts";
 import { editingForUser, sectionsForUser } from "../access/groups-db.ts";
 import { writeAgentDbCalls } from "../agents/agent-db-call-db.ts";
+import { writeAgentFileCalls } from "../agents/agent-file-call-db.ts";
 import { saveAgentCallableChoices } from "../agents/agent-callables.ts";
 import { readAgentPrompt, resolveStoredAgentModel } from "../agents/agent-settings.ts";
 import { agentStub, deleteOwnedAgent, ensureAgentChat } from "../agents/agent-stub.ts";
@@ -155,6 +156,9 @@ async function createAgents(
       await (await agentStub(env, userId, agent.id)).applyMissingSchema(item.payload.schema);
     }
     await writeAgentDbCalls(env, agent.id, item.payload.calls);
+    if (item.payload.files && item.payload.files.length > 0) {
+      await writeAgentFileCalls(env, agent.id, item.payload.files);
+    }
     if (item.payload.sharing === "personal") {
       const updated = await updateAgentForOwner(env, userId, agent.id, { sharing: "personal" });
       if (!updated || "error" in updated) {
@@ -401,8 +405,8 @@ function agentGrantsFor(
   ref: string,
   agentIds: ReadonlyMap<string, string>,
   warnings: string[],
-): { id: string; plainLanguage: boolean; calls: string[] }[] {
-  const grants: { id: string; plainLanguage: boolean; calls: string[] }[] = [];
+): { id: string; plainLanguage: boolean; calls: string[]; fileCalls?: string[] }[] {
+  const grants: { id: string; plainLanguage: boolean; calls: string[]; fileCalls?: string[] }[] = [];
   for (const edge of doc.edges) {
     if (edge.from !== ref || edge.rel !== "agent") continue;
     if (edge.external) {
@@ -418,13 +422,23 @@ function agentGrantsFor(
     const enabled = new Set(
       target && target.kind === "agent" ? target.payload.calls.filter((call) => call.enabled).map((call) => call.name) : [],
     );
+    const enabledFiles = new Set(
+      target && target.kind === "agent"
+        ? (target.payload.files ?? []).filter((call) => call.enabled).map((call) => call.name)
+        : [],
+    );
     const calls = edge.calls.filter((name) => {
       if (enabled.has(name)) return true;
       warnings.push(`${name} was left off because that database call is not on.`);
       return false;
     });
-    if (!edge.plainLanguage && calls.length === 0) continue;
-    grants.push({ id, plainLanguage: edge.plainLanguage, calls });
+    const fileCalls = (edge.fileCalls ?? []).filter((name) => {
+      if (enabledFiles.has(name)) return true;
+      warnings.push(`${name} was left off because that file call is not on.`);
+      return false;
+    });
+    if (!edge.plainLanguage && calls.length === 0 && fileCalls.length === 0) continue;
+    grants.push({ id, plainLanguage: edge.plainLanguage, calls, ...(fileCalls.length > 0 ? { fileCalls } : {}) });
   }
   return grants;
 }

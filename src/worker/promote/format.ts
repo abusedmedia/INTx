@@ -1,4 +1,5 @@
 import { readAgentDbCallsInput, type AgentDbCall } from "../agents/agent-db-call.ts";
+import { readAgentFileCallsInput, type AgentFileCall } from "../agents/agent-file-call.ts";
 import { agentSharing, type AgentSharing } from "../agents/agent-sharing.ts";
 import { normalizeEmail } from "../access/users.ts";
 import { reservedIdent } from "../agents/agent-store.ts";
@@ -40,6 +41,7 @@ export type PromoteAgentLink = {
   id: string;
   plainLanguage: boolean;
   calls: string[];
+  fileCalls?: string[];
 };
 
 export type PromoteAgent = {
@@ -60,6 +62,7 @@ export type PromoteAgent = {
   agents: PromoteAgentLink[];
   workflowIds: string[];
   calls: AgentDbCall[];
+  files?: AgentFileCall[];
   schema: string[];
   trigger: PromoteTrigger;
 };
@@ -326,6 +329,9 @@ function readAgent(value: unknown): PromoteAgent | { error: string } {
   if (!name) return { error: "Name each agent." };
   const calls = readAgentDbCallsInput({ database: body.calls });
   if ("error" in calls) return { error: `${name}: ${calls.error}` };
+  const files =
+    body.files === undefined ? undefined : readAgentFileCallsInput({ files: body.files });
+  if (files && "error" in files) return { error: `${name}: ${files.error}` };
   const schema = readStrings(body.schema, MAX_SCHEMA_STATEMENTS);
   if (!schema) return { error: `${name} schema must be a list of CREATE statements.` };
   const toolKeys = readToolKeys(body.toolKeys);
@@ -360,6 +366,7 @@ function readAgent(value: unknown): PromoteAgent | { error: string } {
     agents,
     workflowIds,
     calls: calls.calls,
+    ...(files ? { files: files.calls } : {}),
     schema,
     trigger,
   };
@@ -562,8 +569,17 @@ function readLinks(value: unknown): PromoteAgentLink[] | null {
     if (!id || seen.has(id)) return null;
     const calls = readStrings(body.calls, 16);
     if (!calls || calls.some((name) => !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name))) return null;
+    const fileCalls = body.fileCalls === undefined ? undefined : readStrings(body.fileCalls, 16);
+    if (fileCalls === null || (fileCalls && fileCalls.some((name) => !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name)))) {
+      return null;
+    }
     seen.add(id);
-    links.push({ id, plainLanguage: body.plainLanguage === true, calls });
+    links.push({
+      id,
+      plainLanguage: body.plainLanguage === true,
+      calls,
+      ...(fileCalls ? { fileCalls } : {}),
+    });
   }
   return links;
 }

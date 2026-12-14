@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  agentRepoName,
   forkRepoName,
   instanceRepoName,
+  personAgentRepoName,
   isRepoName,
   lockRepoName,
   personRepoName,
@@ -31,6 +33,17 @@ test("repo names stay on the instance and a person suffix", () => {
   assert.deepEqual(person, { name: `${base}-user12` });
   assert.deepEqual(forkRepoName(base, "Copy"), { error: "Name the fork with lowercase letters, numbers, and hyphens." });
   assert.deepEqual(forkRepoName(base, "copy"), { name: `${base}-copy` });
+});
+
+test("an agent repository is not a fork of the shared name", () => {
+  const shared = agentRepoName("Agent_12");
+  assert.deepEqual(shared, { name: "gagent_12" });
+  const person = personAgentRepoName("Agent_12", "User_9");
+  assert.deepEqual(person, { name: "gagent_12-user9" });
+  if ("name" in shared && "name" in person) {
+    assert.notEqual(person.name, shared.name);
+    assert.equal(person.name.startsWith(`${shared.name}-`), true);
+  }
 });
 
 test("git basic auth drops the expiry query and keeps the secret out of results", () => {

@@ -1,4 +1,5 @@
 import { readAgentDbCallsInput, type AgentDbCall } from "../agents/agent-db-call.ts";
+import { readAgentFileCallsInput, type AgentFileCall } from "../agents/agent-file-call.ts";
 import { agentSharing, type AgentSharing } from "../agents/agent-sharing.ts";
 import { reservedIdent } from "../agents/agent-store.ts";
 import { MAX_AGENT_INSTRUCTIONS } from "../agents/agents-defaults.ts";
@@ -30,6 +31,7 @@ export type AgentPayload = {
   model: string;
   sharing: AgentSharing;
   calls: AgentDbCall[];
+  files?: AgentFileCall[];
   schema: string[];
 };
 
@@ -52,6 +54,7 @@ export type PortableStep = {
   tool?: ToolRef;
   agentRef?: string;
   callName?: string;
+  callKind?: "files";
   workflowRef?: string;
 };
 
@@ -117,6 +120,7 @@ export type ExportEdge =
       to: string;
       plainLanguage: boolean;
       calls: string[];
+      fileCalls?: string[];
       external?: boolean;
     }
   | { from: string; rel: "workflow"; to: string; external?: boolean };
@@ -277,6 +281,8 @@ function readAgentPayload(value: unknown): { payload: AgentPayload } | { error: 
   }
   const calls = readAgentDbCallsInput({ database: body.calls ?? [] });
   if ("error" in calls) return calls;
+  const files = readAgentFileCallsInput({ files: body.files ?? [] });
+  if ("error" in files) return files;
   const schema = acceptedSchema(body.schema ?? []);
   if ("error" in schema) return schema;
   return {
@@ -287,6 +293,7 @@ function readAgentPayload(value: unknown): { payload: AgentPayload } | { error: 
       model: typeof body.model === "string" ? body.model.trim() : "",
       sharing: agentSharing(body.sharing),
       calls: calls.calls,
+      ...(files.calls.length > 0 ? { files: files.calls } : {}),
       schema,
     },
   };
@@ -382,6 +389,7 @@ function readPortableStep(value: unknown, allowForeach: boolean): { step: Portab
       ...(!("error" in tool) && tool.tool ? { tool: tool.tool } : {}),
       ...(typeof body.agentRef === "string" && body.agentRef ? { agentRef: body.agentRef } : {}),
       ...(typeof body.callName === "string" ? { callName: body.callName } : {}),
+      ...(body.callKind === "files" ? { callKind: "files" as const } : {}),
       ...(typeof body.workflowRef === "string" && body.workflowRef ? { workflowRef: body.workflowRef } : {}),
     },
   };
@@ -404,6 +412,9 @@ function readEdge(value: unknown, refs: ReadonlySet<string>): { edge: ExportEdge
   if (body.rel === "workflow") return { edge: { from, rel: "workflow", to, ...(external ? { external: true } : {}) } };
   if (body.rel !== "agent") return { error: "A link in the export is not valid." };
   const calls = Array.isArray(body.calls) ? body.calls.filter((call): call is string => typeof call === "string") : [];
+  const fileCalls = Array.isArray(body.fileCalls)
+    ? body.fileCalls.filter((call): call is string => typeof call === "string")
+    : undefined;
   return {
     edge: {
       from,
@@ -411,6 +422,7 @@ function readEdge(value: unknown, refs: ReadonlySet<string>): { edge: ExportEdge
       to,
       plainLanguage: body.plainLanguage === true,
       calls,
+      ...(fileCalls && fileCalls.length > 0 ? { fileCalls } : {}),
       ...(external ? { external: true } : {}),
     },
   };

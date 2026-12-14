@@ -33,11 +33,14 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
     agentDbGrants,
     agentWorkflows,
     agentCalls,
+    agentFileCalls,
+    agentFileGrants,
     agentTriggers,
     appTools,
     appToolPresets,
     appAgents,
     appDbGrants,
+    appFileGrants,
     appWorkflows,
     workflowTriggers,
     toolTriggers,
@@ -165,6 +168,23 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
       env,
       "SELECT agent_id, name, enabled, input_schema, output_schema, statement, params FROM agent_db_calls ORDER BY name",
     ),
+    all<{
+      agent_id: string;
+      name: string;
+      enabled: number;
+      operation: string;
+      input_schema: string;
+      output_schema: string;
+      literals: string;
+      params: string;
+    }>(
+      env,
+      "SELECT agent_id, name, enabled, operation, input_schema, output_schema, literals, params FROM agent_file_calls ORDER BY name",
+    ),
+    all<{ agent_id: string; callee_id: string; call_name: string }>(
+      env,
+      "SELECT agent_id, callee_id, call_name FROM agent_agent_file_calls ORDER BY call_name",
+    ),
     all<TriggerRow & { agent_id: string; api_response_schema: string }>(
       env,
       `SELECT agent_id, schedule_enabled, schedule_cron, schedule_input, api_enabled, webhook_enabled, webhook_url, mcp_enabled, api_response_schema
@@ -179,6 +199,10 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
     all<{ app_id: string; agent_id: string; call_name: string }>(
       env,
       "SELECT app_id, agent_id, call_name FROM app_agent_db_calls ORDER BY call_name",
+    ),
+    all<{ app_id: string; agent_id: string; call_name: string }>(
+      env,
+      "SELECT app_id, agent_id, call_name FROM app_agent_file_calls ORDER BY call_name",
     ),
     all<{ app_id: string; workflow_id: string }>(env, "SELECT app_id, workflow_id FROM app_workflows"),
     all<TriggerRow & { workflow_id: string }>(
@@ -301,9 +325,10 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
       agentsSet: row.agents_set === 1,
       toolKeys: idsFor(agentTools, row.id, "agent_id", "tool_key"),
       toolPresets: presetGrants(agentToolPresets, row.id, "agent_id"),
-      agents: linksFor(agentAgents, agentDbGrants, row.id, "agent_id", "callee_id"),
+      agents: linksFor(agentAgents, agentDbGrants, row.id, "agent_id", "callee_id", agentFileGrants),
       workflowIds: idsFor(agentWorkflows, row.id, "agent_id", "workflow_id"),
       calls: readCalls.calls,
+      files: fileCallsFor(agentFileCalls, row.id),
       schema,
       trigger: triggerFrom(triggerRow, triggerRow?.api_response_schema ?? ""),
     });
@@ -369,7 +394,7 @@ export async function snapshotPromotion(env: Env): Promise<PromoteDocument | { e
       agentsSet: row.agents_set === 1,
       toolKeys: idsFor(appTools, row.id, "app_id", "tool_key"),
       toolPresets: presetGrants(appToolPresets, row.id, "app_id"),
-      agents: linksFor(appAgents, appDbGrants, row.id, "app_id", "agent_id"),
+      agents: linksFor(appAgents, appDbGrants, row.id, "app_id", "agent_id", appFileGrants),
       workflowIds: idsFor(appWorkflows, row.id, "app_id", "workflow_id"),
     });
   }
@@ -447,27 +472,82 @@ function callsFor(
   return calls;
 }
 
+function fileCallsFor(
+  rows: readonly {
+    agent_id: string;
+    name: string;
+    enabled: number;
+    operation: string;
+    input_schema: string;
+    output_schema: string;
+    literals: string;
+    params: string;
+  }[],
+  agentId: string,
+) {
+  const calls = [];
+  for (const row of rows) {
+    if (row.agent_id !== agentId) continue;
+    if (row.operation !== "listTree" && row.operation !== "readFile" && row.operation !== "writeFile" && row.operation !== "search") {
+      continue;
+    }
+    let literals: Record<string, string> = {};
+    let params: Record<string, string> = {};
+    try {
+      const parsedLiterals = JSON.parse(row.literals) as unknown;
+      const parsedParams = JSON.parse(row.params) as unknown;
+      if (!parsedLiterals || typeof parsedLiterals !== "object" || Array.isArray(parsedLiterals)) continue;
+      if (!parsedParams || typeof parsedParams !== "object" || Array.isArray(parsedParams)) continue;
+      literals = parsedLiterals as Record<string, string>;
+      params = parsedParams as Record<string, string>;
+    } catch {
+      continue;
+    }
+    calls.push({
+      name: row.name,
+      enabled: row.enabled === 1,
+      operation: row.operation as "listTree" | "readFile" | "writeFile" | "search",
+      inputSchema: row.input_schema,
+      outputSchema: row.output_schema,
+      literals,
+      params,
+    });
+  }
+  return calls;
+}
+
 function linksFor(
   plain: readonly Record<string, string>[],
   calls: readonly Record<string, string>[],
   id: string,
   idColumn: string,
   otherColumn: string,
+  fileGrants: readonly Record<string, string>[] = [],
 ): PromoteAgentLink[] {
   const byId = new Map<string, PromoteAgentLink>();
   for (const row of plain) {
     if (row[idColumn] !== id) continue;
     const other = row[otherColumn] ?? "";
     if (!other) continue;
-    byId.set(other, { id: other, plainLanguage: true, calls: [] });
+    byId.set(other, { id: other, plainLanguage: true, calls: [], fileCalls: [] });
   }
   for (const row of calls) {
     if (row[idColumn] !== id) continue;
     const other = row[otherColumn] ?? "";
     const name = row.call_name ?? "";
     if (!other || !name) continue;
-    const link = byId.get(other) ?? { id: other, plainLanguage: false, calls: [] };
+    const link = byId.get(other) ?? { id: other, plainLanguage: false, calls: [], fileCalls: [] };
     if (!link.calls.includes(name)) link.calls.push(name);
+    byId.set(other, link);
+  }
+  for (const row of fileGrants) {
+    if (row[idColumn] !== id) continue;
+    const other = row[otherColumn] ?? "";
+    const name = row.call_name ?? "";
+    if (!other || !name) continue;
+    const link = byId.get(other) ?? { id: other, plainLanguage: false, calls: [], fileCalls: [] };
+    link.fileCalls = link.fileCalls ?? [];
+    if (!link.fileCalls.includes(name)) link.fileCalls.push(name);
     byId.set(other, link);
   }
   return [...byId.values()];

@@ -58,6 +58,7 @@ export function workflowChatPrompt(input: {
   workflow: Record<string, unknown>;
   tools: readonly WorkflowChatCatalogTool[];
   databaseCalls: readonly WorkflowChatCatalogCall[];
+  fileCalls?: readonly WorkflowChatCatalogCall[];
   workflows: readonly WorkflowChatCatalogWorkflow[];
   test: WorkflowTestNote | null;
 }): string {
@@ -82,6 +83,12 @@ export function workflowChatPrompt(input: {
       input.databaseCalls.map((call) => `${call.agentId} ${call.callName} (${call.label})`),
       "No enabled database calls are available.",
       "More database calls are enabled. Use one of those agent ids and call names.",
+    ),
+    "File calls a step may use. Set callKind to files and leave toolKey empty:",
+    catalogLines(
+      (input.fileCalls ?? []).map((call) => `${call.agentId} ${call.callName} (${call.label})`),
+      "No enabled file calls are available.",
+      "More file calls are enabled. Use one of those agent ids and call names.",
     ),
     "Workflows a step may call:",
     catalogLines(

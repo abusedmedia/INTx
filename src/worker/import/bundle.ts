@@ -1,4 +1,5 @@
 import type { AgentDbCall } from "../agents/agent-db-call.ts";
+import type { AgentFileCall } from "../agents/agent-file-call.ts";
 import type { AgentSharing } from "../agents/agent-sharing.ts";
 import type { WorkflowStepDef } from "../workflows/steps.ts";
 import {
@@ -21,6 +22,7 @@ export type AgentGrantSource = {
   id: string;
   plainLanguage: boolean;
   calls: string[];
+  fileCalls?: string[];
 };
 
 export type AgentExportSource = {
@@ -31,6 +33,7 @@ export type AgentExportSource = {
   model: string;
   sharing: AgentSharing;
   calls: AgentDbCall[];
+  files?: AgentFileCall[];
   schema: string[];
   toolKeys: string[];
   agents: AgentGrantSource[];
@@ -120,6 +123,7 @@ export function assembleBundle(
         model: agent.model,
         sharing: agent.sharing,
         calls: agent.calls,
+        ...(agent.files && agent.files.length > 0 ? { files: agent.files } : {}),
         schema: schemaForExport(agent.name, agent.schema, warnings),
       },
     });
@@ -235,6 +239,7 @@ export function portableSteps(steps: readonly WorkflowStepDef[], ctx: PortableCo
         retries: step.retries,
         agentRef: ref,
         callName: step.callName ?? "",
+        ...(step.callKind === "files" ? { callKind: "files" as const } : {}),
       });
       continue;
     }
@@ -322,7 +327,14 @@ function pushGrants(
       });
       continue;
     }
-    edges.push({ from, rel: "agent", to, plainLanguage: agent.plainLanguage, calls: agent.calls });
+    edges.push({
+      from,
+      rel: "agent",
+      to,
+      plainLanguage: agent.plainLanguage,
+      calls: agent.calls,
+      ...(agent.fileCalls && agent.fileCalls.length > 0 ? { fileCalls: agent.fileCalls } : {}),
+    });
   }
   for (const id of workflowIds) {
     const to = workflowRefs.get(id);

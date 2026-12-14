@@ -53,6 +53,7 @@ type StepDraft = {
   toolKey: string;
   agentId: string;
   callName: string;
+  callKind: "" | "files";
   workflowId: string;
   sleepMs: string;
   args: string;
@@ -67,6 +68,7 @@ type WorkflowStep = {
   toolKey: string;
   agentId?: string;
   callName?: string;
+  callKind?: "database" | "files";
   workflowId?: string;
   sleepMs?: string;
   foreachItems?: string;
@@ -229,32 +231,50 @@ function newStepId(): string {
   return `s_${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function stepTarget(step: Pick<StepDraft, "toolKey" | "agentId" | "callName" | "workflowId">): string {
+function stepTarget(step: Pick<StepDraft, "toolKey" | "agentId" | "callName" | "callKind" | "workflowId">): string {
   if (step.workflowId) return `workflow:${step.workflowId}`;
+  if (step.agentId && step.callKind === "files") return `agentfile:${step.agentId}:${step.callName}`;
   if (step.agentId) return `agentdb:${step.agentId}:${step.callName}`;
   return step.toolKey;
 }
 
 function applyStepTarget(
   value: string | null,
-): Pick<StepDraft, "toolKey" | "agentId" | "callName" | "workflowId"> {
-  if (!value) return { toolKey: "", agentId: "", callName: "", workflowId: "" };
+): Pick<StepDraft, "toolKey" | "agentId" | "callName" | "callKind" | "workflowId"> {
+  const empty = { toolKey: "", agentId: "", callName: "", callKind: "" as const, workflowId: "" };
+  if (!value) return empty;
   if (value.startsWith("workflow:")) {
-    return { toolKey: "", agentId: "", callName: "", workflowId: value.slice("workflow:".length) };
+    return { ...empty, workflowId: value.slice("workflow:".length) };
   }
-  if (value.startsWith("agentdb:")) {
-    const rest = value.slice("agentdb:".length);
+  if (value.startsWith("agentfile:") || value.startsWith("agentdb:")) {
+    const files = value.startsWith("agentfile:");
+    const rest = value.slice(files ? "agentfile:".length : "agentdb:".length);
     const split = rest.indexOf(":");
-    if (split < 0) return { toolKey: "", agentId: "", callName: "", workflowId: "" };
-    return { toolKey: "", agentId: rest.slice(0, split), callName: rest.slice(split + 1), workflowId: "" };
+    if (split < 0) return empty;
+    return {
+      ...empty,
+      agentId: rest.slice(0, split),
+      callName: rest.slice(split + 1),
+      callKind: files ? "files" : "",
+    };
   }
-  return { toolKey: value, agentId: "", callName: "", workflowId: "" };
+  return { ...empty, toolKey: value };
 }
 
 function stepLabel(
-  step: Pick<WorkflowStep, "toolKey" | "agentId" | "callName" | "workflowId" | "sleepMs" | "foreachItems" | "foreachSteps">,
+  step: {
+    toolKey: string;
+    agentId?: string;
+    callName?: string;
+    callKind?: string;
+    workflowId?: string;
+    sleepMs?: string;
+    foreachItems?: string;
+    foreachSteps?: readonly unknown[];
+  },
   tools: ToolChoice[],
   databaseCalls: DatabaseChoice[],
+  fileCalls: DatabaseChoice[],
   workflows: WorkflowRecord[],
 ): string {
   if (typeof step.sleepMs === "string" && !step.foreachItems) {
@@ -268,7 +288,8 @@ function stepLabel(
     return workflows.find((workflow) => workflow.id === step.workflowId)?.name ?? "Workflow";
   }
   if (step.agentId) {
-    const found = databaseCalls.find((item) => item.agentId === step.agentId && item.callName === (step.callName ?? ""));
+    const choices = step.callKind === "files" ? fileCalls : databaseCalls;
+    const found = choices.find((item) => item.agentId === step.agentId && item.callName === (step.callName ?? ""));
     return found?.label ?? `${step.agentId}${step.callName ? ` · ${step.callName}` : ""}`;
   }
   return tools.find((tool) => tool.key === step.toolKey)?.name ?? step.toolKey;
@@ -292,10 +313,10 @@ function emptyCallDraft(name: string, tools: ToolChoice[], databaseCalls: Databa
   const firstTool = tools[0];
   const firstDb = databaseCalls[0];
   const target = firstTool
-    ? { toolKey: firstTool.key, agentId: "", callName: "", workflowId: "" }
+    ? { toolKey: firstTool.key, agentId: "", callName: "", callKind: "" as const, workflowId: "" }
     : firstDb
-      ? { toolKey: "", agentId: firstDb.agentId, callName: firstDb.callName, workflowId: "" }
-      : { toolKey: "", agentId: "", callName: "", workflowId: "" };
+      ? { toolKey: "", agentId: firstDb.agentId, callName: firstDb.callName, callKind: "" as const, workflowId: "" }
+      : { toolKey: "", agentId: "", callName: "", callKind: "" as const, workflowId: "" };
   return {
     id: newStepId(),
     name,
@@ -317,6 +338,7 @@ function emptySleepDraft(name: string): StepDraft {
     toolKey: "",
     agentId: "",
     callName: "",
+    callKind: "",
     workflowId: "",
     sleepMs: "1000",
     args: "{}",
@@ -335,6 +357,7 @@ function draftFromStep(step: WorkflowStep): StepDraft {
       toolKey: "",
       agentId: "",
       callName: "",
+      callKind: "",
       workflowId: "",
       sleepMs: "",
       args: "{}",
@@ -351,6 +374,7 @@ function draftFromStep(step: WorkflowStep): StepDraft {
       toolKey: "",
       agentId: "",
       callName: "",
+      callKind: "",
       workflowId: "",
       sleepMs: step.sleepMs,
       args: "{}",
@@ -366,6 +390,7 @@ function draftFromStep(step: WorkflowStep): StepDraft {
     toolKey: step.toolKey,
     agentId: step.agentId ?? "",
     callName: step.callName ?? "",
+    callKind: step.callKind === "files" ? "files" : "",
     workflowId: step.workflowId ?? "",
     args: JSON.stringify(step.args ?? {}, null, 2),
     retries: step.retries,
@@ -413,7 +438,11 @@ function payloadFromDraft(step: StepDraft): Record<string, unknown> {
     id: step.id,
     name: step.name.trim() || "Step",
     toolKey: step.agentId || step.workflowId ? "" : step.toolKey,
-    ...(step.workflowId ? { workflowId: step.workflowId } : step.agentId ? { agentId: step.agentId, callName: step.callName } : {}),
+    ...(step.workflowId
+      ? { workflowId: step.workflowId }
+      : step.agentId
+        ? { agentId: step.agentId, callName: step.callName, ...(step.callKind === "files" ? { callKind: "files" as const } : {}) }
+        : {}),
     args: JSON.parse(step.args || "{}") as unknown,
     retries: step.retries,
   };
@@ -433,6 +462,7 @@ export function WorkflowsPage({
   const [workflows, setWorkflows] = useState<WorkflowRecord[]>([]);
   const [tools, setTools] = useState<ToolChoice[]>([]);
   const [databaseCalls, setDatabaseCalls] = useState<DatabaseChoice[]>([]);
+  const [fileCalls, setFileCalls] = useState<DatabaseChoice[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [triggersRevision, setTriggersRevision] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -466,13 +496,14 @@ export function WorkflowsPage({
     let cancel = false;
     Promise.all([
       api<{ workflows: WorkflowRecord[] }>("/api/workflows"),
-      api<{ tools: ToolChoice[]; databaseCalls: DatabaseChoice[] }>("/api/workflows/tools"),
+      api<{ tools: ToolChoice[]; databaseCalls: DatabaseChoice[]; fileCalls?: DatabaseChoice[] }>("/api/workflows/tools"),
     ])
       .then(([body, toolBody]) => {
         if (cancel) return;
         setWorkflows(body.workflows);
         setTools(toolBody.tools);
         setDatabaseCalls(toolBody.databaseCalls ?? []);
+        setFileCalls(toolBody.fileCalls ?? []);
         const id = new URLSearchParams(readAppLocation().search).get("w");
         setSelectedId(id && body.workflows.some((workflow) => workflow.id === id) ? id : (body.workflows[0]?.id ?? null));
       })
@@ -1047,7 +1078,7 @@ export function WorkflowsPage({
                   </Text>
                 ) : null}
                 <Text size="sm" c="dimmed">
-                  Each step is a tool, a database call, a workflow, a sleep, or a for each. Arguments can use {"{{input.field}}"} and{" "}
+                  Each step is a tool, a database call, a file call, a workflow, a sleep, or a for each. Arguments can use {"{{input.field}}"} and{" "}
                   {"{{steps.stepId.field}}"}. Inside for each, use {"{{item}}"}, {"{{item.field}}"}, and {"{{index}}"}.
                 </Text>
                 {steps.length === 0 ? <Text size="sm">No steps yet.</Text> : null}
@@ -1059,6 +1090,7 @@ export function WorkflowsPage({
                     editing={editing}
                     tools={tools}
                     databaseCalls={databaseCalls}
+                    fileCalls={fileCalls}
                     workflows={workflows}
                     excludeWorkflowId={selected.id}
                     startOpen={freshId === step.id}
@@ -1106,6 +1138,7 @@ export function WorkflowsPage({
                           toolKey: "",
                           agentId: "",
                           callName: "",
+                          callKind: "",
                           workflowId: "",
                           sleepMs: "",
                           args: "{}",
@@ -1163,6 +1196,7 @@ function StepEditor({
   editing,
   tools,
   databaseCalls,
+  fileCalls,
   workflows,
   excludeWorkflowId,
   startOpen = false,
@@ -1183,6 +1217,7 @@ function StepEditor({
   editing: boolean;
   tools: ToolChoice[];
   databaseCalls: DatabaseChoice[];
+  fileCalls: DatabaseChoice[];
   workflows: WorkflowRecord[];
   excludeWorkflowId: string | null;
   startOpen?: boolean;
@@ -1227,7 +1262,7 @@ function StepEditor({
               {index + 1}. {title}
             </Text>
             <Text size="xs" c="dimmed" truncate>
-              {stepLabel(step, tools, databaseCalls, workflows)}
+              {stepLabel(step, tools, databaseCalls, fileCalls, workflows)}
             </Text>
           </Group>
         </UnstyledButton>
@@ -1292,6 +1327,7 @@ function StepEditor({
                   editing={editing}
                   tools={tools}
                   databaseCalls={databaseCalls}
+                  fileCalls={fileCalls}
                   workflows={workflows}
                   excludeWorkflowId={excludeWorkflowId}
                   testing={testingId === child.id}
@@ -1415,16 +1451,23 @@ function StepEditor({
           ) : (
             <>
               <Select
-                label="Tool, database call, or workflow"
+                label="Tool, database call, file call, or workflow"
                 data={[
                   {
                     group: "Tools",
                     items: tools.map((tool) => ({ value: tool.key, label: tool.name })),
                   },
                   {
-                    group: "Database",
+                    group: "Database calls",
                     items: databaseCalls.map((call) => ({
                       value: `agentdb:${call.agentId}:${call.callName}`,
+                      label: call.label,
+                    })),
+                  },
+                  {
+                    group: "File calls",
+                    items: fileCalls.map((call) => ({
+                      value: `agentfile:${call.agentId}:${call.callName}`,
                       label: call.label,
                     })),
                   },

@@ -11,6 +11,7 @@ export const MAX_SET_INPUT_STRING = 500;
 export const INTX_CALL_TOOL = "tool";
 export const INTX_CALL_AGENT = "agent";
 export const INTX_CALL_AGENT_DB = "agent-db";
+export const INTX_CALL_AGENT_FILES = "agent-files";
 export const INTX_CALL_WORKFLOW = "workflow";
 export const INTX_CALL_ACTIVITY = "activity";
 export const INTX_CALL_CONNECTION = "connection";
@@ -24,6 +25,7 @@ export type InterfaceCallMessage = {
     | typeof INTX_CALL_TOOL
     | typeof INTX_CALL_AGENT
     | typeof INTX_CALL_AGENT_DB
+    | typeof INTX_CALL_AGENT_FILES
     | typeof INTX_CALL_WORKFLOW
     | typeof INTX_CALL_ACTIVITY
     | typeof INTX_CALL_CONNECTION
@@ -65,6 +67,7 @@ export function isInterfaceCallMessage(value: unknown): value is InterfaceCallMe
     (data.kind === INTX_CALL_TOOL ||
       data.kind === INTX_CALL_AGENT ||
       data.kind === INTX_CALL_AGENT_DB ||
+      data.kind === INTX_CALL_AGENT_FILES ||
       data.kind === INTX_CALL_WORKFLOW ||
       data.kind === INTX_CALL_ACTIVITY ||
       data.kind === INTX_CALL_CONNECTION ||

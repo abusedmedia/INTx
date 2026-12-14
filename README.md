@@ -2,7 +2,7 @@
 
 Open-source platform for agents. Cloudflare runs it. Google signs people in. Each deployment uses its own Cloudflare account and Google OAuth client.
 
-A person signs in with Google when **Settings → Users** already lists their email. Groups decide which sections, agents, apps, and widgets they can use. An agent is chat plus tools, workflows, other agents, triggers, and a private SQLite database. Sharing is Shared (one chat and database) or Personal (one per person). The owner keeps settings; members open the chat.
+A person signs in with Google when **Settings → Users** already lists their email. Groups decide which sections, agents, apps, and widgets they can use. An agent is chat plus tools, workflows, other agents, triggers, and a private SQLite database. When the `ARTIFACTS` binding is present, the agent also has a private file repository. Sharing is Shared (one chat, one database, and one file repository) or Personal (one of each per person; a personal file repository starts empty). The owner keeps settings; members open the chat.
 
 Agents, apps, and workflows can be **archived** in Settings to hide them from that section’s sidebar until someone turns on **Show archived**. Archiving an agent or workflow that has triggers on asks for confirmation and turns Schedule, API, Webhook, and MCP off.
 
@@ -10,19 +10,19 @@ Agents, apps, and workflows can be **archived** in Settings to hide them from th
 
 | Area | What it does |
 | --- | --- |
-| **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database. |
-| **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb`), and workflows (`intx.callWorkflow`). |
+| **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database, and Files when Artifacts is bound. |
+| **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb` / `intx.callAgentFiles`), and workflows (`intx.callWorkflow`). A public page cannot call a database call or a file call. |
 | **Tools** | Fourteen instantiable kinds: Code, API, Postgres, MCP, Browser, Artifacts, Dropbox, Google Drive / Sheets / Docs, Gmail, Trello, HubSpot, INTx Bridge. Build + Test + Presets (on non-Code, non-MCP instances) + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. Gmail and MCP can be a shared account or a personal connection. Browser uses the `BROWSER` binding. Artifacts uses the `ARTIFACTS` binding: each instance is one Git repository. |
-| **Workflows** | Deterministic steps over tools, agent database calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
+| **Workflows** | Deterministic steps over tools, agent database calls, agent file calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
 | **Activities** | Agent runs, app opens, tool calls, workflow jobs, and a Cost view (USD and tokens by model, tool, agent, app, workflow, group, and user). |
 | **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools for apps, workflows, and agents. |
 | **Clients** | Web UI, Chrome side panel (`npm run build:extension`), Mac menu-bar companion (`npm run build:macos`). |
 
-Chat, schedule, API, function, app, and MCP calls start the **same turn** on one Durable Object per person and agent. Database calls alone do not start a turn. Runs live in D1; chat and private tables live on the object.
+Chat, schedule, API, function, app, and MCP calls start the **same turn** on one Durable Object per person and agent. Database calls and file calls do not start a turn. Runs live in D1; chat and private tables live on the object. File bytes live in the agent's Artifacts repository.
 
 ## Import and export
 
-The owner of an app, agent, or workflow can download one JSON file from Settings. The file includes that item and the agents and workflows it uses. With Editing on Tools, a tool can be exported from its Settings the same way. Import creates new copies for the signed-in person, or a new tool from a tool export. It does not copy chat, triggers, tokens, or rows. Custom tables are created empty, with the same database calls. On app, agent, and workflow files, import attaches a tool only when this deployment has one enabled tool with the same kind and name. A tool file carries definition, settings, presets, follow-up, and secret names so import can duplicate it. Anything it cannot match is listed before you confirm, and left off. A model this deployment does not offer falls back to the default. Editing on each section in the file is required. Import does not add group grants.
+The owner of an app, agent, or workflow can download one JSON file from Settings. The file includes that item and the agents and workflows it uses. With Editing on Tools, a tool can be exported from its Settings the same way. Import creates new copies for the signed-in person, or a new tool from a tool export. It does not copy chat, triggers, tokens, rows, or file bytes. Custom tables are created empty, with the same database calls. File calls are saved; the repository is created empty on first use. On app, agent, and workflow files, import attaches a tool only when this deployment has one enabled tool with the same kind and name. A tool file carries definition, settings, presets, follow-up, and secret names so import can duplicate it. Anything it cannot match is listed before you confirm, and left off. A model this deployment does not offer falls back to the default. Editing on each section in the file is required. Import does not add group grants.
 
 An admin can download a promotion file from Settings → Promote and apply it on another deployment. Agents, apps, workflows, and tools keep their ids, so a later apply replaces the same item and creates one that is missing. Items that exist only on the target stay. The owner's email must already be on that deployment's user list. Chat, table rows, group grants, OAuth tokens, API tokens, and Worker secret values stay on the instance where they were created. Secret fields in a tool are names, not values. Custom tables that are missing are created empty. A table that already exists with a different shape is left as it is.
 
@@ -39,7 +39,7 @@ Template instances other than MCP can also define named **presets** (up to 16 pe
 
 Settings can cache a tool's response. It is off until turned on, with a time to live and Clear cache. Entries live in a KV namespace bound as `TOOL_CACHE`, one per person and input. A cache hit still appears in Activities as cache and does not run the tool again. A tool's Schedule and API triggers are not cached. Omit the binding and caching stays off.
 
-**INTx Agents** and **document_read** are private channels: not listed in Tools, not exposed to MCP.
+**INTx Agents**, **document_read**, and **agent_files** (when Artifacts is bound) are private channels: not listed in Tools, not exposed to MCP. The owner saves named file calls on the agent. Apps call a granted one with `intx.callAgentFiles`. A workflow step sets `callKind` to `files`. A public page cannot call one.
 
 Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_`, `SHEETS_`, `DOCS_`, `GMAIL_`, `TRELLO_`, `HUBSPOT_`. Add each name to `secrets.required` in `wrangler.jsonc`. Gmail stores refresh tokens in D1, encrypted with `SESSION_SECRET`, not as Worker secrets. A Browser tool uses the `BROWSER` binding and has no secret. An Artifacts tool uses the `ARTIFACTS` binding and has no secret.
 

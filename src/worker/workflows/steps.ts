@@ -25,10 +25,12 @@ export type WorkflowStepDef = {
   name: string;
   /** Enabled tool key. Empty when the step is a database call, a workflow call, or a for-each. */
   toolKey: string;
-  /** Agent this person owns. Set with callName for a database-call step. */
+  /** Agent this person owns. Set with callName for a database or file call. */
   agentId?: string;
-  /** Enabled database call on that agent. Empty when that agent has one unnamed call. */
+  /** Enabled database or file call on that agent. Empty when that agent has one unnamed database call. */
   callName?: string;
+  /** Omitted means a database call. "files" is a file call. */
+  callKind?: "database" | "files";
   /** Enabled workflow this person owns. The step starts that workflow and waits until it finishes. */
   workflowId?: string;
   /**
@@ -294,35 +296,49 @@ export function jsonText(value: unknown, limit = MAX_JOB_JSON): string | { error
 
 /** Select value for a tool step, an agent database-call step, or a workflow step. */
 export function stepTargetValue(
-  step: Pick<WorkflowStepDef, "toolKey" | "agentId" | "callName" | "workflowId">,
+  step: Pick<WorkflowStepDef, "toolKey" | "agentId" | "callName" | "workflowId" | "callKind">,
 ): string {
   if (step.workflowId) return `workflow:${step.workflowId}`;
+  if (step.agentId && step.callKind === "files") return `agentfile:${step.agentId}:${step.callName ?? ""}`;
   if (step.agentId) return `agentdb:${step.agentId}:${step.callName ?? ""}`;
   return step.toolKey;
 }
 
 export function readStepTarget(
   value: string,
-): { toolKey: string } | { agentId: string; callName: string } | { workflowId: string } | { error: string } {
+): { toolKey: string } | { agentId: string; callName: string; callKind?: "files" } | { workflowId: string } | { error: string } {
   if (value.startsWith("workflow:")) {
     const workflowId = value.slice("workflow:".length);
     if (!WORKFLOW_ID.test(workflowId)) return { error: "Each workflow step needs a workflow you own." };
     return { workflowId };
   }
-  if (value.startsWith("agentdb:")) {
-    const rest = value.slice("agentdb:".length);
-    const split = rest.indexOf(":");
-    if (split < 0) return { error: "Each database step needs an agent you own." };
-    const agentId = rest.slice(0, split);
-    const callName = rest.slice(split + 1);
-    if (!AGENT_ID.test(agentId)) return { error: "Each database step needs an agent you own." };
-    if (callName && !CALL_NAME.test(callName)) {
-      return { error: "Name each database call with letters, numbers, and underscores." };
-    }
-    return { agentId, callName };
+  if (value.startsWith("agentfile:")) {
+    const parsed = readAgentTarget(value.slice("agentfile:".length), "file");
+    if ("error" in parsed) return parsed;
+    return { ...parsed, callKind: "files" };
   }
-  if (!TOOL_KEY.test(value)) return { error: "Each step needs an enabled tool, a database call, or a workflow." };
+  if (value.startsWith("agentdb:")) {
+    return readAgentTarget(value.slice("agentdb:".length), "database");
+  }
+  if (!TOOL_KEY.test(value)) return { error: "Each step needs an enabled tool, a database call, a file call, or a workflow." };
   return { toolKey: value };
+}
+
+function readAgentTarget(
+  rest: string,
+  kind: "database" | "file",
+): { agentId: string; callName: string } | { error: string } {
+  const split = rest.indexOf(":");
+  const label = kind === "file" ? "file" : "database";
+  if (split < 0) return { error: `Each ${label} step needs an agent you own.` };
+  const agentId = rest.slice(0, split);
+  const callName = rest.slice(split + 1);
+  if (!AGENT_ID.test(agentId)) return { error: `Each ${label} step needs an agent you own.` };
+  if (callName && !CALL_NAME.test(callName)) {
+    return { error: `Name each ${label} call with letters, numbers, and underscores.` };
+  }
+  if (kind === "file" && !callName) return { error: "Name the file call." };
+  return { agentId, callName };
 }
 
 export type WorkflowNestNode = {
@@ -413,6 +429,8 @@ function readStep(
   const toolKey = typeof body.toolKey === "string" ? body.toolKey.trim() : "";
   const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
   const callName = typeof body.callName === "string" ? body.callName.trim() : "";
+  const callKind = body.callKind === "files" ? "files" : body.callKind === "database" || body.callKind === undefined ? "database" : null;
+  if (callKind === null) return { error: "Each step needs an enabled tool, a database call, a file call, a workflow, a sleep, or a for each." };
   if (hasForeach) {
     if (!allowForeach) return { error: "For each cannot nest another for each." };
     if (workflowId) return { error: "A for each step does not name a workflow." };
@@ -422,7 +440,7 @@ function readStep(
   const sleepMs = readSleepMs(body.sleepMs);
   if (sleepMs) {
     if (toolKey) return { error: "A sleep step does not name a tool." };
-    if (agentId || callName) return { error: "A sleep step does not name a database call." };
+    if (agentId || callName || callKind === "files") return { error: "A sleep step does not name a database call." };
     if (workflowId) return { error: "A sleep step does not name a workflow." };
     if (sleepMs.length > MAX_STEP_JSON) return { error: "The sleep duration is too long." };
     const retries = body.retries === undefined ? 0 : body.retries;
@@ -442,16 +460,27 @@ function readStep(
   if (workflowId) {
     if (!WORKFLOW_ID.test(workflowId)) return { error: "Each workflow step needs a workflow you own." };
     if (toolKey) return { error: "A workflow step does not name a tool." };
-    if (agentId || callName) return { error: "A workflow step does not name a database call." };
+    if (agentId || callName || callKind === "files") return { error: "A workflow step does not name a database call." };
     return { id, name, toolKey: "", workflowId, args: body.args, retries };
   }
   if (agentId) {
-    if (!AGENT_ID.test(agentId)) return { error: "Each database step needs an agent you own." };
+    const label = callKind === "files" ? "file" : "database";
+    if (!AGENT_ID.test(agentId)) return { error: `Each ${label} step needs an agent you own.` };
     if (callName && !CALL_NAME.test(callName)) {
-      return { error: "Name each database call with letters, numbers, and underscores." };
+      return { error: `Name each ${label} call with letters, numbers, and underscores.` };
     }
-    if (toolKey) return { error: "A database step does not name a tool." };
-    return { id, name, toolKey: "", agentId, callName, args: body.args, retries };
+    if (callKind === "files" && !callName) return { error: "Name the file call." };
+    if (toolKey) return { error: `A ${label} step does not name a tool.` };
+    return {
+      id,
+      name,
+      toolKey: "",
+      agentId,
+      callName,
+      ...(callKind === "files" ? { callKind: "files" as const } : {}),
+      args: body.args,
+      retries,
+    };
   }
   if (!TOOL_KEY.test(toolKey)) {
     return { error: "Each step needs an enabled tool, a database call, a workflow, a sleep, or a for each." };

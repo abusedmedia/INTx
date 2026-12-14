@@ -1,7 +1,10 @@
 import type { ToolCallContext, ToolSettingValue } from "../types.ts";
 import { ARTIFACTS_REQUIRED, artifactsBinding } from "./binding.ts";
 import {
+  MAX_ARTIFACT_TEXT,
   MAX_LOG,
+  MAX_SEARCH_DEPTH,
+  MAX_SEARCH_HITS,
   MAX_TREE_ENTRIES,
   TOKEN_TTL_SECONDS,
   artifactsCode,
@@ -56,7 +59,7 @@ export async function runArtifacts(
   return importRemote(env, opened.name, settings.importUrl, settings.access === "read_only");
 }
 
-async function listTree(env: object, name: string, args: Record<string, unknown>): Promise<string> {
+export async function listTree(env: object, name: string, args: Record<string, unknown>): Promise<string> {
   const ref = readRef(args.ref);
   if ("error" in ref) throw new Error(ref.error);
   const path = readOptionalPath(args.path);
@@ -104,7 +107,7 @@ async function treeAt(
   return { hash };
 }
 
-async function readFile(env: object, name: string, args: Record<string, unknown>): Promise<string> {
+export async function readFile(env: object, name: string, args: Record<string, unknown>): Promise<string> {
   const ref = readRef(args.ref);
   if ("error" in ref) throw new Error(ref.error);
   const path = readRepoPath(args.path);
@@ -147,11 +150,83 @@ async function logHistory(env: object, name: string, args: Record<string, unknow
   return JSON.stringify({ ref: ref.ref, commits });
 }
 
-async function writeFiles(
+export async function writeOneFile(
   env: object,
   name: string,
   args: Record<string, unknown>,
-  git: RepoGit,
+  git: RepoGit = isomorphicGit(),
+): Promise<string> {
+  const path = readRepoPath(args.path);
+  if ("error" in path) throw new Error(path.error);
+  if (typeof args.content !== "string") throw new Error("File content is text.");
+  if (args.content.length > MAX_ARTIFACT_TEXT) throw new Error("That file is too large.");
+  const message =
+    args.message === undefined || args.message === null || args.message === ""
+      ? { message: "Save file" }
+      : readCommitMessage(args.message);
+  if ("error" in message) throw new Error(message.error);
+  return writeFiles(
+    env,
+    name,
+    { ref: args.ref, message: message.message, files: [{ path: path.path, content: args.content }] },
+    git,
+  );
+}
+
+export async function searchPaths(env: object, name: string, args: Record<string, unknown>): Promise<string> {
+  const ref = readRef(args.ref);
+  if ("error" in ref) throw new Error(ref.error);
+  const path = readOptionalPath(args.path);
+  if ("error" in path) throw new Error(path.error);
+  if (typeof args.query !== "string" || !args.query.trim()) throw new Error("Enter a search.");
+  const query = args.query.trim();
+  if (query.length > 200) throw new Error("Enter a shorter search.");
+  const needle = query.toLowerCase();
+  const found = await withArtifactsRepo(env, name, async (repo) => {
+    const history = await repo.log({ ref: ref.ref, limit: 1 });
+    const head = history[0];
+    if (!head) return { ref: ref.ref, path: path.path, query, matches: [] as { path: string; name: string }[] };
+    const root = await treeAt(repo, head.treeHash, path.path);
+    if ("error" in root) return root;
+    const matches: { path: string; name: string }[] = [];
+    await walkSearch(repo, root.hash, path.path, needle, matches, 0);
+    return { ref: ref.ref, path: path.path, query, matches };
+  });
+  if (found && typeof found === "object" && "error" in found && !("matches" in found)) {
+    return JSON.stringify({ error: found.error });
+  }
+  return JSON.stringify(found);
+}
+
+async function walkSearch(
+  repo: ArtifactsRepo,
+  hash: string,
+  prefix: string,
+  needle: string,
+  matches: { path: string; name: string }[],
+  depth: number,
+): Promise<void> {
+  if (matches.length >= MAX_SEARCH_HITS || depth > MAX_SEARCH_DEPTH) return;
+  const children = await repo.readTree(hash);
+  const entries = (children ?? []).slice(0, MAX_TREE_ENTRIES);
+  for (const entry of entries) {
+    if (matches.length >= MAX_SEARCH_HITS) return;
+    const full = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const hit = entry.name.toLowerCase().includes(needle) || full.toLowerCase().includes(needle);
+    if (entry.type === "tree") {
+      if (hit) matches.push({ path: full, name: entry.name });
+      await walkSearch(repo, entry.hash, full, needle, matches, depth + 1);
+      continue;
+    }
+    if (hit) matches.push({ path: full, name: entry.name });
+  }
+}
+
+export async function writeFiles(
+  env: object,
+  name: string,
+  args: Record<string, unknown>,
+  git: RepoGit = isomorphicGit(),
 ): Promise<string> {
   const ref = readRef(args.ref);
   if ("error" in ref) throw new Error(ref.error);

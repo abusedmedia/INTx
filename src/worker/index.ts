@@ -13,6 +13,9 @@ import { readAgentDbCalls, writeAgentDbCalls } from "./agents/agent-db-call-db";
 import { readAgentDbCallInput, readAgentDbCallsInput } from "./agents/agent-db-call";
 import { confirmAgentDatabaseProposal } from "./agents/agent-database-confirm";
 import { runAgentDbContract } from "./agents/agent-db-run";
+import { readAgentFileCallInput, readAgentFileCallsInput } from "./agents/agent-file-call";
+import { readAgentFileCalls, writeAgentFileCalls } from "./agents/agent-file-call-db";
+import { runAgentFileContract } from "./agents/agent-file-run";
 import { deleteOwnedAgent, ensureAgentChat, readAgentStoreTables, startAgentTurn } from "./agents/agent-stub";
 import { agentStoreIsRunning, readChatActivity, readRun } from "./activities/runs-db";
 import {
@@ -541,6 +544,55 @@ app.post("/api/agents/:agentId/database/test", async (c) => {
     read.call,
     input as Record<string, unknown>,
   );
+  if ("error" in ran) return c.json({ error: ran.error }, 400);
+  return c.json({ output: ran.result });
+});
+
+app.get("/api/agents/:agentId/files", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  return c.json({ files: await readAgentFileCalls(c.env, agentId) });
+});
+
+app.put("/api/agents/:agentId/files", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json().catch(() => null);
+  const read = readAgentFileCallsInput(body);
+  if ("error" in read) return c.json({ error: read.error }, 400);
+  await writeAgentFileCalls(c.env, agentId, read.calls);
+  return c.json({ files: read.calls });
+});
+
+app.post("/api/agents/:agentId/files/run", async (c) => {
+  const user = c.get("user");
+  const agentId = c.req.param("agentId");
+  const agent = await getAgentForOwner(c.env, user.id, agentId);
+  if (!agent) return c.json({ error: "Agent not found." }, 404);
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return c.json({ error: "Send the file call and the input." }, 400);
+  }
+  const record = body as Record<string, unknown>;
+  const read = readAgentFileCallInput({
+    name: typeof record.name === "string" ? record.name : "",
+    enabled: true,
+    operation: record.operation,
+    inputSchema: record.inputSchema,
+    outputSchema: record.outputSchema,
+    literals: record.literals,
+    params: record.params,
+  });
+  if ("error" in read) return c.json({ error: read.error }, 400);
+  const input = record.input === undefined ? {} : record.input;
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return c.json({ error: "The file input must be an object." }, 400);
+  }
+  const ran = await runAgentFileContract(c.env, user.id, agentId, read.call, input as Record<string, unknown>);
   if ("error" in ran) return c.json({ error: ran.error }, 400);
   return c.json({ output: ran.result });
 });

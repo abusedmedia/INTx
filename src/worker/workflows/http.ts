@@ -14,7 +14,7 @@ import {
   saveAgentWorkflowChoices,
   saveAppWorkflowChoices,
 } from "./grants.ts";
-import { listWorkflowDatabaseCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
+import { listWorkflowDatabaseCalls, listWorkflowFileCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
 import { findWorkflowStep, inputObjectError, jsonText, readWorkflowDefinition, workflowTestInputError } from "./steps.ts";
 import { MAX_WORKFLOW_MESSAGE } from "./workflow-chat-prompt.ts";
 import { replyWorkflowChat } from "./workflow-chat.ts";
@@ -48,6 +48,7 @@ export function mountWorkflowRoutes(app: Hono<AppEnv>): void {
     return c.json({
       tools: await listCallableToolsForUser(c.env, user.id),
       databaseCalls: await listWorkflowDatabaseCalls(c.env, user.id),
+      fileCalls: await listWorkflowFileCalls(c.env, user.id),
     });
   });
 

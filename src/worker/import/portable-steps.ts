@@ -59,7 +59,15 @@ function materializeStep(
       warnings.push(`Omitted ${step.name} because that agent is not in this file.`);
       return null;
     }
-    return { id: step.id, name: step.name, agentId, callName: step.callName ?? "", args, retries: step.retries };
+    return {
+      id: step.id,
+      name: step.name,
+      agentId,
+      callName: step.callName ?? "",
+      ...(step.callKind === "files" ? { callKind: "files" as const } : {}),
+      args,
+      retries: step.retries,
+    };
   }
   if (step.tool) {
     const toolKey = toolKeys.get(toolIdentity(step.tool));

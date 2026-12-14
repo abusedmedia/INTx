@@ -138,7 +138,7 @@ export async function readOwnedApp(
   });
   const grantedAgentIds = new Set(
     focus?.agentsConfigured
-      ? [...focus.agentIds, ...focus.databaseAgentIds]
+      ? [...focus.agentIds, ...focus.databaseAgentIds, ...focus.fileAgentIds]
       : agentChoices
           .filter((agent) => agent.plainLanguage || agent.calls.some((call) => call.selected))
           .map((agent) => agent.id),

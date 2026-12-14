@@ -174,6 +174,7 @@ function promptCatalog(
         plainLanguage: agent.plainLanguage,
         apiResponseSchema: agent.apiResponseSchema,
         dbCalls: agent.dbCalls,
+        fileCalls: agent.fileCalls,
       }),
     ),
     workflows: workflows.slice(0, MAX_CATALOG).map((workflow) => `${workflow.id} (${workflow.name})`),
