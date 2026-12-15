@@ -13,6 +13,7 @@ Agents, apps, and workflows can be **archived** in Settings to hide them from th
 | **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database, and Files when Artifacts is bound. |
 | **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb` / `intx.callAgentFiles`), and workflows (`intx.callWorkflow`). A public page cannot call a database call or a file call. |
 | **Tools** | Fourteen instantiable kinds: Code, API, Postgres, MCP, Browser, Artifacts, Dropbox, Google Drive / Sheets / Docs, Gmail, Trello, HubSpot, INTx Bridge. Build + Test + Presets (on non-Code, non-MCP instances) + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. Gmail, Drive, Sheets, Docs, and MCP can be a shared account or a personal connection. Browser uses the `BROWSER` binding. Artifacts uses the `ARTIFACTS` binding: each instance is one Git repository. |
+| **Models** | Catalog of providers and models, and token prices. API keys stay Worker secrets. |
 | **Workflows** | Deterministic steps over tools, agent database calls, agent file calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
 | **Activities** | Agent runs, app opens, tool calls, workflow jobs, and a Cost view (USD and tokens by model, tool, agent, app, workflow, group, and user). |
 | **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools for apps, workflows, and agents. |
@@ -51,23 +52,23 @@ Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_
 | INTx | Groups, allowlist, agents, apps, tools, workflows. |
 | Cloudflare | Worker, Durable Objects, D1, Workflows, Workers AI. |
 
-Groups record section access (Apps, Agents, Workflows, Tools, Models, Activities) and Editing per section, plus which **Settings** pages (Users, Groups, Agents, Model, Cost) members may open or edit, agent/app/widget grants, and optional **App Builder exposed in MCP**. A new group gets Agents and Apps with Editing on. Models and Activities have no Editing. **Settings** is open to every signed-in person; **Profile** is always the first page there. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section and every settings page. Someone in no group still opens Settings → Profile and the home welcome only.
+Groups record section access (Apps, Agents, Workflows, Tools, Models, Activities) and Editing per section, plus which **Settings** pages (Users, Groups, Agents, Cost) members may open or edit, agent/app/widget grants, and optional **App Builder exposed in MCP**. A new group gets Agents and Apps with Editing on. Activities has no Editing. **Settings** is open to every signed-in person; **Profile** is always the first page there. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section and every settings page. Someone in no group still opens Settings → Profile and the home welcome only.
 
 A person who can open an app can run its checked tools, agent turns, and database calls without those items granted on the group. Group-recorded tools limit which enabled tools a member can pick on agents, apps, and workflows (union across their groups; admins see every enabled tool). Runs and app calls do not re-check that list.
 
 ## Settings and deployment config
 
-**Settings** (D1): **Profile** (signed-in identity), Users (sign-in allowlist), Groups (section access, settings page grants, and monthly USD limits per member), Agents (default prompt and model for new agents), Model (catalogs and token prices), and Cost (organization caps and alert addresses). Promote stays admin-only. Prices and limits are described under [Cost](#cost).
+**Settings** (D1): **Profile** (signed-in identity), Users (sign-in allowlist), Groups (section access, settings page grants, and monthly USD limits per member), Agents (default prompt, builder model, and the model a new agent starts on), and Cost (organization caps and alert addresses). Promote stays admin-only. **Models** holds the provider catalogs and token prices. Prices and limits are described under [Cost](#cost).
 
 **Worker vars** (not edited in Settings): `ACCENT_COLOR`, `LIVE_DICTATION` (`true` for Live Nova-3), `COMPANY_NAME`, `COMPANY_LOGO`, `EMAIL_FROM`, `AI_MODEL` (fallback when the Cloudflare model list is empty).
 
-**Worker secrets**: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `ADMIN_EMAILS`, optional `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, plus tool-named secrets.
+**Worker secrets**: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `ADMIN_EMAILS`, optional `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `XAI_API_KEY`, plus tool-named secrets.
 
-Until Settings → Agents saves a prompt, a new agent starts with a short helpful default. Until it saves a model, a new agent uses the app/tools model, then the first Cloudflare model. Cloudflare needs no key; OpenAI and Anthropic need their secret and at least one listed model.
+Until Settings → Agents saves a prompt, a new agent starts with a short helpful default. Until it saves a new-agent model, a new agent uses the builder model, then the first Cloudflare model. Cloudflare needs no key. Each other provider needs its secret and at least one listed model.
 
 ## Cost
 
-A model and a tool share one price: USD per 1M input tokens, USD per 1M output tokens, and a whole number of tokens added to the input on every call. Both rates must be set before a call has a cost. On a tool, the tokens per call are the whole charge. On a model, they are added to the tokens the provider reports. Settings → Model and each tool's Settings store that price. Settings → Cost is the only place that sets a ceiling.
+A model and a tool share one price: USD per 1M input tokens, USD per 1M output tokens, and a whole number of tokens added to the input on every call. Both rates must be set before a call has a cost. On a tool, the tokens per call are the whole charge. On a model, they are added to the tokens the provider reports. Models stores a model's price. Each tool's Settings stores that tool's price. Settings → Cost is the only place that sets a ceiling.
 
 Each priced call is one row on the ledger. Activities → Cost shows USD and token totals for any time range, and can narrow them by group, user, tool, model, agent, app, or workflow.
 
@@ -100,7 +101,7 @@ The agent stores the input and starts a Workflow. Chat and schedule read message
 | App and API | One Cloudflare Worker + static assets |
 | Agent / schedule | Agents SDK Durable Object + turn Workflow; private SQLite on the object; runs in D1 |
 | Data | D1 for people, groups, apps, tools, workflows, MCP grants, activity, and the cost ledger |
-| Models | Workers AI (no key); optional OpenAI and Anthropic |
+| Models | Workers AI (no key); optional OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Moonshot, and xAI |
 | Auth | Google OAuth; INTx groups for access |
 | License | MIT |
 
@@ -123,6 +124,11 @@ npx wrangler secret put ADMIN_EMAILS
 # optional:
 npx wrangler secret put OPENAI_API_KEY
 npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler secret put GOOGLE_API_KEY
+npx wrangler secret put OPENROUTER_API_KEY
+npx wrangler secret put DEEPSEEK_API_KEY
+npx wrangler secret put MOONSHOT_API_KEY
+npx wrangler secret put XAI_API_KEY
 ```
 
 `npm install` copies `wrangler.jsonc.example` → `wrangler.jsonc` when missing. Local:

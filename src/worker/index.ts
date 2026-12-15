@@ -107,6 +107,7 @@ import {
 import { purgeToolCache, readCachePatch, writeToolCacheSettings } from "./tools/tool-cache.ts";
 import { runDueWorkflowSchedules } from "./workflows/execute";
 import { findOffer, isLlmProviderId } from "../llm-providers";
+import { LLM_MODEL_CATALOG } from "../llm-model-catalog";
 import {
   liveDictationEnabled,
   readAccent,
@@ -266,6 +267,49 @@ app.get("/api/me/profile", async (c) => {
 
 app.get("/api/llm", async (c) => {
   return c.json({ models: await readLlmOffers(c.env) });
+});
+
+app.get("/api/models", async (c) => {
+  const [llm, appModel, agentModel] = await Promise.all([
+    readLlmPublic(c.env),
+    readAppModel(c.env),
+    readAgentModel(c.env),
+  ]);
+  return c.json({ catalog: LLM_MODEL_CATALOG, llm, appModel, agentModel });
+});
+
+app.put("/api/models", async (c) => {
+  const body = await c.req
+    .json<{
+      llm?: {
+        provider?: string;
+        models?: Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown; tokensPerCall?: unknown }>;
+      };
+      appModel?: { provider?: string; model?: string };
+      agentModel?: { provider?: string; model?: string };
+    }>()
+    .catch(() => null);
+  if (!body || (body.llm === undefined && body.appModel === undefined && body.agentModel === undefined)) {
+    return c.json({ error: "Send a model list." }, 400);
+  }
+  if (body.appModel !== undefined || body.agentModel !== undefined) {
+    return c.json({ error: "Default models are saved in Settings." }, 400);
+  }
+  if (body.llm !== undefined) {
+    if (!Array.isArray(body.llm.models)) {
+      return c.json({ error: "Send the full model list for this provider." }, 400);
+    }
+    const error = await writeLlmSettings(c.env, {
+      provider: body.llm.provider ?? "",
+      models: body.llm.models.flatMap((item) => (typeof item === "string" || (item && typeof item === "object") ? [item] : [])),
+    });
+    if (error) return c.json({ error }, 400);
+  }
+  return c.json({
+    llm: await readLlmPublic(c.env),
+    appModel: await readAppModel(c.env),
+    agentModel: await readAgentModel(c.env),
+  });
 });
 
 app.get("/api/agents", async (c) => {
@@ -1289,41 +1333,18 @@ app.put("/api/admin/settings", async (c) => {
   const user = c.get("user");
   const admin = userIsAdmin(c.env, user.email);
   const body = await c.req.json<{
-    llm?: {
-      provider?: string;
-      model?: string;
-      models?: Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown; tokensPerCall?: unknown }>;
-    };
+    llm?: unknown;
     appModel?: { provider?: string; model?: string };
     agentPrompt?: string;
     agentModel?: { provider?: string; model?: string };
   }>();
+  if (body.llm !== undefined) {
+    return c.json({ error: "Model lists are saved in Models." }, 400);
+  }
   const neededPages = editSettingsPagesForSettingsPut(body);
   const settingsEditing = await settingsEditingForUser(c.env, user.id, admin);
   if (!neededPages.every((page) => settingsEditing.includes(page))) {
     return c.json({ error: "Editing is not open for this settings page." }, 403);
-  }
-  if (body.llm !== undefined) {
-    const models = Array.isArray(body.llm.models)
-      ? body.llm.models.flatMap((item): Array<string | { id?: string; model?: string; inputPerMillion?: unknown; outputPerMillion?: unknown; tokensPerCall?: unknown }> => {
-          if (typeof item === "string") return [item];
-          if (!item || typeof item !== "object") return [];
-          return [
-            {
-              id: item.id,
-              model: item.model,
-              inputPerMillion: item.inputPerMillion,
-              outputPerMillion: item.outputPerMillion,
-              tokensPerCall: item.tokensPerCall,
-            },
-          ];
-        })
-      : undefined;
-    const error = await writeLlmSettings(c.env, {
-      provider: body.llm.provider ?? "",
-      ...(models ? { models } : { model: body.llm.model ?? "" }),
-    });
-    if (error) return c.json({ error }, 400);
   }
   if (body.appModel !== undefined) {
     const provider = body.appModel.provider ?? "";
@@ -1334,13 +1355,6 @@ app.put("/api/admin/settings", async (c) => {
     const error = await writeAppModel(c.env, { provider, model });
     if (error) return c.json({ error }, 400);
   }
-  if (body.agentPrompt !== undefined) {
-    if (typeof body.agentPrompt !== "string") {
-      return c.json({ error: "Write a prompt for new agents." }, 400);
-    }
-    const error = await writeAgentPrompt(c.env, body.agentPrompt);
-    if (error) return c.json({ error }, 400);
-  }
   if (body.agentModel !== undefined) {
     const provider = body.agentModel.provider ?? "";
     const model = (body.agentModel.model ?? "").trim();
@@ -1348,6 +1362,13 @@ app.put("/api/admin/settings", async (c) => {
       return c.json({ error: "Choose a model from the ones this deployment offers." }, 400);
     }
     const error = await writeAgentModel(c.env, { provider, model });
+    if (error) return c.json({ error }, 400);
+  }
+  if (body.agentPrompt !== undefined) {
+    if (typeof body.agentPrompt !== "string") {
+      return c.json({ error: "Write a prompt for new agents." }, 400);
+    }
+    const error = await writeAgentPrompt(c.env, body.agentPrompt);
     if (error) return c.json({ error }, 400);
   }
   return c.json({

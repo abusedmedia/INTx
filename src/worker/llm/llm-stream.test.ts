@@ -4,12 +4,16 @@ import { readAnthropicContent, readPartialThought, readResponsesOutput } from ".
 import {
   anthropicContentBlocks,
   noteAnthropicEvent,
+  noteChatChunk,
   noteCloudflareChunk,
+  noteGoogleChunk,
   noteResponsesEvent,
   readSseStream,
   streamErrorMessage,
   takeSseEvents,
+  type ChatAccum,
   type CloudflareAccum,
+  type GoogleAccum,
   type ResponsesAccum,
 } from "./llm-stream.ts";
 
@@ -128,4 +132,47 @@ test("reads a model error without the raw payload", async () => {
   const seen: unknown[] = [];
   await readSseStream(stream, (_event, data) => seen.push(data));
   assert.deepEqual(seen, [{ response: "Hi" }]);
+});
+
+test("assembles a chat-completions stream with tool-call fragments", () => {
+  const state: ChatAccum = { content: "", reasoning: "", toolCalls: [] };
+  assert.equal(noteChatChunk(state, { choices: [{ delta: { reasoning_content: "Look up" } }] }), "Look up");
+  noteChatChunk(state, {
+    choices: [
+      {
+        delta: {
+          tool_calls: [{ index: 0, id: "call-1", function: { name: "clock", arguments: '{"city":' } }],
+        },
+      },
+    ],
+  });
+  noteChatChunk(state, {
+    choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"Paris"}' } }] } }],
+    usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
+  });
+  assert.equal(state.content, "");
+  assert.deepEqual(state.toolCalls, [{ id: "call-1", name: "clock", arguments: '{"city":"Paris"}' }]);
+  assert.deepEqual(state.usage, { promptTokens: 4, completionTokens: 3, totalTokens: 7 });
+});
+
+test("assembles a Gemini stream with a thought and a function call", () => {
+  const state: GoogleAccum = { text: "", thought: "", toolCalls: [] };
+  assert.equal(
+    noteGoogleChunk(state, { candidates: [{ content: { parts: [{ text: "Check", thought: true }] } }] }),
+    "Check",
+  );
+  noteGoogleChunk(state, {
+    candidates: [
+      {
+        content: {
+          parts: [{ text: "Noon" }, { functionCall: { name: "clock", args: { city: "Paris" } } }],
+        },
+      },
+    ],
+    usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7 },
+  });
+  assert.equal(state.text, "Noon");
+  assert.equal(state.thought, "Check");
+  assert.deepEqual(state.toolCalls, [{ name: "clock", args: { city: "Paris" } }]);
+  assert.deepEqual(state.usage, { promptTokens: 5, completionTokens: 2, totalTokens: 7 });
 });

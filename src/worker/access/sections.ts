@@ -8,8 +8,8 @@ export type MainSection = (typeof MAIN_SECTIONS)[number];
 
 export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["apps", "agents"];
 
-/** Apps, Agents, Tools, and Workflows expose an Editing checkbox. Models and Activities never edit. Settings pages edit per group. */
-export const SECTIONS_WITH_EDITING_OPTION = ["apps", "agents", "tools", "workflows"] as const;
+/** Apps, Agents, Tools, Workflows, and Models expose an Editing checkbox. Activities never edits. Settings pages edit per group. */
+export const SECTIONS_WITH_EDITING_OPTION = ["apps", "agents", "tools", "workflows", "models"] as const;
 
 export function isMainSection(value: string): value is MainSection {
   return (MAIN_SECTIONS as readonly string[]).includes(value);
@@ -25,7 +25,7 @@ export function parseSectionList(value: unknown): MainSection[] | null {
   return sections;
 }
 
-/** Drop Models and Activities editing. */
+/** Drop Activities editing. Models editing is kept when the section is open. */
 export function normalizeGroupEditing(
   sections: readonly MainSection[],
   editing: readonly MainSection[],
@@ -51,7 +51,7 @@ export function visibleSections(admin: boolean, memberSections: readonly (string
 
 export type MembershipEditing = { section: string | null; editing: boolean };
 
-/** An admin can edit every section. A person in no group edits none. Models and Activities never edit. */
+/** An admin can edit every section. A person in no group edits none. Activities never edits. */
 export function editableSections(admin: boolean, rows: readonly MembershipEditing[]): MainSection[] {
   if (admin) return [...MAIN_SECTIONS];
   const granted = new Set(
@@ -61,8 +61,7 @@ export function editableSections(admin: boolean, rows: readonly MembershipEditin
           row.editing &&
           row.section !== null &&
           isMainSection(row.section) &&
-          row.section !== "activities" &&
-          row.section !== "models",
+          row.section !== "activities",
       )
       .map((row) => row.section as MainSection),
   );
@@ -100,6 +99,8 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "POST" && /^\/api\/workflows\/[^/]+\/messages$/.test(path)) return "workflows";
   if (method === "GET" && /^\/api\/workflows\/[^/]+\/export$/.test(path)) return "workflows";
 
+  if (method === "PUT" && path === "/api/models") return "models";
+
   if (
     method !== "GET" &&
     method !== "HEAD" &&
@@ -119,6 +120,7 @@ export function sectionForPath(method: string, path: string): MainSection | null
   if (path === "/api/workflows" || path.startsWith("/api/workflows/")) return "workflows";
 
   if (path === "/api/activities" || path.startsWith("/api/activities/")) return "activities";
+  if (path === "/api/models" || path.startsWith("/api/models/")) return "models";
   if (path === "/api/admin/tools" || path.startsWith("/api/admin/tools/")) return "tools";
   if (path === "/api/admin" || path.startsWith("/api/admin/")) return "settings";
   if (path === "/api/me/sidebar-order/apps") return "apps";

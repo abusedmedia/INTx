@@ -1,23 +1,28 @@
 import {
+  emptyAllowed,
   findOffer,
   isLlmProviderId,
+  LLM_PROVIDER_IDS,
   llmKeysPresent,
+  llmProviderSecret,
   modelRefKey,
   normalizeAllowedModels,
   offeredModels,
   parseModelRefKey,
   parseStoredAllowed,
+  providerSecretValue,
   resolveAgentModel,
   resolveAppModel,
   type LlmAllowedModel,
   type LlmAllowedModelInput,
   type LlmModelRef,
   type LlmProviderId,
-} from "../../llm-providers";
+  type LlmSecretName,
+} from "../../llm-providers.ts";
 
 export type LlmPublicConfig = {
   allowed: Record<LlmProviderId, LlmAllowedModel[]>;
-  apiKeys: { openai: boolean; anthropic: boolean };
+  apiKeys: Record<LlmProviderId, boolean>;
   cloudflareDefault: string;
 };
 
@@ -72,23 +77,28 @@ function storedModels(stored: Map<string, string>, provider: LlmProviderId): Llm
   return parseStoredAllowed(listRaw === undefined ? null : listRaw, legacy);
 }
 
+function secretBag(env: Env): Partial<Record<LlmSecretName, string | undefined>> {
+  const bag: Partial<Record<LlmSecretName, string | undefined>> = {};
+  for (const id of LLM_PROVIDER_IDS) {
+    const name = llmProviderSecret(id);
+    if (!name) continue;
+    const raw = env[name];
+    bag[name] = typeof raw === "string" ? raw : undefined;
+  }
+  return bag;
+}
+
 export async function readLlmPublic(env: Env): Promise<LlmPublicConfig> {
-  const stored = await readSettingMap(env, [
-    allowedKey("cloudflare"),
-    allowedKey("openai"),
-    allowedKey("anthropic"),
-    modelKey("cloudflare"),
-    modelKey("openai"),
-    modelKey("anthropic"),
-    "ai_model",
-  ]);
+  const keys = ["ai_model"];
+  for (const id of LLM_PROVIDER_IDS) {
+    keys.push(allowedKey(id), modelKey(id));
+  }
+  const stored = await readSettingMap(env, keys);
+  const allowed = emptyAllowed();
+  for (const id of LLM_PROVIDER_IDS) allowed[id] = storedModels(stored, id);
   return {
-    allowed: {
-      cloudflare: storedModels(stored, "cloudflare"),
-      openai: storedModels(stored, "openai"),
-      anthropic: storedModels(stored, "anthropic"),
-    },
-    apiKeys: llmKeysPresent({ openai: env.OPENAI_API_KEY, anthropic: env.ANTHROPIC_API_KEY }),
+    allowed,
+    apiKeys: llmKeysPresent(secretBag(env)),
     cloudflareDefault: env.AI_MODEL,
   };
 }
@@ -114,15 +124,14 @@ export async function readLlmRuntime(
     throw new Error(
       agent.provider.trim() || agent.model.trim()
         ? "Choose a model for this agent. The saved model is no longer available."
-        : "Add a model in Settings.",
+        : "Add a model in Models.",
     );
   }
-  if (resolved.provider === "cloudflare") {
-    return { provider: resolved.provider, model: resolved.model, apiKey: null };
-  }
-  const raw = resolved.provider === "openai" ? env.OPENAI_API_KEY : env.ANTHROPIC_API_KEY;
-  const apiKey = typeof raw === "string" ? raw.trim() : "";
-  return { provider: resolved.provider, model: resolved.model, apiKey: apiKey || null };
+  return {
+    provider: resolved.provider,
+    model: resolved.model,
+    apiKey: providerSecretValue(secretBag(env), resolved.provider),
+  };
 }
 
 export async function writeLlmSettings(
@@ -130,7 +139,7 @@ export async function writeLlmSettings(
   input: { provider: string; models?: Array<string | LlmAllowedModelInput>; model?: string },
 ): Promise<string | null> {
   if (!isLlmProviderId(input.provider)) {
-    return "Choose Cloudflare, OpenAI, or Anthropic.";
+    return "Choose a provider.";
   }
   const provider = input.provider;
   const models = input.models ?? ((input.model ?? "").trim() ? [(input.model ?? "").trim()] : []);

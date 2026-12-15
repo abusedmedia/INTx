@@ -6,7 +6,7 @@ test("home widgets follow the sections this person can open", () => {
   assert.deepEqual(homeSections(["agents", "apps"]), ["agents", "apps"]);
   assert.deepEqual(
     homeSections(["settings", "tools", "models", "activities", "workflows", "agents", "apps"]),
-    ["agents", "apps", "workflows", "tools", "activities", "settings"],
+    ["agents", "apps", "workflows", "tools", "models", "activities", "settings"],
   );
   assert.deepEqual(homeSections([]), []);
 });
@@ -16,6 +16,6 @@ test("each home widget opens that section", () => {
     homeSections(["apps", "agents", "tools", "workflows", "models", "activities", "settings"]).map(
       (id) => HOME_SECTION[id].href,
     ),
-    ["/agents", "/apps", "/workflows", "/tools", "/activities", "/settings"],
+    ["/agents", "/apps", "/workflows", "/tools", "/models", "/activities", "/settings"],
   );
 });

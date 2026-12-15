@@ -1,9 +1,9 @@
 /** Settings sidebar pages. Profile is always open; grantable pages are stored per group. Promote is admin-only. */
-export const SETTINGS_PAGES = ["profile", "users", "groups", "agents", "model", "cost", "promote"] as const;
+export const SETTINGS_PAGES = ["profile", "users", "groups", "agents", "cost", "promote"] as const;
 
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number];
 
-export const GRANTABLE_SETTINGS_PAGES = ["users", "groups", "agents", "model", "cost"] as const;
+export const GRANTABLE_SETTINGS_PAGES = ["users", "groups", "agents", "cost"] as const;
 
 export type GrantableSettingsPageId = (typeof GRANTABLE_SETTINGS_PAGES)[number];
 
@@ -76,15 +76,12 @@ export function openSettingsPageForPath(method: string, path: string): Grantable
   if (path.startsWith("/api/admin/groups")) return "groups";
   if (path.startsWith("/api/admin/cost")) return "cost";
   if (path.startsWith("/api/admin/promote")) return "promote";
-  if (path === "/api/admin/settings" || path.startsWith("/api/admin/settings")) return "model";
+  if (path === "/api/admin/settings" || path.startsWith("/api/admin/settings")) return "agents";
   return null;
 }
 
 /** Some routes gate more than one settings page (open if any match). */
 export function openSettingsPagesForPath(method: string, path: string): (GrantableSettingsPageId | "promote")[] {
-  if (path === "/api/admin/settings" || path.startsWith("/api/admin/settings")) {
-    return ["model", "agents"];
-  }
   const one = openSettingsPageForPath(method, path);
   return one ? [one] : [];
 }
@@ -95,15 +92,12 @@ export function editSettingsPageForPath(method: string, path: string): Grantable
   return openSettingsPageForPath(method, path);
 }
 
-/** PUT /api/admin/settings may touch model defaults or agent defaults. */
+/** PUT /api/admin/settings saves the prompt and the default models. Model lists are saved in Models. */
 export function editSettingsPagesForSettingsPut(body: {
-  llm?: unknown;
   appModel?: unknown;
   agentPrompt?: unknown;
   agentModel?: unknown;
 }): GrantableSettingsPageId[] {
-  const pages: GrantableSettingsPageId[] = [];
-  if (body.llm !== undefined || body.appModel !== undefined) pages.push("model");
-  if (body.agentPrompt !== undefined || body.agentModel !== undefined) pages.push("agents");
-  return pages.length > 0 ? pages : ["model", "agents"];
+  if (body.agentPrompt !== undefined || body.appModel !== undefined || body.agentModel !== undefined) return ["agents"];
+  return ["agents"];
 }

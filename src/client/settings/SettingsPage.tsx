@@ -1,37 +1,16 @@
+import { Alert, Box, Button, Center, Paper, Select, Stack, Text, Textarea } from "@mantine/core";
+import { useMemo, useState, useEffect } from "react";
+import { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "../../worker/agents/agents-defaults";
 import {
-  ActionIcon,
-  Alert,
-  Box,
-  Button,
-  Center,
-  Group,
-  Paper,
-  Select,
-  Stack,
-  Text,
-  Textarea,
-  TextInput,
-} from "@mantine/core";
-import { useEffect, useState, type FormEvent } from "react";
-import { IconPlus, IconTrash } from "@tabler/icons-react";
-import {
-  LLM_PROVIDERS,
   LLM_PROVIDER_IDS,
-  llmProviderSecret,
-  MAX_ALLOWED_MODELS,
-  findOffer,
-  isLlmProviderId,
   llmProvider,
   modelRefKey,
   offeredModels,
   parseModelRefKey,
-  resolveAgentDefaultModel,
-  resolveAppModel,
   type LlmAllowedModel,
   type LlmModelRef,
   type LlmProviderId,
 } from "../../llm-providers";
-import { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "../../worker/agents/agents-defaults";
 import { api, messageOf } from "../api";
 import type { AppSection } from "../sections";
 import { readAppLocation } from "../extension-context";
@@ -45,159 +24,6 @@ import { ProfilePanel } from "./ProfilePanel";
 import { readSettingsNavParam } from "./session-settings";
 
 type User = { id: string; email: string; name: string };
-type ModelRow = {
-  key: string;
-  id: string;
-  inputPerMillion: string;
-  outputPerMillion: string;
-  tokensPerCall: string;
-};
-type ModelDraft = { rows: ModelRow[] };
-
-function emptyModelDrafts(): Record<LlmProviderId, ModelDraft> {
-  return {
-    cloudflare: { rows: [] },
-    openai: { rows: [] },
-    anthropic: { rows: [] },
-  };
-}
-
-function rateField(value: number | null | undefined): string {
-  return value === null || value === undefined ? "" : String(value);
-}
-
-function draftFromModels(models: LlmAllowedModel[]): ModelDraft {
-  return {
-    rows: models.map((model) => ({
-      key: crypto.randomUUID(),
-      id: model.id,
-      inputPerMillion: rateField(model.inputPerMillion),
-      outputPerMillion: rateField(model.outputPerMillion),
-      tokensPerCall: rateField(model.tokensPerCall),
-    })),
-  };
-}
-
-function payloadFromDraft(draft: ModelDraft): LlmAllowedModel[] {
-  return draft.rows
-    .map((row) => ({
-      id: row.id.trim(),
-      inputPerMillion: row.inputPerMillion.trim() === "" ? null : Number(row.inputPerMillion.trim()),
-      outputPerMillion: row.outputPerMillion.trim() === "" ? null : Number(row.outputPerMillion.trim()),
-      tokensPerCall: row.tokensPerCall.trim() === "" ? 0 : Number(row.tokensPerCall.trim()),
-    }))
-    .filter((row) => row.id.length > 0);
-}
-
-function emptyModelRow(): ModelRow {
-  return { key: crypto.randomUUID(), id: "", inputPerMillion: "", outputPerMillion: "", tokensPerCall: "" };
-}
-
-function ModelAllowList({
-  draft,
-  placeholder,
-  description,
-  disabled,
-  onChange,
-}: {
-  draft: ModelDraft;
-  placeholder: string;
-  description: string;
-  disabled: boolean;
-  onChange: (next: ModelDraft) => void;
-}) {
-  function addModel() {
-    onChange({ rows: [...draft.rows, emptyModelRow()] });
-  }
-
-  function removeModel(key: string) {
-    onChange({ rows: draft.rows.filter((row) => row.key !== key) });
-  }
-
-  function patchRow(key: string, patch: Partial<Omit<ModelRow, "key">>) {
-    onChange({
-      rows: draft.rows.map((item) => (item.key === key ? { ...item, ...patch } : item)),
-    });
-  }
-
-  return (
-    <Stack gap="xs">
-      <div>
-        <Text size="sm" fw={500}>
-          Allowed models
-        </Text>
-        <Text size="xs" c="dimmed">
-          {description}
-        </Text>
-      </div>
-      {draft.rows.length > 0 ? (
-        <Stack gap="sm">
-          {draft.rows.map((row, index) => (
-            <Stack key={row.key} gap="xs">
-              <Group align="flex-end" wrap="nowrap" gap="xs">
-                <TextInput
-                  aria-label={`Model ${index + 1}`}
-                  style={{ flex: 1 }}
-                  value={row.id}
-                  placeholder={placeholder}
-                  disabled={disabled}
-                  onChange={(event) => patchRow(row.key, { id: event.currentTarget.value })}
-                />
-                <ActionIcon
-                  type="button"
-                  variant="subtle"
-                  color="gray"
-                  aria-label={`Remove model ${index + 1}`}
-                  disabled={disabled}
-                  onClick={() => removeModel(row.key)}
-                  mb={4}
-                >
-                  <IconTrash size={16} stroke={1.5} />
-                </ActionIcon>
-              </Group>
-              <Group grow gap="xs" align="flex-start">
-                <TextInput
-                  label="Input $/1M"
-                  aria-label={`Model ${index + 1} input USD per million tokens`}
-                  value={row.inputPerMillion}
-                  placeholder="optional"
-                  disabled={disabled}
-                  onChange={(event) => patchRow(row.key, { inputPerMillion: event.currentTarget.value })}
-                />
-                <TextInput
-                  label="Output $/1M"
-                  aria-label={`Model ${index + 1} output USD per million tokens`}
-                  value={row.outputPerMillion}
-                  placeholder="optional"
-                  disabled={disabled}
-                  onChange={(event) => patchRow(row.key, { outputPerMillion: event.currentTarget.value })}
-                />
-                <TextInput
-                  label="Tokens per call"
-                  description="Added to input tokens on every completion."
-                  aria-label={`Model ${index + 1} tokens per call`}
-                  value={row.tokensPerCall}
-                  placeholder="0"
-                  disabled={disabled}
-                  onChange={(event) => patchRow(row.key, { tokensPerCall: event.currentTarget.value })}
-                />
-              </Group>
-            </Stack>
-          ))}
-        </Stack>
-      ) : null}
-      <Button
-        type="button"
-        variant="default"
-        leftSection={<IconPlus size={16} stroke={1.5} />}
-        disabled={disabled || draft.rows.length >= MAX_ALLOWED_MODELS}
-        onClick={addModel}
-      >
-        Add model
-      </Button>
-    </Stack>
-  );
-}
 
 function navCanEdit(
   nav: SettingsNavId,
@@ -230,27 +56,14 @@ export function SettingsPage({
   settingsPages: SettingsPageId[];
   settingsEditing: GrantableSettingsPageId[];
 }) {
-  const [admins, setAdmins] = useState<string[]>([]);
-  const [llmProviderId, setLlmProviderId] = useState<LlmProviderId>("cloudflare");
-  const [modelDrafts, setModelDrafts] = useState(emptyModelDrafts);
-  const [llmReady, setLlmReady] = useState(false);
-  const [apiKeys, setApiKeys] = useState({ openai: false, anthropic: false });
-  const [cloudflareDefault, setCloudflareDefault] = useState("");
-  const [savedAllowed, setSavedAllowed] = useState<Record<LlmProviderId, LlmAllowedModel[]>>({
-    cloudflare: [],
-    openai: [],
-    anthropic: [],
-  });
-  const [appModel, setInterfaceModel] = useState<LlmModelRef | null>(null);
-  const [savingInterfaceModel, setSavingInterfaceModel] = useState(false);
   const [agentPrompt, setAgentPrompt] = useState(DEFAULT_AGENT_INSTRUCTIONS);
-  const [savedAgentModel, setSavedAgentModel] = useState<LlmModelRef | null>(null);
-  const [agentModelValue, setAgentModelValue] = useState<string | null>(null);
-  const [agentModelTouched, setAgentModelTouched] = useState(false);
+  const [offers, setOffers] = useState<LlmModelRef[]>([]);
+  const [appModelKey, setAppModelKey] = useState("");
+  const [agentModelKey, setAgentModelKey] = useState("");
+  const [promptReady, setPromptReady] = useState(false);
   const [savingAgents, setSavingAgents] = useState(false);
   const [agentsSaved, setAgentsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const [nav, setNav] = useState<SettingsNavId>(() => firstNav(settingsPages, admin));
   const pageEditing = navCanEdit(nav, admin, settingsEditing);
   const displayName = user.name?.trim() || user.email;
@@ -259,32 +72,29 @@ export function SettingsPage({
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (nav !== "model" && nav !== "agents") return;
+    if (nav !== "agents") return;
     api<{
-      admins: string[];
       llm: {
         allowed: Record<LlmProviderId, LlmAllowedModel[]>;
-        apiKeys: { openai: boolean; anthropic: boolean };
+        apiKeys: Record<LlmProviderId, boolean>;
         cloudflareDefault: string;
       };
       appModel: LlmModelRef | null;
-      agentPrompt: string;
       agentModel: LlmModelRef | null;
+      agentPrompt: string;
     }>("/api/admin/settings")
       .then((body) => {
-        setAdmins(body.admins);
-        setModelDrafts({
-          cloudflare: draftFromModels(body.llm.allowed.cloudflare),
-          openai: draftFromModels(body.llm.allowed.openai),
-          anthropic: draftFromModels(body.llm.allowed.anthropic),
-        });
-        setSavedAllowed(body.llm.allowed);
-        setInterfaceModel(body.appModel);
         setAgentPrompt(body.agentPrompt.trim() || DEFAULT_AGENT_INSTRUCTIONS);
-        setSavedAgentModel(body.agentModel);
-        setApiKeys(body.llm.apiKeys);
-        setCloudflareDefault(body.llm.cloudflareDefault);
-        setLlmReady(true);
+        setOffers(
+          offeredModels({
+            allowed: body.llm.allowed,
+            keys: body.llm.apiKeys,
+            cloudflareModel: body.llm.cloudflareDefault,
+          }),
+        );
+        setAppModelKey(body.appModel ? modelRefKey(body.appModel) : "");
+        setAgentModelKey(body.agentModel ? modelRefKey(body.agentModel) : "");
+        setPromptReady(true);
       })
       .catch((err: unknown) => setSettingsError(messageOf(err)));
   }, [nav]);
@@ -326,114 +136,33 @@ export function SettingsPage({
     }
   }
 
-  function onLlmProviderChange(next: string | null) {
-    if (!next || !isLlmProviderId(next)) return;
-    setLlmProviderId(next);
-    setSaved(false);
-  }
-
-  async function onSave(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSettingsError(null);
-    setSaved(false);
-    const listed = payloadFromDraft(modelDrafts[llmProviderId]);
-    try {
-      const body = await api<{
-        llm: {
-          allowed: Record<LlmProviderId, LlmAllowedModel[]>;
-          apiKeys: { openai: boolean; anthropic: boolean };
-          cloudflareDefault: string;
-        };
-        appModel: LlmModelRef | null;
-      }>("/api/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify({
-          llm: {
-            provider: llmProviderId,
-            models: listed,
-          },
-        }),
-      });
-      setModelDrafts((current) => ({
-        ...current,
-        [llmProviderId]: draftFromModels(body.llm.allowed[llmProviderId]),
-      }));
-      setApiKeys(body.llm.apiKeys);
-      setCloudflareDefault(body.llm.cloudflareDefault);
-      setSavedAllowed(body.llm.allowed);
-      setInterfaceModel(body.appModel);
-      setSaved(true);
-    } catch (err) {
-      setSettingsError(messageOf(err));
-    }
-  }
-
-  const interfaceOffers = offeredModels({
-    allowed: savedAllowed,
-    keys: apiKeys,
-    cloudflareModel: cloudflareDefault,
-  });
-  const interfaceSelection = resolveAppModel(interfaceOffers, appModel, cloudflareDefault);
-  const interfaceValue = interfaceOffers.some(
-    (item) => item.provider === interfaceSelection.provider && item.model === interfaceSelection.model,
-  )
-    ? modelRefKey(interfaceSelection)
-    : null;
-
-  const agentResolved = resolveAgentDefaultModel(interfaceOffers, savedAgentModel, appModel, cloudflareDefault);
-  const agentResolvedKey = interfaceOffers.some(
-    (item) => item.provider === agentResolved.provider && item.model === agentResolved.model,
-  )
-    ? modelRefKey(agentResolved)
-    : null;
-  const agentSelectValue = agentModelTouched ? agentModelValue : agentResolvedKey;
-
   async function onSaveAgents() {
     setSettingsError(null);
     setAgentsSaved(false);
-    const payload: { agentPrompt: string; agentModel?: LlmModelRef } = { agentPrompt };
-    const parsed = agentSelectValue ? parseModelRefKey(agentSelectValue) : null;
-    if (
-      agentModelTouched &&
-      parsed &&
-      findOffer(interfaceOffers, parsed.provider, parsed.model) &&
-      modelRefKey(parsed) !== agentResolvedKey
-    ) {
-      payload.agentModel = parsed;
-    }
     setSavingAgents(true);
     try {
-      const body = await api<{ agentPrompt: string; agentModel: LlmModelRef | null }>("/api/admin/settings", {
+      const appModel = offeredRef(appModelKey, offers);
+      const agentModel = offeredRef(agentModelKey, offers);
+      const body = await api<{
+        appModel: LlmModelRef | null;
+        agentModel: LlmModelRef | null;
+        agentPrompt: string;
+      }>("/api/admin/settings", {
         method: "PUT",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          agentPrompt,
+          ...(appModel ? { appModel } : {}),
+          ...(agentModel ? { agentModel } : {}),
+        }),
       });
       setAgentPrompt(body.agentPrompt.trim() || DEFAULT_AGENT_INSTRUCTIONS);
-      setSavedAgentModel(body.agentModel);
-      setAgentModelTouched(false);
-      setAgentModelValue(null);
+      setAppModelKey(body.appModel ? modelRefKey(body.appModel) : "");
+      setAgentModelKey(body.agentModel ? modelRefKey(body.agentModel) : "");
       setAgentsSaved(true);
     } catch (err) {
       setSettingsError(messageOf(err));
     } finally {
       setSavingAgents(false);
-    }
-  }
-
-  async function onInterfaceModel(value: string | null) {
-    const parsed = value ? parseModelRefKey(value) : null;
-    if (!parsed || !findOffer(interfaceOffers, parsed.provider, parsed.model)) return;
-    setSettingsError(null);
-    setSavingInterfaceModel(true);
-    try {
-      const body = await api<{ appModel: LlmModelRef | null }>("/api/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify({ appModel: parsed }),
-      });
-      setInterfaceModel(body.appModel);
-    } catch (err) {
-      setSettingsError(messageOf(err));
-    } finally {
-      setSavingInterfaceModel(false);
     }
   }
 
@@ -492,171 +221,141 @@ export function SettingsPage({
             {nav === "cost" ? <CostAdmin /> : null}
             {nav === "promote" && admin ? <PromotePanel /> : null}
             {nav === "agents" ? (
-              <Stack gap="md">
-                <Text c="dimmed" size="sm">
-                  A new agent starts with this prompt and this model. That choice stays on the agent.
-                  A fork keeps the instructions and the model it was copied from.
-                </Text>
-                <Textarea
-                  label="Default prompt"
-                  description="Instructions for every new agent."
-                  value={agentPrompt}
-                  onChange={(event) => {
-                    setAgentPrompt(event.currentTarget.value);
-                    setAgentsSaved(false);
-                  }}
-                  disabled={!pageEditing || !llmReady || savingAgents}
-                  maxLength={MAX_AGENT_INSTRUCTIONS}
-                  minRows={6}
-                  autosize
-                />
-                {interfaceOffers.length > 0 ? (
-                  <Select
-                    label="Default model"
-                    description="Until you choose one, a new agent uses the app/tools model."
-                    data={LLM_PROVIDER_IDS.flatMap((id) => {
-                      const items = interfaceOffers
-                        .filter((item) => item.provider === id)
-                        .map((item) => ({ value: modelRefKey(item), label: item.model }));
-                      return items.length > 0 ? [{ group: llmProvider(id).label, items }] : [];
-                    })}
-                    value={agentSelectValue}
-                    allowDeselect={false}
-                    disabled={!pageEditing || !llmReady || savingAgents}
-                    searchable={interfaceOffers.length > 8}
-                    onChange={(value) => {
-                      setAgentModelValue(value);
-                      setAgentModelTouched(true);
-                      setAgentsSaved(false);
-                    }}
-                  />
-                ) : llmReady ? (
-                  <Text size="sm" c="dimmed">
-                    Add a model before choosing one for new agents.
-                  </Text>
-                ) : null}
-                {savedAgentModel && !findOffer(interfaceOffers, savedAgentModel.provider, savedAgentModel.model) ? (
-                  <Text size="xs" c="dimmed">
-                    The saved model is no longer offered. A new agent uses {agentResolved.model} until you choose
-                    another.
-                  </Text>
-                ) : null}
-                {settingsError ? (
-                  <Alert color="red" title="Could not save">
-                    {settingsError}
-                  </Alert>
-                ) : null}
-                {agentsSaved ? <Alert color="green">Saved.</Alert> : null}
-                <Button
-                  disabled={!pageEditing || !llmReady || savingAgents}
-                  loading={savingAgents}
-                  onClick={() => void onSaveAgents()}
-                >
-                  Save
-                </Button>
-              </Stack>
-            ) : null}
-            {nav === "model" ? (
-                  <Stack gap="xl">
-                  <form onSubmit={onSave}>
-                    <Stack gap="md">
-                      <Text c="dimmed" size="sm">
-                        Add the models each provider offers. An agent chooses one model from every
-                        provider that is ready, and that choice stays on the agent. Admins are the
-                        Google accounts in <code>ADMIN_EMAILS</code>.
-                      </Text>
-                      <Stack gap={4}>
-                        {admins.map((email) => (
-                          <Text key={email} size="sm">
-                            {email}
-                          </Text>
-                        ))}
-                      </Stack>
-                      <Select
-                        label="Provider"
-                        data={LLM_PROVIDERS.map((provider) => ({
-                          value: provider.id,
-                          label: provider.label,
-                        }))}
-                        value={llmProviderId}
-                        allowDeselect={false}
-                        disabled={!pageEditing || !llmReady}
-                        onChange={onLlmProviderChange}
-                      />
-                      <ModelAllowList
-                        draft={modelDrafts[llmProviderId]}
-                        placeholder={
-                          llmProviderId === "cloudflare"
-                            ? "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-                            : llmProvider(llmProviderId).exampleModel
-                        }
-                        description={
-                          llmProviderId === "cloudflare"
-                            ? `Leave this list empty to offer ${cloudflareDefault || "the deployment model"} to every agent. Optional input and output USD rates per 1M tokens price agent runs.`
-                            : `These models are offered while ${llmProviderSecret(llmProviderId)} is set. Optional input and output USD rates per 1M tokens price agent runs.`
-                        }
-                        disabled={!pageEditing || !llmReady}
-                        onChange={(next) => {
-                          setModelDrafts((current) => ({ ...current, [llmProviderId]: next }));
-                          setSaved(false);
-                        }}
-                      />
-                      {llmProvider(llmProviderId).needsApiKey ? (
-                        <Text c="dimmed" size="sm">
-                          {apiKeys[llmProviderId === "openai" ? "openai" : "anthropic"]
-                            ? `${llmProvider(llmProviderId).label} is enabled. Its key is the ${llmProviderSecret(llmProviderId)} Worker secret.`
-                            : `${llmProvider(llmProviderId).label} is off until ${llmProviderSecret(llmProviderId)} is set on this Worker.`}
-                        </Text>
-                      ) : (
-                        <Text c="dimmed" size="sm">
-                          Cloudflare uses the Workers AI binding on this account. No API key is stored.
-                        </Text>
-                      )}
-                      {settingsError ? (
-                        <Alert color="red" title="Could not save">
-                          {settingsError}
-                        </Alert>
-                      ) : null}
-                      {saved ? <Alert color="green">Saved.</Alert> : null}
-                      <Button type="submit" disabled={!pageEditing || !llmReady}>
-                        Save
-                      </Button>
-                    </Stack>
-                  </form>
-                  {interfaceOffers.length > 0 ? (
-                    <Select
-                      label="App/tools model"
-                      description="Writes every app and a tool created from Tools. A new agent uses this model until one is saved under Agents. The list is the models this deployment offers."
-                      data={LLM_PROVIDER_IDS.flatMap((id) => {
-                        const items = interfaceOffers
-                          .filter((item) => item.provider === id)
-                          .map((item) => ({ value: modelRefKey(item), label: item.model }));
-                        return items.length > 0 ? [{ group: llmProvider(id).label, items }] : [];
-                      })}
-                      value={interfaceValue}
-                      allowDeselect={false}
-                      disabled={!pageEditing || !llmReady || savingInterfaceModel}
-                      searchable={interfaceOffers.length > 8}
-                      onChange={(value) => void onInterfaceModel(value)}
-                    />
-                  ) : llmReady ? (
-                    <Text size="sm" c="dimmed">
-                      Add a model before choosing one for apps, tools, and new agents.
-                    </Text>
-                  ) : null}
-                  {appModel &&
-                  !findOffer(interfaceOffers, appModel.provider, appModel.model) ? (
-                    <Text size="xs" c="dimmed">
-                      The saved app/tools model is no longer offered. Apps and new tools use{" "}
-                      {interfaceSelection.model} until you choose another.
-                    </Text>
-                  ) : null}
-                  </Stack>
+              <AgentsDefaults
+                prompt={agentPrompt}
+                appModelKey={appModelKey}
+                agentModelKey={agentModelKey}
+                offers={offers}
+                ready={promptReady}
+                editing={pageEditing}
+                saving={savingAgents}
+                onPrompt={(value) => {
+                  setAgentPrompt(value);
+                  setAgentsSaved(false);
+                }}
+                onAppModel={(value) => {
+                  setAppModelKey(value);
+                  setAgentsSaved(false);
+                }}
+                onAgentModel={(value) => {
+                  setAgentModelKey(value);
+                  setAgentsSaved(false);
+                }}
+                onSave={() => void onSaveAgents()}
+                saved={agentsSaved}
+              />
             ) : null}
           </Paper>
           </Stack>
           )}
       </Box>
     </IntxShell>
+  );
+}
+
+function offeredRef(key: string, offers: readonly LlmModelRef[]): LlmModelRef | null {
+  const parsed = parseModelRefKey(key);
+  if (!parsed) return null;
+  return offers.some((offer) => offer.provider === parsed.provider && offer.model === parsed.model) ? parsed : null;
+}
+
+function AgentsDefaults({
+  prompt,
+  appModelKey,
+  agentModelKey,
+  offers,
+  ready,
+  editing,
+  saving,
+  onPrompt,
+  onAppModel,
+  onAgentModel,
+  onSave,
+  saved,
+}: {
+  prompt: string;
+  appModelKey: string;
+  agentModelKey: string;
+  offers: LlmModelRef[];
+  ready: boolean;
+  editing: boolean;
+  saving: boolean;
+  onPrompt: (value: string) => void;
+  onAppModel: (value: string) => void;
+  onAgentModel: (value: string) => void;
+  onSave: () => void;
+  saved: boolean;
+}) {
+  const data = useMemo(
+    () =>
+      LLM_PROVIDER_IDS.flatMap((id) => {
+        const items = offers
+          .filter((item) => item.provider === id)
+          .map((item) => ({ value: modelRefKey(item), label: item.model }));
+        return items.length > 0 ? [{ group: llmProvider(id).label, items }] : [];
+      }),
+    [offers],
+  );
+  const disabled = !editing || !ready || saving;
+  const appOffered = Boolean(offeredRef(appModelKey, offers));
+  const agentOffered = Boolean(offeredRef(agentModelKey, offers));
+
+  return (
+    <Stack gap="md">
+      <Text c="dimmed" size="sm">
+        A new agent starts with this prompt and model. That choice stays on the agent. Builders use
+        the builder model. A fork keeps the instructions and the model it was copied from.
+      </Text>
+      <Select
+        label="Builder model"
+        description="Apps, tools, workflows, and agent Assist use this model."
+        data={data}
+        value={appOffered ? appModelKey : null}
+        placeholder={offers.length > 0 ? "Choose a model" : "No models are available yet"}
+        allowDeselect={false}
+        searchable={offers.length > 8}
+        disabled={disabled || offers.length === 0}
+        onChange={(value) => {
+          if (value) onAppModel(value);
+        }}
+      />
+      {appModelKey && !appOffered ? (
+        <Text size="xs" c="dimmed">
+          The saved builder model is no longer available. Choose another one to replace it.
+        </Text>
+      ) : null}
+      <Select
+        label="New-agent model"
+        description="A new agent starts on this model."
+        data={data}
+        value={agentOffered ? agentModelKey : null}
+        placeholder={offers.length > 0 ? "Choose a model" : "No models are available yet"}
+        allowDeselect={false}
+        searchable={offers.length > 8}
+        disabled={disabled || offers.length === 0}
+        onChange={(value) => {
+          if (value) onAgentModel(value);
+        }}
+      />
+      {agentModelKey && !agentOffered ? (
+        <Text size="xs" c="dimmed">
+          The saved new-agent model is no longer available. Choose another one to replace it.
+        </Text>
+      ) : null}
+      <Textarea
+        label="Default prompt"
+        description="Instructions for every new agent."
+        value={prompt}
+        onChange={(event) => onPrompt(event.currentTarget.value)}
+        disabled={disabled}
+        maxLength={MAX_AGENT_INSTRUCTIONS}
+        minRows={6}
+        autosize
+      />
+      {saved ? <Alert color="green">Saved.</Alert> : null}
+      <Button disabled={disabled} loading={saving} onClick={onSave}>
+        Save
+      </Button>
+    </Stack>
   );
 }

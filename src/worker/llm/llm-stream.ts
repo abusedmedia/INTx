@@ -288,3 +288,136 @@ function mergeText(current: string, next: string): string {
   if (next.length > current.length && next.startsWith(current)) return next;
   return current + next;
 }
+
+export type ChatToolAccum = { id: string; name: string; arguments: string };
+
+export type ChatAccum = {
+  content: string;
+  reasoning: string;
+  toolCalls: ChatToolAccum[];
+  usage?: LlmUsage;
+};
+
+/** One OpenAI chat-completions stream chunk. Tool-call fragments arrive by index. */
+export function noteChatChunk(state: ChatAccum, data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  const usage = parseLlmUsage(record.usage);
+  if (usage) state.usage = usage;
+  const choices = record.choices;
+  if (!Array.isArray(choices) || !choices[0] || typeof choices[0] !== "object") {
+    return state.reasoning.trim() || null;
+  }
+  const delta = (choices[0] as Record<string, unknown>).delta;
+  if (!delta || typeof delta !== "object") return state.reasoning.trim() || null;
+  const piece = delta as Record<string, unknown>;
+  if (typeof piece.reasoning_content === "string") state.reasoning += piece.reasoning_content;
+  if (typeof piece.content === "string") state.content += piece.content;
+  if (Array.isArray(piece.tool_calls)) {
+    for (const raw of piece.tool_calls) {
+      if (!raw || typeof raw !== "object") continue;
+      const call = raw as Record<string, unknown>;
+      const index = typeof call.index === "number" ? call.index : state.toolCalls.length;
+      const current = state.toolCalls[index] ?? { id: "", name: "", arguments: "" };
+      if (typeof call.id === "string" && call.id) current.id = call.id;
+      const fn = call.function;
+      if (fn && typeof fn === "object") {
+        const func = fn as Record<string, unknown>;
+        if (typeof func.name === "string") current.name += func.name;
+        if (typeof func.arguments === "string") current.arguments += func.arguments;
+      }
+      state.toolCalls[index] = current;
+    }
+  }
+  return state.reasoning.trim() || null;
+}
+
+export async function readChatStream(
+  stream: ReadableStream<Uint8Array>,
+  onThought?: (thought: string) => void,
+): Promise<ChatAccum> {
+  const state: ChatAccum = { content: "", reasoning: "", toolCalls: [] };
+  let last = "";
+  await readSseStream(stream, (event, data) => {
+    const error = streamErrorMessage(event, data);
+    if (error) throw new Error(error);
+    const thought = noteChatChunk(state, data);
+    if (!thought || thought === last) return;
+    last = thought;
+    onThought?.(thought);
+  });
+  return state;
+}
+
+export type GoogleToolAccum = { name: string; args: Record<string, unknown> };
+
+export type GoogleAccum = {
+  text: string;
+  thought: string;
+  toolCalls: GoogleToolAccum[];
+  usage?: LlmUsage;
+};
+
+function googleUsage(value: unknown): LlmUsage | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  return parseLlmUsage({
+    prompt_tokens: record.promptTokenCount,
+    completion_tokens: record.candidatesTokenCount,
+    total_tokens: record.totalTokenCount,
+  });
+}
+
+/** One Gemini streamGenerateContent SSE payload. Text parts are deltas. */
+export function noteGoogleChunk(state: GoogleAccum, data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  const usage = googleUsage(record.usageMetadata);
+  if (usage) state.usage = usage;
+  const candidates = record.candidates;
+  if (!Array.isArray(candidates) || !candidates[0] || typeof candidates[0] !== "object") {
+    return state.thought.trim() || null;
+  }
+  const content = (candidates[0] as Record<string, unknown>).content;
+  if (!content || typeof content !== "object") return state.thought.trim() || null;
+  const parts = (content as Record<string, unknown>).parts;
+  if (!Array.isArray(parts)) return state.thought.trim() || null;
+  for (const raw of parts) {
+    if (!raw || typeof raw !== "object") continue;
+    const part = raw as Record<string, unknown>;
+    if (typeof part.text === "string") {
+      if (part.thought === true) state.thought += part.text;
+      else state.text += part.text;
+    }
+    const call = part.functionCall;
+    if (!call || typeof call !== "object") continue;
+    const named = call as Record<string, unknown>;
+    const name = typeof named.name === "string" ? named.name : "";
+    if (!name) continue;
+    const args =
+      named.args && typeof named.args === "object" && !Array.isArray(named.args)
+        ? (named.args as Record<string, unknown>)
+        : {};
+    const last = state.toolCalls[state.toolCalls.length - 1];
+    if (last && last.name === name) last.args = args;
+    else state.toolCalls.push({ name, args });
+  }
+  return state.thought.trim() || null;
+}
+
+export async function readGoogleStream(
+  stream: ReadableStream<Uint8Array>,
+  onThought?: (thought: string) => void,
+): Promise<GoogleAccum> {
+  const state: GoogleAccum = { text: "", thought: "", toolCalls: [] };
+  let last = "";
+  await readSseStream(stream, (event, data) => {
+    const error = streamErrorMessage(event, data);
+    if (error) throw new Error(error);
+    const thought = noteGoogleChunk(state, data);
+    if (!thought || thought === last) return;
+    last = thought;
+    onThought?.(thought);
+  });
+  return state;
+}

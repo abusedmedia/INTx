@@ -23,7 +23,12 @@
       "SESSION_SECRET",
       "ADMIN_EMAILS",
       "OPENAI_API_KEY",
-      "ANTHROPIC_API_KEY"
+      "ANTHROPIC_API_KEY",
+      "GOOGLE_API_KEY",
+      "OPENROUTER_API_KEY",
+      "DEEPSEEK_API_KEY",
+      "MOONSHOT_API_KEY",
+      "XAI_API_KEY"
     ]
   },
   // One Hyperdrive binding per Postgres instance. The binding name is the

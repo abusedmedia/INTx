@@ -44,7 +44,7 @@ export async function replyAgentInstructionsAssist(
   if (message.length > MAX_MESSAGE) return { error: `Keep the message within ${MAX_MESSAGE} characters.` };
 
   const model = await resolveStoredAppModel(env);
-  if (!model.model.trim()) return { error: "Add a model in Settings." };
+  if (!model.model.trim()) return { error: "Add a model in Models." };
 
   const history = (input.history ?? []).filter(
     (row) =>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   editableSettingsPages,
+  editSettingsPagesForSettingsPut,
   normalizeGroupSettingsEditing,
   openSettingsPagesForPath,
   parseSettingsPageList,
@@ -16,7 +17,6 @@ test("every signed-in person can open profile", () => {
     "users",
     "groups",
     "agents",
-    "model",
     "cost",
     "promote",
   ]);
@@ -34,11 +34,18 @@ test("settings editing is unioned per page", () => {
 });
 
 test("group settings editing stays on open pages", () => {
-  assert.deepEqual(normalizeGroupSettingsEditing(["users", "model"], ["users", "model", "cost"]), ["users", "model"]);
+  assert.deepEqual(normalizeGroupSettingsEditing(["users", "cost"], ["users", "cost", "agents"]), ["users", "cost"]);
+  assert.equal(parseSettingsPageList(["model"]), null);
+});
+
+test("default models are an Agents settings edit", () => {
+  assert.deepEqual(editSettingsPagesForSettingsPut({ agentPrompt: "Hello" }), ["agents"]);
+  assert.deepEqual(editSettingsPagesForSettingsPut({ appModel: { provider: "openai", model: "gpt-4o" } }), ["agents"]);
+  assert.deepEqual(editSettingsPagesForSettingsPut({ agentModel: { provider: "openai", model: "gpt-4o" } }), ["agents"]);
 });
 
 test("admin settings routes map to settings pages", () => {
-  assert.deepEqual(openSettingsPagesForPath("GET", "/api/admin/settings"), ["model", "agents"]);
+  assert.deepEqual(openSettingsPagesForPath("GET", "/api/admin/settings"), ["agents"]);
   assert.deepEqual(openSettingsPagesForPath("GET", "/api/admin/groups"), ["groups"]);
   assert.deepEqual(openSettingsPagesForPath("GET", "/api/admin/tools/add_numbers"), []);
 });

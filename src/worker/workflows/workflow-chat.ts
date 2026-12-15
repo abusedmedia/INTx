@@ -45,7 +45,7 @@ export async function replyWorkflowChat(
   if ("error" in history) return history;
 
   const model = await resolveStoredAppModel(env);
-  if (!model.model.trim()) return { error: "Add a model in Settings." };
+  if (!model.model.trim()) return { error: "Add a model in Models." };
   const [catalog, test] = await Promise.all([
     workflowChatCatalog(env, userId),
     testForPrompt(env, workflowId, testValue),

@@ -12,6 +12,7 @@ import {
 import {
   editableSettingsPages,
   GRANTABLE_SETTINGS_PAGES,
+  isGrantableSettingsPageId,
   normalizeGroupSettingsEditing,
   visibleSettingsPages,
   type GrantableSettingsPageId,
@@ -339,7 +340,7 @@ export async function readGroupEditing(env: Env, groupId: string): Promise<MainS
     .map((row) => row.section)
     .filter(
       (section): section is MainSection =>
-        isMainSection(section) && section !== "activities" && section !== "models",
+        isMainSection(section) && section !== "activities",
     );
 }
 
@@ -371,13 +372,7 @@ export async function readGroupSettingsPages(env: Env, groupId: string): Promise
     .all<{ page: string }>();
   return result.results
     .map((row) => row.page)
-    .filter((page): page is GrantableSettingsPageId =>
-      page === "users" ||
-      page === "groups" ||
-      page === "agents" ||
-      page === "model" ||
-      page === "cost",
-    );
+    .filter((page): page is GrantableSettingsPageId => isGrantableSettingsPageId(page));
 }
 
 export async function readGroupSettingsEditing(env: Env, groupId: string): Promise<GrantableSettingsPageId[]> {
@@ -388,13 +383,7 @@ export async function readGroupSettingsEditing(env: Env, groupId: string): Promi
     .all<{ page: string }>();
   return result.results
     .map((row) => row.page)
-    .filter((page): page is GrantableSettingsPageId =>
-      page === "users" ||
-      page === "groups" ||
-      page === "agents" ||
-      page === "model" ||
-      page === "cost",
-    );
+    .filter((page): page is GrantableSettingsPageId => isGrantableSettingsPageId(page));
 }
 
 export async function replaceGroupSettingsPages(

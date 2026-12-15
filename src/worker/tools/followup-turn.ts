@@ -44,7 +44,7 @@ async function replyFollowup(
   if ("error" in history) return history;
   const current = (await readFollowupCode(env, key)) ?? DEFAULT_FOLLOWUP_CODE;
   const model = await resolveStoredAppModel(env);
-  if (!model.model.trim()) return { error: "Add a model in Settings." };
+  if (!model.model.trim()) return { error: "Add a model in Models." };
   const config = asksForEntityConfig(content) ? await loadToolEntityConfig(env, key) : null;
   const system = withEntityConfig(followupTurnPrompt(current), config);
 

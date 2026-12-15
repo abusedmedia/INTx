@@ -31,7 +31,7 @@ export async function replyCraftedTool(
   if ("error" in history) return history;
   const current = draftFromTool(tool);
   const model = await resolveStoredAppModel(env);
-  if (!model.model.trim()) return { error: "Add a model in Settings." };
+  if (!model.model.trim()) return { error: "Add a model in Models." };
   const config = asksForEntityConfig(content) ? await loadToolEntityConfig(env, key) : null;
   const system = withEntityConfig(craftedTurnPrompt(current, tool.secrets), config);
 

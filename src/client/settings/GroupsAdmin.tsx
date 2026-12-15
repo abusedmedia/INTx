@@ -34,7 +34,6 @@ const SETTINGS_GROUP_PAGES: { id: GrantableSettingsPageId; label: string }[] = [
   { id: "users", label: "Users" },
   { id: "groups", label: "Groups" },
   { id: "agents", label: "Agents" },
-  { id: "model", label: "Model" },
   { id: "cost", label: "Cost" },
 ];
 
@@ -275,8 +274,8 @@ export function GroupEditor({
         <Stack gap="xs">
           <Text fw={600}>Sections</Text>
           <Text size="sm" c="dimmed">
-            People in this group can open a checked section. Editing on Apps, Agents, Tools, and
-            Workflows lets them change an item there. Models and Activities are view only. Settings
+            People in this group can open a checked section. Editing on Apps, Agents, Tools,
+            Workflows, and Models lets them change an item there. Activities is view only. Settings
             stays open to every signed-in person; Profile is always there. Choose which other
             settings pages this group may open or edit below.
             Someone in more than one group can open a section, or edit it, when any of their groups

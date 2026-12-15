@@ -6,6 +6,7 @@ import { listGroups, listGroupsForUser } from "../access/groups-db.ts";
 import { listUsers, readUser } from "../access/users-db.ts";
 import { listAgentsForUser } from "../agents/agents-db.ts";
 import { listBridgeApps } from "../apps/apps-db.ts";
+import { listedModelOptions } from "../../llm-providers.ts";
 import { readLlmPublic } from "../llm/llm-config.ts";
 import { listAdminTools } from "../tools/tools.ts";
 import { listWorkflowsForOwner } from "../workflows/store.ts";
@@ -28,12 +29,7 @@ export function mountCostRoutes(app: Hono<AppEnv>): void {
       listAdminTools(c.env),
       costAlertsOpen(c.env),
     ]);
-    const models = (["cloudflare", "openai", "anthropic"] as const).flatMap((provider) =>
-      llm.allowed[provider].map((model) => ({
-        id: `${provider}:${model.id}`,
-        label: `${provider} ${model.id}`,
-      })),
-    );
+    const models = listedModelOptions(llm.allowed);
     return c.json({
       budgets,
       emails,
@@ -120,12 +116,7 @@ async function listCostFilterOptions(env: Env, userId: string, admin: boolean) {
       ? env.DB.prepare("SELECT id, name FROM workflows ORDER BY created_at").all<{ id: string; name: string }>()
       : listWorkflowsForOwner(env, userId).then((rows) => ({ results: rows.map((row) => ({ id: row.id, name: row.name })) })),
   ]);
-  const models = (["cloudflare", "openai", "anthropic"] as const).flatMap((provider) =>
-    llm.allowed[provider].map((model) => ({
-      id: `${provider}:${model.id}`,
-      label: `${provider} ${model.id}`,
-    })),
-  );
+  const models = listedModelOptions(llm.allowed);
   return {
     lockedUserId: admin ? "" : userId,
     groups: groups.map((group) => ({ id: group.id, name: group.name })),

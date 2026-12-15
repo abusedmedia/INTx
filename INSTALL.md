@@ -45,11 +45,16 @@ npx wrangler secret put ADMIN_EMAILS
 
 Generate `SESSION_SECRET` with `openssl rand -base64 32`. `ADMIN_EMAILS` is a comma-separated list of Google account emails, such as `you@example.com,other@example.com`. Those accounts can open **Settings** and change system settings. Everyone else can still use their own agent when an admin has added their email. The home page offers Google sign-in. Optional branding vars in the same `vars` block: `ACCENT_COLOR`, `LIVE_DICTATION`, `COMPANY_NAME`, and `COMPANY_LOGO`. To send mail from a Send Email bridge, configure the sender domain in Email Routing and set `EMAIL_FROM` to an address on that domain. The example config includes a `send_email` binding named `EMAIL`. On the Workers Free plan, each recipient must be a verified destination address: add the mailbox under Email Routing destination addresses and confirm the link Cloudflare sends. Workers Paid can send to any recipient. 3,000 emails a month are included, then $0.35 per 1,000. Mail to a verified destination address stays free on either plan.
 
-9. Workers AI needs no key. To turn on OpenAI or Anthropic:
+9. Workers AI needs no key. To turn on OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Moonshot, or xAI:
 
 ```bash
 npx wrangler secret put OPENAI_API_KEY
 npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler secret put GOOGLE_API_KEY
+npx wrangler secret put OPENROUTER_API_KEY
+npx wrangler secret put DEEPSEEK_API_KEY
+npx wrangler secret put MOONSHOT_API_KEY
+npx wrangler secret put XAI_API_KEY
 ```
 
 Leave a provider unset to keep it off. A PG tool names a Hyperdrive binding or a Worker secret that starts with `POSTGRES_`. An API tool names secrets that start with `HTTP_`. A code tool names secrets that start with `TOOL_`. A Browser tool needs a `browser` binding named `BROWSER` in `wrangler.jsonc`. An Artifacts tool needs an `artifacts` binding named `ARTIFACTS`. Omit it and Tools hides New Artifacts. The example config includes both. An MCP server names a secret that starts with `MCP_` when the server asks for a bearer token. When the server asks for OAuth, Connect opens that server's sign-in. The refresh token is encrypted with `SESSION_SECRET` and kept for that tool. A Dropbox tool names an app key, an app secret, and a refresh token. Each name starts with `DROPBOX_`. A Google Drive, Sheets, or Docs tool names a client id and a client secret. Each name starts with `DRIVE_`, `SHEETS_`, or `DOCS_`. Connect stores the refresh token, encrypted with `SESSION_SECRET`. Account starts as Shared. A shared account can also name an optional refresh token until someone connects. A Gmail tool names a client id and a client secret. Each name starts with `GMAIL_`. Connect stores that person's refresh token, encrypted with `SESSION_SECRET`. An MCP server can use one shared connection or one connection per person. A Trello tool names an API key and a token. Each name starts with `TRELLO_`. A HubSpot tool names an access token and a client token. Each name starts with `HUBSPOT_`. Add each of those names to `secrets.required` in `wrangler.jsonc` before you set it.

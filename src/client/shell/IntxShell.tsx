@@ -209,7 +209,7 @@ type InterfaceShellProps = {
   children: ReactNode;
 };
 
-export type SettingsNavId = "profile" | "users" | "groups" | "agents" | "model" | "cost" | "promote";
+export type SettingsNavId = "profile" | "users" | "groups" | "agents" | "cost" | "promote";
 
 type SettingsGroupItem = { id: string; name: string };
 
@@ -378,6 +378,24 @@ type ActivitiesShellProps = {
   children: ReactNode;
 };
 
+type ModelProviderItem = {
+  id: string;
+  label: string;
+  description: string;
+  ready: boolean;
+};
+
+type ModelsShellProps = {
+  section: "models";
+  user: ShellUser;
+  admin: boolean;
+  sections: AppSection[];
+  providers: ModelProviderItem[];
+  selectedProviderId: string | null;
+  onSelectProvider: (id: string) => void;
+  children: ReactNode;
+};
+
 type SectionShellProps = {
   section: "dashboard";
   user: ShellUser;
@@ -398,7 +416,7 @@ const HEADER_SECTIONS: HeaderNavItem[] = [
   { id: "apps", label: "Apps", href: "/apps", icon: IconLayout },
   { id: "workflows", label: "Workflows", href: "/workflows", icon: IconRoute },
   { id: "tools", label: "Tools", href: "/tools", icon: IconTool },
-  { id: "models", label: "Models", href: null, icon: IconCpu },
+  { id: "models", label: "Models", href: "/models", icon: IconCpu },
   { id: "activities", label: "Activities", href: "/activities", icon: IconActivity },
   { id: "settings", label: "Settings", href: "/settings", icon: IconSettings },
 ];
@@ -492,7 +510,6 @@ const SETTINGS_NAV: { id: SettingsNavId; label: string; icon: typeof IconUser }[
   { id: "users", label: "Users", icon: IconAddressBook },
   { id: "groups", label: "Groups", icon: IconUsers },
   { id: "agents", label: "Agents", icon: IconRobot },
-  { id: "model", label: "Model", icon: IconCpu },
   { id: "cost", label: "Cost", icon: IconActivity },
   { id: "promote", label: "Promote", icon: IconArrowsRightLeft },
 ];
@@ -515,6 +532,7 @@ export function IntxShell(
     | WorkflowsShellProps
     | SettingsShellProps
     | ActivitiesShellProps
+    | ModelsShellProps
     | SectionShellProps,
 ) {
   const { user, sections, section, children } = props;
@@ -526,6 +544,7 @@ export function IntxShell(
   const workflowsProps = props.section === "workflows" ? props : null;
   const settingsProps = props.section === "settings" ? props : null;
   const activitiesProps = props.section === "activities" ? props : null;
+  const modelsProps = props.section === "models" ? props : null;
 
   useEffect(() => {
     const sectionLabel =
@@ -542,6 +561,8 @@ export function IntxShell(
     } else if (activitiesProps?.selectedAgentId) {
       itemName =
         activitiesProps.agents.find((agent) => agent.id === activitiesProps.selectedAgentId)?.name ?? null;
+    } else if (modelsProps?.selectedProviderId) {
+      itemName = modelsProps.providers.find((provider) => provider.id === modelsProps.selectedProviderId)?.label ?? null;
     } else if (settingsProps) {
       if (settingsProps.selectedGroupId) {
         itemName =
@@ -551,14 +572,15 @@ export function IntxShell(
       }
     }
     document.title = pageTitle(companyName, sectionLabel, itemName);
-  }, [companyName, section, agentsProps, appsProps, toolsProps, workflowsProps, settingsProps, activitiesProps]);
+  }, [companyName, section, agentsProps, appsProps, toolsProps, workflowsProps, settingsProps, activitiesProps, modelsProps]);
   const showNav =
     agentsProps !== null ||
     appsProps !== null ||
     toolsProps !== null ||
     workflowsProps !== null ||
     settingsProps !== null ||
-    activitiesProps !== null;
+    activitiesProps !== null ||
+    modelsProps !== null;
   const displayName = user.name?.trim() || user.email;
   const isMobile = useMediaQuery(MOBILE_NAV, false, { getInitialValueInEffect: false });
   const { mobileOpened, desktopOpened, toggleNav, closeMobile } = useShellNav();
@@ -1181,6 +1203,38 @@ export function IntxShell(
                   onClick={() => {
                     closeNavIfMobile();
                     activitiesProps.onSelectAgent(agent.id);
+                  }}
+                />
+              ))}
+            </ScrollArea>
+          </NavbarBody>
+        </AppShell.Navbar>
+      ) : null}
+
+      {modelsProps ? (
+        <AppShell.Navbar className="intx-navbar" p={8}>
+          <NavbarBody sectionItems={sectionItems} section={section} account={accountLine} onNavigate={closeNavIfMobile}>
+            <ScrollArea flex={1} type="auto" offsetScrollbars>
+              {modelsProps.providers.map((provider) => (
+                <NavLink
+                  key={provider.id}
+                  className="intx-navlink"
+                  label={provider.label}
+                  description={provider.description}
+                  leftSection={<IconCpu size={18} stroke={1.5} />}
+                  rightSection={
+                    <span
+                      className={provider.ready ? "intx-nav-dot intx-nav-dot--on" : "intx-nav-dot"}
+                      title={provider.ready ? "Ready" : "API key is not set"}
+                    >
+                      <IconPointFilled size={12} aria-hidden />
+                      <span className="intx-sr">{provider.ready ? "Ready" : "API key is not set"}</span>
+                    </span>
+                  }
+                  active={provider.id === modelsProps.selectedProviderId}
+                  onClick={() => {
+                    closeNavIfMobile();
+                    modelsProps.onSelectProvider(provider.id);
                   }}
                 />
               ))}

@@ -48,7 +48,7 @@ export async function reviseApp(
   signal?: AbortSignal,
 ): Promise<RevisedPage | { error: string }> {
   const model = await resolveStoredAppModel(env);
-  if (!model.model.trim()) return { error: "Add a model in Settings." };
+  if (!model.model.trim()) return { error: "Add a model in Models." };
   const focus = await interfaceFocus(env, ownerId, appId);
   if (!focus) return { error: "App not found." };
   const catalog = promptCatalog(focus.tools, focus.agents, focus.workflows);

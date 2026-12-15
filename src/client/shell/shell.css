@@ -1236,3 +1236,18 @@
   background-color: var(--intx-main-bg, #f8f9fa);
   min-height: 100vh;
 }
+
+.intx-models-row {
+  cursor: pointer;
+  padding: 8px 10px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.intx-models-row--active,
+.intx-models-row:hover {
+  background: var(--mantine-color-gray-0);
+}
+
+.intx-models-row--active {
+  background: var(--mantine-primary-color-0);
+}

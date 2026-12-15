@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  emptyAllowed,
   findAllowedModel,
   findOffer,
+  googleGenerateUrl,
   initialAgentModel,
   isLlmModel,
   isLlmProviderId,
+  MAX_ALLOWED_MODELS,
   modelRefKey,
   normalizeAllowedModels,
   llmKeysPresent,
   offeredModels,
   parseModelRefKey,
   parseStoredAllowed,
+  providerChatCompletionsUrl,
+  providerResponsesUrl,
   resolveAgentDefaultModel,
   resolveAgentModel,
   resolveAppModel,
@@ -22,6 +27,11 @@ test("accepts the built-in providers", () => {
   assert.equal(isLlmProviderId("cloudflare"), true);
   assert.equal(isLlmProviderId("openai"), true);
   assert.equal(isLlmProviderId("anthropic"), true);
+  assert.equal(isLlmProviderId("google"), true);
+  assert.equal(isLlmProviderId("openrouter"), true);
+  assert.equal(isLlmProviderId("deepseek"), true);
+  assert.equal(isLlmProviderId("moonshot"), true);
+  assert.equal(isLlmProviderId("xai"), true);
   assert.equal(isLlmProviderId("antrophic"), false);
 });
 
@@ -33,6 +43,9 @@ test("checks model ids for each provider", () => {
   assert.equal(isLlmModel("openai", ""), false);
   assert.equal(isLlmModel("anthropic", "claude-sonnet-4-5"), true);
   assert.equal(isLlmModel("anthropic", "@cf/meta/llama"), false);
+  assert.equal(isLlmModel("openrouter", "openai/gpt-4o-mini"), true);
+  assert.equal(isLlmModel("openai", "openai/gpt-4o-mini"), false);
+  assert.equal(isLlmModel("google", "gemini-2.5-flash"), true);
 });
 
 test("normalizes an allowed model list", () => {
@@ -53,6 +66,18 @@ test("normalizes an allowed model list", () => {
     { id: "gpt-4o-mini", inputPerMillion: 0.15, outputPerMillion: 0.6, tokensPerCall: 0 },
   ]);
 
+  const atCap = normalizeAllowedModels(
+    "openai",
+    Array.from({ length: MAX_ALLOWED_MODELS }, (_, index) => `gpt-${index}`),
+  );
+  assert.equal(atCap.ok, true);
+  assert.equal(
+    normalizeAllowedModels(
+      "openai",
+      Array.from({ length: MAX_ALLOWED_MODELS + 1 }, (_, index) => `gpt-${index}`),
+    ).ok,
+    false,
+  );
   assert.equal(normalizeAllowedModels("openai", []).ok, true);
   assert.equal(normalizeAllowedModels("openai", ["gpt-4o", "gpt-4o"]).ok, false);
   assert.equal(normalizeAllowedModels("cloudflare", ["gpt-4o"]).ok, false);
@@ -107,25 +132,48 @@ test("prices usage from model rates", () => {
 });
 
 test("a provider key enables that provider only when the secret is set", () => {
-  assert.deepEqual(llmKeysPresent({ openai: " sk-test ", anthropic: "  " }), {
-    openai: true,
-    anthropic: false,
-  });
-  assert.deepEqual(llmKeysPresent({}), { openai: false, anthropic: false });
+  const keyed = llmKeysPresent({ OPENAI_API_KEY: " sk-test ", ANTHROPIC_API_KEY: "  " });
+  assert.equal(keyed.openai, true);
+  assert.equal(keyed.anthropic, false);
+  assert.equal(keyed.google, false);
+  assert.equal(keyed.openrouter, false);
+  assert.equal(keyed.cloudflare, true);
+  const empty = llmKeysPresent({});
+  assert.equal(empty.openai, false);
+  assert.equal(empty.deepseek, false);
+  assert.equal(empty.moonshot, false);
+  assert.equal(empty.xai, false);
+  assert.equal(empty.cloudflare, true);
+});
+
+test("OpenAI-compatible hosts use chat completions, and OpenAI keeps responses", () => {
+  assert.equal(providerChatCompletionsUrl("openrouter"), "https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(providerChatCompletionsUrl("deepseek"), "https://api.deepseek.com/v1/chat/completions");
+  assert.equal(providerChatCompletionsUrl("moonshot"), "https://api.moonshot.ai/v1/chat/completions");
+  assert.equal(providerChatCompletionsUrl("xai"), "https://api.x.ai/v1/chat/completions");
+  assert.equal(providerResponsesUrl("openai"), "https://api.openai.com/v1/responses");
+  assert.equal(providerResponsesUrl("openrouter"), null);
+  assert.equal(providerChatCompletionsUrl("google"), null);
+  assert.equal(
+    googleGenerateUrl("gemini-2.5-flash"),
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+  );
 });
 
 test("offers every ready provider and keeps the agent model", () => {
   const allowed = {
+    ...emptyAllowed(),
     cloudflare: [{ id: "@cf/meta/llama", inputPerMillion: null, outputPerMillion: null, tokensPerCall: 0 }],
     openai: [
       { id: "gpt-4o-mini", inputPerMillion: 0.15, outputPerMillion: 0.6, tokensPerCall: 0 },
       { id: "gpt-4o", inputPerMillion: null, outputPerMillion: null, tokensPerCall: 0 },
     ],
     anthropic: [{ id: "claude-sonnet-4-5", inputPerMillion: null, outputPerMillion: null, tokensPerCall: 0 }],
+    openrouter: [{ id: "openai/gpt-4o-mini", inputPerMillion: null, outputPerMillion: null, tokensPerCall: 0 }],
   };
   const offers = offeredModels({
     allowed,
-    keys: { openai: true, anthropic: false },
+    keys: { ...llmKeysPresent({}), openai: true, anthropic: false },
     cloudflareModel: "@cf/default",
   });
   assert.deepEqual(offers, [
@@ -194,11 +242,10 @@ test("offers every ready provider and keeps the agent model", () => {
 test("an empty Cloudflare list still offers the deployment model", () => {
   const offers = offeredModels({
     allowed: {
-      cloudflare: [],
+      ...emptyAllowed(),
       openai: [{ id: "gpt-4o", inputPerMillion: null, outputPerMillion: null, tokensPerCall: 0 }],
-      anthropic: [],
     },
-    keys: { openai: false, anthropic: true },
+    keys: { ...llmKeysPresent({}), openai: false, anthropic: true },
     cloudflareModel: "@cf/default",
   });
   assert.deepEqual(offers, [{ provider: "cloudflare", model: "@cf/default" }]);

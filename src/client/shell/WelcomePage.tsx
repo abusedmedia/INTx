@@ -1,5 +1,5 @@
 import { Box, Stack, Title } from "@mantine/core";
-import { IconActivity, IconLayout, IconRobot, IconRoute, IconSettings, IconTool } from "@tabler/icons-react";
+import { IconActivity, IconCpu, IconLayout, IconRobot, IconRoute, IconSettings, IconTool } from "@tabler/icons-react";
 import { useExtension } from "../extension";
 import { followSectionLink } from "../navigation";
 import type { AppSection } from "../sections";
@@ -16,6 +16,7 @@ const SECTION_ICON = {
   agents: IconRobot,
   tools: IconTool,
   workflows: IconRoute,
+  models: IconCpu,
   activities: IconActivity,
   settings: IconSettings,
 } as const;

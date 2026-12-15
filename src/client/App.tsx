@@ -10,6 +10,7 @@ import { readAppSections, type AppSection } from "./sections";
 import { readSettingsEditing, readSettingsPages } from "./settings/session-settings";
 import type { GrantableSettingsPageId, SettingsPageId } from "../worker/access/settings-pages";
 import { isPublicAppPath } from "../worker/apps/public-app";
+import { ModelsPage } from "./models/ModelsPage";
 import { SettingsPage } from "./settings/SettingsPage";
 import { IntxShell } from "./shell/IntxShell";
 import { WelcomePage } from "./shell/WelcomePage";
@@ -177,6 +178,7 @@ export function App() {
     path !== "/activities" &&
     path !== "/tools" &&
     path !== "/workflows" &&
+    path !== "/models" &&
     path !== "/settings" &&
     path !== "/admin";
 
@@ -226,6 +228,18 @@ export function App() {
               workerLoaders={session.workerLoaders}
               browserRun={session.browserRun}
               artifactsEnabled={session.artifactsEnabled}
+            />,
+          )
+        : null}
+      {path === "/models"
+        ? gated(
+            session,
+            "models",
+            <ModelsPage
+              user={session.user}
+              admin={session.admin}
+              sections={session.sections}
+              editing={session.editing.includes("models")}
             />,
           )
         : null}

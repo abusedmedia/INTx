@@ -7,16 +7,41 @@ import {
 
 export type { LlmAllowedModel, LlmModelRates } from "./llm-usage.ts";
 
-export const LLM_PROVIDER_IDS = ["cloudflare", "openai", "anthropic"] as const;
+export const LLM_PROVIDER_IDS = [
+  "cloudflare",
+  "openai",
+  "anthropic",
+  "google",
+  "openrouter",
+  "deepseek",
+  "moonshot",
+  "xai",
+] as const;
 
 export type LlmProviderId = (typeof LLM_PROVIDER_IDS)[number];
+
+export type LlmApiKind = "cloudflare" | "anthropic" | "openai" | "openai_compatible" | "google";
+
+export type LlmSecretName =
+  | "OPENAI_API_KEY"
+  | "ANTHROPIC_API_KEY"
+  | "GOOGLE_API_KEY"
+  | "OPENROUTER_API_KEY"
+  | "DEEPSEEK_API_KEY"
+  | "MOONSHOT_API_KEY"
+  | "XAI_API_KEY";
 
 export type LlmProviderInfo = {
   id: LlmProviderId;
   label: string;
+  apiKind: LlmApiKind;
+  secretEnv: LlmSecretName | null;
+  baseUrl: string | null;
+  modelIdPattern: RegExp;
   needsApiKey: boolean;
   exampleModel: string;
   modelHint: string;
+  docsUrl: string;
 };
 
 export type LlmModelRef = {
@@ -32,34 +57,110 @@ export type LlmAllowedModelInput = {
   tokensPerCall?: unknown;
 };
 
-export const MAX_ALLOWED_MODELS = 24;
+export const MAX_ALLOWED_MODELS = 64;
+
+const WORKERS_MODEL = /^@[A-Za-z0-9][A-Za-z0-9._/-]{0,158}$/;
+const PLAIN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,120}$/;
+const SLASH_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,160}$/;
 
 export const LLM_PROVIDERS: LlmProviderInfo[] = [
   {
     id: "cloudflare",
     label: "Cloudflare",
+    apiKind: "cloudflare",
+    secretEnv: null,
+    baseUrl: null,
+    modelIdPattern: WORKERS_MODEL,
     needsApiKey: false,
     exampleModel: "",
     modelHint: "Workers AI model id, such as @cf/meta/llama-3.3-70b-instruct-fp8-fast.",
+    docsUrl: "https://developers.cloudflare.com/workers-ai/models/",
   },
   {
     id: "openai",
     label: "OpenAI",
+    apiKind: "openai",
+    secretEnv: "OPENAI_API_KEY",
+    baseUrl: "https://api.openai.com/v1",
+    modelIdPattern: PLAIN_MODEL,
     needsApiKey: true,
     exampleModel: "gpt-4o-mini",
     modelHint: "OpenAI model id, such as gpt-4o-mini.",
+    docsUrl: "https://platform.openai.com/docs/models",
   },
   {
     id: "anthropic",
     label: "Anthropic",
+    apiKind: "anthropic",
+    secretEnv: "ANTHROPIC_API_KEY",
+    baseUrl: "https://api.anthropic.com/v1",
+    modelIdPattern: PLAIN_MODEL,
     needsApiKey: true,
     exampleModel: "claude-sonnet-4-5",
     modelHint: "Anthropic model id, such as claude-sonnet-4-5.",
+    docsUrl: "https://docs.anthropic.com/en/docs/about-claude/models",
+  },
+  {
+    id: "google",
+    label: "Google",
+    apiKind: "google",
+    secretEnv: "GOOGLE_API_KEY",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    modelIdPattern: PLAIN_MODEL,
+    needsApiKey: true,
+    exampleModel: "gemini-2.5-flash",
+    modelHint: "Gemini model id, such as gemini-2.5-flash.",
+    docsUrl: "https://ai.google.dev/gemini-api/docs/models",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    apiKind: "openai_compatible",
+    secretEnv: "OPENROUTER_API_KEY",
+    baseUrl: "https://openrouter.ai/api/v1",
+    modelIdPattern: SLASH_MODEL,
+    needsApiKey: true,
+    exampleModel: "openai/gpt-4o-mini",
+    modelHint: "OpenRouter model id, such as openai/gpt-4o-mini.",
+    docsUrl: "https://openrouter.ai/docs/guides/overview/models",
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    apiKind: "openai_compatible",
+    secretEnv: "DEEPSEEK_API_KEY",
+    baseUrl: "https://api.deepseek.com/v1",
+    modelIdPattern: PLAIN_MODEL,
+    needsApiKey: true,
+    exampleModel: "deepseek-chat",
+    modelHint: "DeepSeek model id, such as deepseek-chat.",
+    docsUrl: "https://api-docs.deepseek.com/",
+  },
+  {
+    id: "moonshot",
+    label: "Moonshot",
+    apiKind: "openai_compatible",
+    secretEnv: "MOONSHOT_API_KEY",
+    baseUrl: "https://api.moonshot.ai/v1",
+    modelIdPattern: PLAIN_MODEL,
+    needsApiKey: true,
+    exampleModel: "moonshot-v1-8k",
+    modelHint: "Moonshot model id, such as moonshot-v1-8k.",
+    docsUrl: "https://platform.moonshot.ai/docs/api/chat",
+  },
+  {
+    id: "xai",
+    label: "xAI",
+    apiKind: "openai_compatible",
+    secretEnv: "XAI_API_KEY",
+    baseUrl: "https://api.x.ai/v1",
+    modelIdPattern: PLAIN_MODEL,
+    needsApiKey: true,
+    exampleModel: "grok-3",
+    modelHint: "xAI model id, such as grok-3.",
+    docsUrl: "https://docs.x.ai/docs/models",
   },
 ];
-
-const WORKERS_MODEL = /^@[A-Za-z0-9][A-Za-z0-9._/-]{0,158}$/;
-const VENDOR_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,120}$/;
 
 export function isLlmProviderId(value: string): value is LlmProviderId {
   return (LLM_PROVIDER_IDS as readonly string[]).includes(value);
@@ -71,32 +172,64 @@ export function llmProvider(id: LlmProviderId): LlmProviderInfo {
   return found;
 }
 
-export function llmProviderSecret(provider: LlmProviderId): "OPENAI_API_KEY" | "ANTHROPIC_API_KEY" | null {
-  if (provider === "openai") return "OPENAI_API_KEY";
-  if (provider === "anthropic") return "ANTHROPIC_API_KEY";
-  return null;
+export function llmProviderSecret(provider: LlmProviderId): LlmSecretName | null {
+  return llmProvider(provider).secretEnv;
 }
 
-/** A keyed provider is on only when its Worker secret is non-empty. */
-export function llmKeysPresent(values: { openai?: string; anthropic?: string }): {
-  openai: boolean;
-  anthropic: boolean;
-} {
-  return {
-    openai: Boolean(values.openai?.trim()),
-    anthropic: Boolean(values.anthropic?.trim()),
-  };
+export function emptyAllowed(): Record<LlmProviderId, LlmAllowedModel[]> {
+  const allowed = {} as Record<LlmProviderId, LlmAllowedModel[]>;
+  for (const id of LLM_PROVIDER_IDS) allowed[id] = [];
+  return allowed;
+}
+
+/** A keyed provider is on only when its Worker secret is non-empty. Cloudflare is always on. */
+export function llmKeysPresent(
+  values: Partial<Record<LlmSecretName, string | undefined>>,
+): Record<LlmProviderId, boolean> {
+  const keys = {} as Record<LlmProviderId, boolean>;
+  for (const provider of LLM_PROVIDERS) {
+    keys[provider.id] = provider.secretEnv ? Boolean(values[provider.secretEnv]?.trim()) : true;
+  }
+  return keys;
+}
+
+export function providerSecretValue(
+  env: Partial<Record<LlmSecretName, string | undefined>>,
+  provider: LlmProviderId,
+): string | null {
+  const name = llmProviderSecret(provider);
+  if (!name) return null;
+  const raw = env[name];
+  const value = typeof raw === "string" ? raw.trim() : "";
+  return value || null;
+}
+
+export function providerChatCompletionsUrl(id: LlmProviderId): string | null {
+  const provider = llmProvider(id);
+  if ((provider.apiKind !== "openai" && provider.apiKind !== "openai_compatible") || !provider.baseUrl) {
+    return null;
+  }
+  return `${provider.baseUrl}/chat/completions`;
+}
+
+/** Responses API is OpenAI's own host. Compatible providers use chat completions. */
+export function providerResponsesUrl(id: LlmProviderId): string | null {
+  const provider = llmProvider(id);
+  if (provider.apiKind !== "openai" || !provider.baseUrl) return null;
+  return `${provider.baseUrl}/responses`;
+}
+
+export function googleGenerateUrl(model: string): string {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
 }
 
 export function isLlmModel(provider: LlmProviderId, model: string): boolean {
   if (provider === "cloudflare") return model.length === 0 || WORKERS_MODEL.test(model);
-  return VENDOR_MODEL.test(model);
+  return llmProvider(provider).modelIdPattern.test(model);
 }
 
 function modelIdError(provider: LlmProviderId): string {
-  return provider === "cloudflare"
-    ? "Use a Workers AI model id, such as @cf/meta/llama-3.3-70b-instruct-fp8-fast."
-    : "Use a model id for this provider.";
+  return llmProvider(provider).modelHint.replace(/\.$/, "") + ".";
 }
 
 function parseAllowedEntry(item: unknown): LlmAllowedModel | null {
@@ -127,6 +260,7 @@ export function normalizeAllowedModels(
   if (models.length > MAX_ALLOWED_MODELS) {
     return { ok: false, error: `Add at most ${MAX_ALLOWED_MODELS} models.` };
   }
+  const pattern = llmProvider(provider).modelIdPattern;
   const cleaned: LlmAllowedModel[] = [];
   for (const raw of models) {
     const id =
@@ -134,8 +268,7 @@ export function normalizeAllowedModels(
         ? raw.trim()
         : (typeof raw.id === "string" ? raw.id : typeof raw.model === "string" ? raw.model : "").trim();
     if (!id) return { ok: false, error: "Name each model." };
-    const valid = provider === "cloudflare" ? WORKERS_MODEL.test(id) : VENDOR_MODEL.test(id);
-    if (!valid) return { ok: false, error: modelIdError(provider) };
+    if (!pattern.test(id)) return { ok: false, error: modelIdError(provider) };
     if (cleaned.some((item) => item.id === id)) return { ok: false, error: "Each model can appear once." };
     const input = normalizePerMillion(typeof raw === "string" ? null : raw.inputPerMillion);
     if (!input.ok) return input;
@@ -193,6 +326,17 @@ export function ratesForModel(model: LlmAllowedModel | null): LlmModelRates {
   };
 }
 
+export function listedModelOptions(
+  allowed: Record<LlmProviderId, readonly LlmAllowedModel[]>,
+): { id: string; label: string }[] {
+  return LLM_PROVIDER_IDS.flatMap((provider) =>
+    allowed[provider].map((model) => ({
+      id: `${provider}:${model.id}`,
+      label: `${provider} ${model.id}`,
+    })),
+  );
+}
+
 const MODEL_REF_SEP = "\t";
 
 export function modelRefKey(ref: LlmModelRef): string {
@@ -210,23 +354,24 @@ export function parseModelRefKey(value: string): LlmModelRef | null {
 
 export function offeredModels(input: {
   allowed: Record<LlmProviderId, readonly LlmAllowedModel[]>;
-  keys: { openai: boolean; anthropic: boolean };
+  keys: Record<LlmProviderId, boolean>;
   cloudflareModel: string;
 }): LlmModelRef[] {
   const offers: LlmModelRef[] = [];
-  const cloudflare =
-    input.allowed.cloudflare.length > 0
-      ? allowedModelIds(input.allowed.cloudflare)
-      : input.cloudflareModel.trim()
-        ? [input.cloudflareModel.trim()]
-        : [];
-  for (const model of cloudflare) offers.push({ provider: "cloudflare", model });
-  if (input.keys.openai) {
-    for (const model of allowedModelIds(input.allowed.openai)) offers.push({ provider: "openai", model });
-  }
-  if (input.keys.anthropic) {
-    for (const model of allowedModelIds(input.allowed.anthropic)) {
-      offers.push({ provider: "anthropic", model });
+  for (const provider of LLM_PROVIDERS) {
+    if (provider.id === "cloudflare") {
+      const models =
+        input.allowed.cloudflare.length > 0
+          ? allowedModelIds(input.allowed.cloudflare)
+          : input.cloudflareModel.trim()
+            ? [input.cloudflareModel.trim()]
+            : [];
+      for (const model of models) offers.push({ provider: "cloudflare", model });
+      continue;
+    }
+    if (!input.keys[provider.id]) continue;
+    for (const model of allowedModelIds(input.allowed[provider.id])) {
+      offers.push({ provider: provider.id, model });
     }
   }
   return offers;

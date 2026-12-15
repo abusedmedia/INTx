@@ -11,8 +11,8 @@ import {
 
 test("an admin can open every section", () => {
   assert.deepEqual(visibleSections(true, []), [
-    "apps",
     "agents",
+    "apps",
     "workflows",
     "tools",
     "models",
@@ -20,8 +20,8 @@ test("an admin can open every section", () => {
     "settings",
   ]);
   assert.deepEqual(visibleSections(true, ["agents"]), [
-    "apps",
     "agents",
+    "apps",
     "workflows",
     "tools",
     "models",
@@ -45,8 +45,8 @@ test("a group member can open the union of checked sections", () => {
 
 test("editing follows each section a person belongs to", () => {
   assert.deepEqual(editableSections(true, []), [
-    "apps",
     "agents",
+    "apps",
     "workflows",
     "tools",
     "models",
@@ -64,19 +64,14 @@ test("editing follows each section a person belongs to", () => {
     ["agents", "tools"],
   );
   assert.deepEqual(editableSections(false, [{ section: "apps", editing: false }]), []);
-  assert.deepEqual(
-    editableSections(false, [
-      { section: "activities", editing: true },
-      { section: "models", editing: true },
-    ]),
-    [],
-  );
+  assert.deepEqual(editableSections(false, [{ section: "activities", editing: true }]), []);
+  assert.deepEqual(editableSections(false, [{ section: "models", editing: true }]), ["models"]);
 });
 
-test("group editing skips Models and Activities", () => {
+test("group editing skips Activities and keeps Models", () => {
   assert.deepEqual(normalizeGroupEditing(["apps", "activities"], ["apps", "activities"]), ["apps"]);
   assert.deepEqual(normalizeGroupEditing(["activities"], ["activities"]), []);
-  assert.deepEqual(normalizeGroupEditing(["models"], ["models"]), []);
+  assert.deepEqual(normalizeGroupEditing(["models", "activities"], ["models", "activities"]), ["models"]);
 });
 
 test("editing is the change to an item in one section", () => {
@@ -131,6 +126,8 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("POST", "/api/workflows/abc/jobs"), null);
   assert.equal(editSection("POST", "/api/workflows/abc/jobs/job-1/stop"), null);
   assert.equal(editSection("POST", "/api/workflows/abc/steps/test"), null);
+  assert.equal(editSection("GET", "/api/models"), null);
+  assert.equal(editSection("PUT", "/api/models"), "models");
   assert.equal(editSection("GET", "/api/activities"), null);
   assert.equal(editSection("DELETE", "/api/activities/abc"), null);
   assert.equal(editSection("PUT", "/api/admin/settings"), "settings");
@@ -169,6 +166,8 @@ test("a request maps to the section it opens", () => {
   assert.equal(sectionForPath("GET", "/api/admin/tools/add_numbers/mcp"), "tools");
   assert.equal(sectionForPath("DELETE", "/api/admin/tools/add_numbers"), "tools");
   assert.equal(sectionForPath("GET", "/api/skills"), null);
+  assert.equal(sectionForPath("GET", "/api/models"), "models");
+  assert.equal(sectionForPath("PUT", "/api/models"), "models");
   assert.equal(sectionForPath("GET", "/api/activities"), "activities");
   assert.equal(sectionForPath("GET", "/api/activities/abc"), "activities");
   assert.equal(sectionForPath("GET", "/api/admin/groups"), "settings");

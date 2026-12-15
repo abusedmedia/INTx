@@ -1,10 +1,22 @@
-import { llmProviderSecret } from "../../llm-providers";
+import {
+  googleGenerateUrl,
+  llmProvider,
+  providerChatCompletionsUrl,
+  providerResponsesUrl,
+} from "../../llm-providers";
 import { parseLlmUsage, type LlmUsage } from "../../llm-usage.ts";
 import type { ResponseSchema } from "../../response-model.ts";
 import { withCurrentDateTime } from "../chat/system-datetime.ts";
 import { readLlmRuntime, type LlmRuntimeConfig } from "./llm-config";
 import { readAnthropicContent, readResponsesOutput, splitPartialThink } from "./llm-reasoning";
-import { readAnthropicBlocks, readCloudflareStream, readResponsesStream, streamSource } from "./llm-stream";
+import {
+  readAnthropicBlocks,
+  readChatStream,
+  readCloudflareStream,
+  readGoogleStream,
+  readResponsesStream,
+  streamSource,
+} from "./llm-stream";
 import { extractToolCalls, type ToolCall } from "../tools/tool-calls";
 import { assertModelSpend, recordModelSpend, type SpendContext } from "../cost/spend.ts";
 
@@ -67,16 +79,23 @@ export async function completeLlm(
   if (options?.spend) {
     await assertModelSpend(env, { ...options.spend, provider: config.provider, model: config.model });
   }
-  if (config.provider !== "cloudflare" && !config.apiKey) {
-    const secret = llmProviderSecret(config.provider);
+  const provider = llmProvider(config.provider);
+  if (provider.apiKind !== "cloudflare" && !config.apiKey) {
+    const secret = provider.secretEnv;
     throw new Error(secret ? `Set ${secret} on this Worker.` : "This provider is not available.");
   }
   const run = (responseSchema?: ResponseSchema) => {
-    if (config.provider === "openai") {
+    if (provider.apiKind === "openai") {
       return completeOpenAi(config, datedMessages, tools, maxTokens, responseSchema, onUpdate, signal);
     }
-    if (config.provider === "anthropic") {
+    if (provider.apiKind === "openai_compatible") {
+      return completeOpenAiChat(config, datedMessages, tools, maxTokens, responseSchema, signal, Boolean(onUpdate), onUpdate);
+    }
+    if (provider.apiKind === "anthropic") {
       return completeAnthropic(config, datedMessages, tools, true, maxTokens, responseSchema, onUpdate, signal);
+    }
+    if (provider.apiKind === "google") {
+      return completeGoogle(config, datedMessages, tools, true, maxTokens, responseSchema, onUpdate, signal);
     }
     return completeCloudflare(env, config.model, datedMessages, tools, maxTokens, responseSchema, onUpdate, signal);
   };
@@ -262,7 +281,9 @@ async function requestOpenAiResponses(
   onUpdate?: (update: LlmUpdate) => void,
   signal?: AbortSignal,
 ): Promise<LlmCompletion> {
-  const response = await fetch("https://api.openai.com/v1/responses", {
+  const url = providerResponsesUrl(config.provider);
+  if (!url) throw new ResponsesUnsupported("This provider does not offer the Responses API.");
+  const response = await fetch(url, {
     method: "POST",
     signal,
     headers: {
@@ -300,8 +321,9 @@ async function requestOpenAiResponses(
         : {}),
     }),
   });
-  if (response.status === 400) throw new ResponsesUnsupported(await providerError(response, "OpenAI"));
-  if (!response.ok) throw new Error(await providerError(response, "OpenAI"));
+  const label = llmProvider(config.provider).label;
+  if (response.status === 400) throw new ResponsesUnsupported(await providerError(response, label));
+  if (!response.ok) throw new Error(await providerError(response, label));
   let usage: LlmUsage | undefined;
   let output: unknown;
   let outputText: unknown;
@@ -350,8 +372,13 @@ async function completeOpenAiChat(
   maxTokens = MAX_TOKENS,
   schema?: ResponseSchema,
   signal?: AbortSignal,
+  stream = false,
+  onUpdate?: (update: LlmUpdate) => void,
 ): Promise<LlmCompletion> {
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+  const url = providerChatCompletionsUrl(config.provider);
+  if (!url) throw new Error("This provider is not available.");
+  const label = llmProvider(config.provider).label;
+  const response = await fetch(url, {
     method: "POST",
     signal,
     headers: {
@@ -382,9 +409,29 @@ async function completeOpenAiChat(
           }
         : {}),
       max_tokens: maxTokens,
+      ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
     }),
   });
-  if (!response.ok) throw new Error(await providerError(response, "OpenAI"));
+  if (!response.ok) throw new Error(await providerError(response, label));
+  if (stream) {
+    if (!response.body) throw new Error(`${label} returned an empty stream.`);
+    const streamed = await readChatStream(response.body, (thought) => onUpdate?.({ thought }));
+    const toolCalls: LlmToolCall[] = [];
+    for (const call of streamed.toolCalls) {
+      if (!call.name) continue;
+      toolCalls.push({
+        id: call.id || crypto.randomUUID(),
+        name: call.name,
+        arguments: parseArgs(call.arguments),
+      });
+    }
+    return {
+      text: streamed.content.trim(),
+      thought: streamed.reasoning.trim(),
+      toolCalls,
+      ...(streamed.usage ? { usage: streamed.usage } : {}),
+    };
+  }
   const body = (await response.json()) as {
     choices?: Array<{
       message?: {
@@ -591,6 +638,108 @@ function toAnthropicMessages(messages: LlmTurnMessage[]): Array<Record<string, u
     out.push({ role: message.role, content: message.content });
   }
   return out;
+}
+
+async function completeGoogle(
+  config: LlmRuntimeConfig,
+  messages: LlmTurnMessage[],
+  tools: LlmTool[],
+  thinking = true,
+  maxTokens = MAX_TOKENS,
+  schema?: ResponseSchema,
+  onUpdate?: (update: LlmUpdate) => void,
+  signal?: AbortSignal,
+): Promise<LlmCompletion> {
+  const system = messages
+    .filter((message) => message.role === "system")
+    .map((message) => message.content)
+    .join("\n\n");
+  const response = await fetch(googleGenerateUrl(config.model), {
+    method: "POST",
+    signal,
+    headers: {
+      "x-goog-api-key": config.apiKey ?? "",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      contents: toGoogleContents(messages.filter((message) => message.role !== "system")),
+      ...(tools.length > 0
+        ? {
+            tools: [
+              {
+                functionDeclarations: tools.map((tool) => ({
+                  name: tool.name,
+                  description: tool.description,
+                  parameters: tool.parameters,
+                })),
+              },
+            ],
+          }
+        : {}),
+      generationConfig: {
+        maxOutputTokens: maxTokens,
+        ...(thinking ? { thinkingConfig: { includeThoughts: true } } : {}),
+        ...(schema ? { responseMimeType: "application/json", responseJsonSchema: schema } : {}),
+      },
+    }),
+  });
+  if (response.status === 400 && (thinking || schema)) {
+    await response.arrayBuffer();
+    if (thinking) {
+      return completeGoogle(config, messages, tools, false, maxTokens, schema, onUpdate, signal);
+    }
+    return completeGoogle(config, messages, tools, false, maxTokens, undefined, onUpdate, signal);
+  }
+  if (!response.ok) throw new Error(await providerError(response, "Google"));
+  if (!response.body) throw new Error("Google returned an empty stream.");
+  const streamed = await readGoogleStream(response.body, (thought) => onUpdate?.({ thought }));
+  return {
+    text: streamed.text.trim(),
+    thought: streamed.thought.trim(),
+    toolCalls: streamed.toolCalls.map((call) => ({
+      id: crypto.randomUUID(),
+      name: call.name,
+      arguments: call.args,
+    })),
+    ...(streamed.usage ? { usage: streamed.usage } : {}),
+  };
+}
+
+function toGoogleContents(messages: LlmTurnMessage[]): Array<Record<string, unknown>> {
+  const contents: Array<Record<string, unknown>> = [];
+  for (const message of messages) {
+    if (message.role === "tool") {
+      const part = {
+        functionResponse: {
+          name: message.name,
+          response: { result: message.content },
+        },
+      };
+      const previous = contents[contents.length - 1];
+      if (previous?.role === "user" && Array.isArray(previous.parts)) {
+        (previous.parts as unknown[]).push(part);
+      } else {
+        contents.push({ role: "user", parts: [part] });
+      }
+      continue;
+    }
+    if ("toolCalls" in message && message.toolCalls.length > 0) {
+      const parts: unknown[] = [];
+      if (message.content) parts.push({ text: message.content });
+      for (const call of message.toolCalls) {
+        parts.push({ functionCall: { name: call.name, args: call.arguments } });
+      }
+      contents.push({ role: "model", parts });
+      continue;
+    }
+    if (message.role === "system") continue;
+    contents.push({
+      role: message.role === "assistant" ? "model" : "user",
+      parts: [{ text: message.content }],
+    });
+  }
+  return contents;
 }
 
 function withIds(calls: ToolCall[]): LlmToolCall[] {
