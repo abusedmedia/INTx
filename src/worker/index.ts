@@ -138,6 +138,7 @@ import {
 import { isToolKey } from "../tools/select.ts";
 import { mountMcpRoutes } from "./mcp/mcp";
 import { mountGmailOauth } from "./tools/gmail-oauth";
+import { mountGoogleToolOauth } from "./tools/google-tool-oauth";
 import { beginMcpOauth, disconnectMcpOauth, mountMcpClientOauth } from "./tools/mcp-client-oauth";
 import { readConnection, startConnection, stopConnection } from "./tools/tool-connection";
 import { bearerToken, isTriggerInput, MAX_TRIGGER_INPUT, tokenHashMatches } from "./triggers/triggers";
@@ -146,6 +147,7 @@ const app = new Hono<AppEnv>();
 mountMcpRoutes(app);
 mountMcpClientOauth(app);
 mountGmailOauth(app);
+mountGoogleToolOauth(app);
 
 app.get("/auth/login", (c) => startGoogleLogin(c));
 app.get("/auth/callback", (c) => handleGoogleCallback(c));

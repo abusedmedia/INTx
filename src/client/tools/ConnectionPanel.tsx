@@ -6,6 +6,7 @@ import { api, messageOf } from "../api";
 type Status = {
   mode: "shared" | "personal";
   connected: boolean;
+  usingSecret?: boolean;
   canConnect: boolean;
   name: string;
 };
@@ -63,10 +64,11 @@ export function ConnectionPanel({ toolKey }: { toolKey: string }) {
   }
 
   const mode = status?.mode === "shared" ? "Shared account." : "Personal account.";
+  const state = status?.connected ? "Connected." : status?.usingSecret ? "Using the Worker secret." : "Not connected.";
   return (
     <Stack gap="xs">
       <Text size="sm" c="dimmed">
-        {status ? `${mode} ${status.connected ? "Connected." : "Not connected."}` : "Checking the connection."}
+        {status ? `${mode} ${state}` : "Checking the connection."}
       </Text>
       <Group gap="xs">
         {status && !status.connected ? (

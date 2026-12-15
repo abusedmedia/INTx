@@ -35,9 +35,17 @@ const tool: ToolPlugin = {
   key: "docs",
   name: "Google Docs",
   description:
-    "Uses this Google Docs account when the person asks to list tabs or read or change the text of a document. Pass documentId from the Docs URL or Drive. Pass tab for a tab. read returns that tab's text; omit tab to read the first tab. Write and append stay off until Write is on in Settings.",
+    "Uses the connected Google Docs account when the person asks to list tabs or read or change the text of a document. Pass documentId from the Docs URL or Drive. Pass tab for a tab. read returns that tab's text; omit tab to read the first tab. Write and append stay off until Write is on in Settings. Connect again after turning Write on. A personal account is that person's Docs. A shared account is the account connected for everyone. Returns short JSON. When the account is not connected, the result asks for a connection.",
   parameters: baseParameters,
   settings: [
+    {
+      type: "choice",
+      key: "account",
+      label: "Account",
+      description:
+        "Shared uses one Google account. Someone who can edit Tools connects it. Until then, a named refresh token on the Worker is used. Personal lets each person connect their own account. Personal does not use that Worker secret.",
+      choices: ["shared", "personal"],
+    },
     {
       type: "secret",
       key: "clientId",
@@ -59,24 +67,26 @@ const tool: ToolPlugin = {
       key: "refreshToken",
       label: "Refresh token",
       description:
-        "Name of a Worker secret that holds the refresh token from an offline Google authorization. It starts with DOCS_. Read-only needs documents.readonly. Write needs documents. The value stays on the Worker.",
+        "Optional. Name of a Worker secret that holds a refresh token for a shared account until someone connects. It starts with DOCS_. Read-only needs documents.readonly. Write needs documents. Leave it empty to use Connect only. Personal accounts ignore it.",
       prefix: DOCS_PREFIX,
-      default: "DOCS_REFRESH_TOKEN",
+      optional: true,
     },
     {
       type: "choice",
       key: "write",
       label: "Write",
       description:
-        "Off keeps list_tabs and read only. On adds write and append. The refresh token needs https://www.googleapis.com/auth/documents when Write is on.",
+        "Off keeps list_tabs and read only. On adds write and append. Connect again after turning this on so Google grants https://www.googleapis.com/auth/documents.",
       choices: ["off", "on"],
     },
   ],
   acceptSettings(values, mode) {
+    const account = values.account === "personal" ? "personal" : values.account === "shared" ? "shared" : "";
+    if (!account) return { error: "Choose Account personal or shared." };
     const write = typeof values.write === "string" ? values.write : "";
     if (write !== "off" && write !== "on") return { error: "Choose Write off or on." };
     if (mode === "enable" && !write) return { error: "Choose Write off or on." };
-    return { values: { ...values, write } };
+    return { values: { ...values, account, write } };
   },
   parametersFor(values) {
     const write = docsWriteEnabled(values);
@@ -112,17 +122,49 @@ return fetch("https://docs.googleapis.com/v1/documents/" + documentId + ":batchU
   },
 };
 
-function resolveDocsSecrets(
+type OptionalSecret = { token: string } | { empty: true } | { error: string };
+
+export function resolveDocsClient(
   env: unknown,
   values: Record<string, ToolSettingValue> | undefined,
-): DocsSecrets | { error: string } {
+): { clientId: string; clientSecret: string } | { error: string } {
   const clientId = secretValue(env, values, "clientId", "Client id");
   if (typeof clientId !== "string") return clientId;
   const clientSecret = secretValue(env, values, "clientSecret", "Client secret");
   if (typeof clientSecret !== "string") return clientSecret;
-  const refreshToken = secretValue(env, values, "refreshToken", "Refresh token");
-  if (typeof refreshToken !== "string") return refreshToken;
-  return { clientId, clientSecret, refreshToken };
+  return { clientId, clientSecret };
+}
+
+export function readDocsRefreshSecret(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+): OptionalSecret {
+  return optionalSecret(env, values, "refreshToken");
+}
+
+function resolveDocsSecrets(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+): DocsSecrets | { error: string } {
+  const client = resolveDocsClient(env, values);
+  if ("error" in client) return client;
+  const refresh = readDocsRefreshSecret(env, values);
+  if ("empty" in refresh) return { error: "Name the refresh token." };
+  if ("error" in refresh) return refresh;
+  return { ...client, refreshToken: refresh.token };
+}
+
+function optionalSecret(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+  key: string,
+): OptionalSecret {
+  const raw = values?.[key];
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!name) return { empty: true };
+  const value = prefixedBinding(env as object, name, DOCS_PREFIX);
+  if (typeof value !== "string" || !value.trim()) return { error: `${name} is not set on the Worker.` };
+  return { token: value.trim() };
 }
 
 function secretValue(

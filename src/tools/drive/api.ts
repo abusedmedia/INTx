@@ -86,6 +86,16 @@ export function clearDriveTokens(): void {
   tokenCache.clear();
 }
 
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
+
+export function driveScopes(): string {
+  return DRIVE_SCOPE;
+}
+
+export function driveGrantCovers(scope: string): boolean {
+  return scope.split(/\s+/).includes(DRIVE_SCOPE);
+}
+
 export async function runDrive(
   args: Record<string, unknown>,
   secrets: DriveSecrets,

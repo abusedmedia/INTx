@@ -30,12 +30,13 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-test("a new Google Sheets tool names the secrets and starts Write off", () => {
+test("a new Google Sheets tool names the client secrets and starts shared with Write off", () => {
   const values = defaultSettingValues(tool.settings ?? []);
   assert.deepEqual(values, {
+    account: "shared",
     clientId: "SHEETS_CLIENT_ID",
     clientSecret: "SHEETS_CLIENT_SECRET",
-    refreshToken: "SHEETS_REFRESH_TOKEN",
+    refreshToken: "",
     write: "off",
   });
   assert.equal(sheetsWriteEnabled(values), false);

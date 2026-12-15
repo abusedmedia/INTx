@@ -1,5 +1,7 @@
 # Gmail secrets
 
+Shared Google Connect setup: [../GOOGLE-OAUTH.md](../GOOGLE-OAUTH.md).
+
 A Gmail tool names two Worker secrets. A new tool uses these names:
 
 - `GMAIL_CLIENT_ID` holds the OAuth client id.

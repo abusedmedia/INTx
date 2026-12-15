@@ -40,6 +40,20 @@ export function sheetsWriteEnabled(values: { write?: unknown } | undefined): boo
   return values?.write === "on";
 }
 
+export const SHEETS_READ_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
+export const SHEETS_WRITE_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+
+export function sheetsScopes(write: boolean): string {
+  return write ? SHEETS_WRITE_SCOPE : SHEETS_READ_SCOPE;
+}
+
+/** The write scope covers reads. The read-only scope does not cover writes. */
+export function sheetsGrantCovers(scope: string, write: boolean): boolean {
+  const tokens = new Set(scope.split(/\s+/).filter(Boolean));
+  if (tokens.has(SHEETS_WRITE_SCOPE)) return true;
+  return !write && tokens.has(SHEETS_READ_SCOPE);
+}
+
 export async function runSheets(
   args: Record<string, unknown>,
   secrets: SheetsSecrets,

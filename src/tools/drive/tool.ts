@@ -8,7 +8,7 @@ const tool: ToolPlugin = {
   key: "drive",
   name: "Google Drive",
   description:
-    "Uses this Google Drive account when the person asks to list, find, read, upload, or change a file or folder. Pass operation and the fields that operation needs. An empty folderId lists My Drive. Pass fileId from an earlier result. When that result includes resourceKey, pass the same resourceKey on get, download, update, or delete. delete moves the file to the trash. download exports a Google Doc, Sheet, or Slide as text. Returns a short JSON result.",
+    "Uses the connected Google Drive account when the person asks to list, find, read, upload, or change a file or folder. Pass operation and the fields that operation needs. An empty folderId lists My Drive. Pass fileId from an earlier result. When that result includes resourceKey, pass the same resourceKey on get, download, update, or delete. delete moves the file to the trash. download exports a Google Doc, Sheet, or Slide as text. A personal account is that person's Drive. A shared account is the Drive connected for everyone. Returns short JSON. When the account is not connected, the result asks for a connection.",
   parameters: {
     type: "object",
     properties: {
@@ -53,6 +53,14 @@ const tool: ToolPlugin = {
   },
   settings: [
     {
+      type: "choice",
+      key: "account",
+      label: "Account",
+      description:
+        "Shared uses one Google Drive. Someone who can edit Tools connects it. Until then, a named refresh token on the Worker is used. Personal lets each person connect their own Drive. Personal does not use that Worker secret.",
+      choices: ["shared", "personal"],
+    },
+    {
       type: "secret",
       key: "clientId",
       label: "Client id",
@@ -73,11 +81,16 @@ const tool: ToolPlugin = {
       key: "refreshToken",
       label: "Refresh token",
       description:
-        "Name of a Worker secret that holds the refresh token from an offline Google authorization. It starts with DRIVE_. The authorization needs https://www.googleapis.com/auth/drive. The value stays on the Worker.",
+        "Optional. Name of a Worker secret that holds a refresh token for a shared account until someone connects. It starts with DRIVE_. The authorization needs https://www.googleapis.com/auth/drive. Leave it empty to use Connect only. Personal accounts ignore it.",
       prefix: DRIVE_PREFIX,
-      default: "DRIVE_REFRESH_TOKEN",
+      optional: true,
     },
   ],
+  acceptSettings(values) {
+    const account = values.account === "personal" ? "personal" : values.account === "shared" ? "shared" : "";
+    if (!account) return { error: "Choose Account personal or shared." };
+    return { values: { ...values, account } };
+  },
   code: `const accessToken = await refreshAccessToken(clientId, clientSecret, refreshToken);
 if (operation === "upload") {
   return fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
@@ -101,17 +114,49 @@ return fetch("https://www.googleapis.com/drive/v3/files", {
   },
 };
 
-function resolveDriveSecrets(
+export type OptionalSecret = { token: string } | { empty: true } | { error: string };
+
+export function resolveDriveClient(
   env: unknown,
   values: Record<string, ToolSettingValue> | undefined,
-): DriveSecrets | { error: string } {
+): { clientId: string; clientSecret: string } | { error: string } {
   const clientId = secretValue(env, values, "clientId", "Client id");
   if (typeof clientId !== "string") return clientId;
   const clientSecret = secretValue(env, values, "clientSecret", "Client secret");
   if (typeof clientSecret !== "string") return clientSecret;
-  const refreshToken = secretValue(env, values, "refreshToken", "Refresh token");
-  if (typeof refreshToken !== "string") return refreshToken;
-  return { clientId, clientSecret, refreshToken };
+  return { clientId, clientSecret };
+}
+
+export function readDriveRefreshSecret(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+): OptionalSecret {
+  return optionalSecret(env, values, "refreshToken");
+}
+
+function resolveDriveSecrets(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+): DriveSecrets | { error: string } {
+  const client = resolveDriveClient(env, values);
+  if ("error" in client) return client;
+  const refresh = readDriveRefreshSecret(env, values);
+  if ("empty" in refresh) return { error: "Name the refresh token." };
+  if ("error" in refresh) return refresh;
+  return { ...client, refreshToken: refresh.token };
+}
+
+function optionalSecret(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+  key: string,
+): OptionalSecret {
+  const raw = values?.[key];
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!name) return { empty: true };
+  const value = prefixedBinding(env as object, name, DRIVE_PREFIX);
+  if (typeof value !== "string" || !value.trim()) return { error: `${name} is not set on the Worker.` };
+  return { token: value.trim() };
 }
 
 function secretValue(

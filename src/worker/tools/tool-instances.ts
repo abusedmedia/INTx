@@ -21,6 +21,7 @@ import {
 import type { ToolCallContext, ToolPlugin, ToolSetting, ToolSettingValue } from "../../tools/types.ts";
 import { runBridgeTool } from "./bridge-run.ts";
 import { runGmailTool } from "./gmail-oauth.ts";
+import { runDocsTool, runDriveTool, runSheetsTool } from "./google-file-run.ts";
 import { listCraftedTools } from "./crafted-db.ts";
 import { generateToolId, normalizeCraftedDescription, normalizeCraftedName } from "./crafted-source.ts";
 import {
@@ -54,6 +55,9 @@ export function instanceAsPlugin(template: ToolPlugin, row: ToolInstanceRecord, 
     run(args, env, _settings, context?: ToolCallContext) {
       if (template.key === BRIDGE_PLUGIN_KEY) return runBridgeTool(env, values, args, context);
       if (template.key === "gmail") return runGmailTool(env, row.key, row.name, values, args, context);
+      if (template.key === "drive") return runDriveTool(env, row.key, row.name, values, args, context);
+      if (template.key === "sheets") return runSheetsTool(env, row.key, row.name, values, args, context);
+      if (template.key === "docs") return runDocsTool(env, row.key, row.name, values, args, context);
       return template.run(args, env, values, context);
     },
   };

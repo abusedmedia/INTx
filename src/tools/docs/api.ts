@@ -40,6 +40,20 @@ export function docsWriteEnabled(values: { write?: unknown } | undefined): boole
   return values?.write === "on";
 }
 
+export const DOCS_READ_SCOPE = "https://www.googleapis.com/auth/documents.readonly";
+export const DOCS_WRITE_SCOPE = "https://www.googleapis.com/auth/documents";
+
+export function docsScopes(write: boolean): string {
+  return write ? DOCS_WRITE_SCOPE : DOCS_READ_SCOPE;
+}
+
+/** The write scope covers reads. The read-only scope does not cover writes. */
+export function docsGrantCovers(scope: string, write: boolean): boolean {
+  const tokens = new Set(scope.split(/\s+/).filter(Boolean));
+  if (tokens.has(DOCS_WRITE_SCOPE)) return true;
+  return !write && tokens.has(DOCS_READ_SCOPE);
+}
+
 export function operationsForWrite(writeEnabled: boolean): readonly string[] {
   return writeEnabled ? DOCS_OPERATIONS : DOCS_READ_OPERATIONS;
 }

@@ -69,7 +69,7 @@ async function answerConnection(
 ): Promise<{ result: string } | { error: string }> {
   if (source === "public") {
     if (kind === INTX_CALL_CONNECTION) {
-      return { result: JSON.stringify({ mode: "personal", connected: false, canConnect: false, name: "", toolKey }) };
+      return { result: JSON.stringify({ mode: "personal", connected: false, usingSecret: false, canConnect: false, name: "", toolKey }) };
     }
     return { error: "Sign in to connect this account." };
   }

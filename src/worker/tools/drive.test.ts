@@ -27,12 +27,13 @@ function file(fields: Record<string, unknown>): Record<string, unknown> {
   return { id: fileId, name: "notes.txt", mimeType: "text/plain", ...fields };
 }
 
-test("a new Google Drive tool names the three Worker secrets", () => {
+test("a new Google Drive tool names the client secrets and starts shared", () => {
   const values = defaultSettingValues(tool.settings ?? []);
   assert.deepEqual(values, {
+    account: "shared",
     clientId: "DRIVE_CLIENT_ID",
     clientSecret: "DRIVE_CLIENT_SECRET",
-    refreshToken: "DRIVE_REFRESH_TOKEN",
+    refreshToken: "",
   });
   assert.deepEqual(tool.parameters.properties.operation.enum, DRIVE_OPERATIONS);
   const enabled = normalizeInstanceSettings(tool, values, "enable");

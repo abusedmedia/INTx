@@ -8,25 +8,33 @@ import {
   grantSubject,
   oauthInstanceKey,
   SHARED_SUBJECT,
+  toolUsesConnection,
   type AccountMode,
 } from "../../tools/connection.ts";
-import { MCP_PLUGIN_KEY } from "../../tools/mcp/key.ts";
+import { readDocsRefreshSecret } from "../../tools/docs/tool.ts";
+import { readDriveRefreshSecret } from "../../tools/drive/tool.ts";
+import { readSheetsRefreshSecret } from "../../tools/sheets/tool.ts";
 import type { ToolSettingValue } from "../../tools/types.ts";
 import { readAgentToolSelection } from "./tools-db.ts";
 import { readToolPresets } from "./tool-preset.ts";
 import { readAgentToolPresets, readAppToolPresets } from "./tool-preset-grants.ts";
 import { readToolInstance, type ToolInstanceRecord } from "./tool-instances-db.ts";
 import { beginGmailOauth, gmailConnected, gmailMode } from "./gmail-oauth.ts";
+import { beginFileOauth } from "./google-tool-oauth.ts";
 import { beginMcpOauth } from "./mcp-client-oauth.ts";
+import { bumpToolCacheGeneration } from "./tool-cache.ts";
 import { deleteStoredGrant, readStoredGrant } from "./tool-oauth-store.ts";
 
 export type ConnectionStatus = {
   mode: AccountMode;
   connected: boolean;
+  usingSecret: boolean;
   canConnect: boolean;
   name: string;
   toolKey: string;
 };
+
+const FILE_PLUGINS = new Set(["drive", "sheets", "docs"]);
 
 type Caller = { id: string; email: string };
 
@@ -62,6 +70,11 @@ export async function startConnection(
     if ("error" in started) return { error: started.error, status: 400 };
     return started;
   }
+  if (FILE_PLUGINS.has(opened.instance.pluginKey)) {
+    const started = await beginFileOauth(env, user.id, opened.instance.key, requestUrl, opened.instance.pluginKey, opened.values, back);
+    if ("error" in started) return { error: started.error, status: 400 };
+    return started;
+  }
   const started = await beginMcpOauth(env, user.id, opened.instance.key, requestUrl, back);
   if ("error" in started) return { error: started.error, status: 400 };
   return started;
@@ -77,6 +90,7 @@ export async function stopConnection(
   const opened = await openConnection(env, user, toolKey, appId, agentId, true);
   if ("error" in opened) return opened;
   await deleteStoredGrant(env, opened.instance.key, opened.subject);
+  await bumpToolCacheGeneration(env, opened.instance.key);
   return { connected: false };
 }
 
@@ -93,7 +107,7 @@ async function openConnection(
 > {
   const key = oauthInstanceKey(rawKey);
   const instance = await readToolInstance(env, key);
-  if (!instance || (instance.pluginKey !== "gmail" && instance.pluginKey !== MCP_PLUGIN_KEY)) {
+  if (!instance || !toolUsesConnection(instance.pluginKey)) {
     return { error: "That tool does not use a connection.", status: 404 };
   }
   let parsed: unknown;
@@ -112,13 +126,13 @@ async function openConnection(
   const canConnect = mode === "shared" ? editing.includes("tools") : true;
   if (starting && !canConnect) return { error: "An editor connects this shared account.", status: 403 };
   const subject = grantSubject(mode, user.id);
-  const connected = await connectedAccount(env, instance, subject, values);
+  const account = await connectedAccount(env, instance, subject, values, mode);
   return {
     instance,
     values,
     mode,
     subject,
-    status: { mode, connected, canConnect, name: instance.name, toolKey: instance.key },
+    status: { mode, connected: account.connected, usingSecret: account.usingSecret, canConnect, name: instance.name, toolKey: instance.key },
   };
 }
 
@@ -127,12 +141,27 @@ async function connectedAccount(
   instance: ToolInstanceRecord,
   subject: string,
   values: Record<string, ToolSettingValue>,
-): Promise<boolean> {
-  if (instance.pluginKey === "gmail") return gmailConnected(env, instance.key, subject);
+  mode: AccountMode,
+): Promise<{ connected: boolean; usingSecret: boolean }> {
+  if (instance.pluginKey === "gmail") {
+    return { connected: await gmailConnected(env, instance.key, subject), usingSecret: false };
+  }
+  if (FILE_PLUGINS.has(instance.pluginKey)) {
+    const row = await readStoredGrant(env, instance.key, subject);
+    const connected = Boolean(row && row.provider === instance.pluginKey && row.refresh_token);
+    if (connected || mode !== "shared") return { connected, usingSecret: false };
+    const secret =
+      instance.pluginKey === "drive"
+        ? readDriveRefreshSecret(env, values)
+        : instance.pluginKey === "sheets"
+          ? readSheetsRefreshSecret(env, values)
+          : readDocsRefreshSecret(env, values);
+    return { connected: false, usingSecret: "token" in secret };
+  }
   const token = typeof values.token === "string" ? values.token.trim() : "";
-  if (token) return true;
+  if (token) return { connected: true, usingSecret: false };
   const row = await readStoredGrant(env, instance.key, subject);
-  return Boolean(row && row.provider === "mcp" && row.refresh_token);
+  return { connected: Boolean(row && row.provider === "mcp" && row.refresh_token), usingSecret: false };
 }
 
 async function mayUse(env: Env, user: Caller, toolKey: string, appId: string, agentId: string): Promise<boolean> {

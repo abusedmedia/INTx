@@ -1,4 +1,12 @@
+import { MCP_PLUGIN_KEY } from "./mcp/key.ts";
+
 export const SHARED_SUBJECT = "shared";
+
+const CONNECTION_PLUGINS = new Set(["gmail", "drive", "sheets", "docs", MCP_PLUGIN_KEY]);
+
+export function toolUsesConnection(pluginKey: string): boolean {
+  return CONNECTION_PLUGINS.has(pluginKey);
+}
 
 export type AccountMode = "shared" | "personal";
 

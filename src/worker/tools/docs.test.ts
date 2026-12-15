@@ -83,12 +83,13 @@ function documentBody() {
   };
 }
 
-test("a new Google Docs tool names the secrets and starts Write off", () => {
+test("a new Google Docs tool names the client secrets and starts shared with Write off", () => {
   const values = defaultSettingValues(tool.settings ?? []);
   assert.deepEqual(values, {
+    account: "shared",
     clientId: "DOCS_CLIENT_ID",
     clientSecret: "DOCS_CLIENT_SECRET",
-    refreshToken: "DOCS_REFRESH_TOKEN",
+    refreshToken: "",
     write: "off",
   });
   assert.equal(docsWriteEnabled(values), false);

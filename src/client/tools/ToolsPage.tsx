@@ -670,7 +670,12 @@ export function ToolsPage({
                       <Stack gap="md">
                         <Text fw={600}>{selected.name}</Text>
                         {selected.description ? <Text size="sm">{selected.description}</Text> : null}
-                        {selected.pluginKey === "gmail" ? <ConnectionPanel toolKey={selected.key} /> : null}
+                        {selected.pluginKey === "gmail" ||
+                        selected.pluginKey === "drive" ||
+                        selected.pluginKey === "sheets" ||
+                        selected.pluginKey === "docs" ? (
+                          <ConnectionPanel toolKey={selected.key} />
+                        ) : null}
                         <Stack gap="xs">
                           <Text size="sm" fw={500}>
                             Payload
