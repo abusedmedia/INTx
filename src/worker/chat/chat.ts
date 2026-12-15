@@ -11,7 +11,9 @@ import { interactionUserId, runMatchesStore } from "../agents/agent-sharing.ts";
 import { getAgentAccess, getAgentById, type AgentRow } from "../agents/agents-db";
 import { parseChatSteps, serializeChatSteps, type ChatStep } from "./chat-steps";
 import { clipChatRow } from "./chat-store";
-import { finishRun, listOpenRuns } from "../activities/runs-db";
+import { closeOpenRun, listOpenRuns, readQueuePosition } from "../activities/runs-db";
+import { cancelTurnSeat } from "../agents/turn-dispatch";
+import { turnStartFailure } from "../agents/turn-start";
 
 export type { ChatStep, ChatDocumentMeta };
 export { CHAT_PAGE_SIZE };
@@ -121,7 +123,10 @@ export async function acceptChatTurn(
   userText: string,
   editMessageId?: string,
   documentDrafts?: unknown,
-): Promise<(ChatMessagePage & { running: true }) | { error: string; status: 400 | 404 | 409 }> {
+): Promise<
+  (ChatMessagePage & { running: true; queued: boolean; queuePosition: number | null })
+  | { error: string; status: 400 | 404 | 409 }
+> {
   const parsed = parseDocumentDrafts(documentDrafts);
   if ("error" in parsed) return { error: parsed.error, status: 400 };
   const documents: DocumentDraft[] = parsed.documents;
@@ -144,13 +149,18 @@ export async function acceptChatTurn(
     ...(editMessageId ? { replaceMessageId: editMessageId } : {}),
     ...(documents.length > 0 ? { documents } : {}),
   });
-  if (!started.started) {
-    const status = started.reason === "This agent is already running." ? 409 : 400;
-    return { error: started.reason ?? "The message could not be sent.", status };
+  const failed = turnStartFailure(started);
+  if (failed) {
+    return { error: failed.error === "The run did not start." ? "The message could not be sent." : failed.error, status: failed.status };
   }
   const page = await listChatMessagePage(env, agentId, {}, userId);
   if ("error" in page) return { error: page.error, status: 400 };
-  return { ...page, running: true };
+  return {
+    ...page,
+    running: true,
+    queued: started.queued === true,
+    queuePosition: started.queued ? await readQueuePosition(env, started.runId) : null,
+  };
 }
 
 export async function readChatDocument(
@@ -209,13 +219,14 @@ export async function stopChatTurn(
   if (!access) return { error: "Agent not found.", status: 404 };
   const runId = (await openRunsForViewer(env, access.agent, access.ownerId, userId))[0]?.id ?? null;
   if (runId) {
-    await finishRun(env, runId, "error", "Stopped.", "");
+    await closeOpenRun(env, runId, "error", "Stopped.", "");
     try {
       const instance = await env.AGENT_TURN.get(runId);
       await instance.terminate();
     } catch {
       // The workflow already finished, or it has not started.
     }
+    await cancelTurnSeat(env, runId);
     try {
       const storeUserId = interactionUserId(access.agent.sharing, access.ownerId, userId);
       const stub = await agentStub(env, access.ownerId, agentId, storeUserId);

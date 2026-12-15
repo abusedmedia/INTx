@@ -19,6 +19,7 @@ import {
   INTX_CALL_CONNECT,
   INTX_CALL_CONNECTION,
   INTX_CALL_DISCONNECT,
+  INTX_CALL_OPEN_EXTERNAL,
   INTX_CALL_AGENT,
   INTX_CALL_AGENT_DB,
   INTX_CALL_AGENT_FILES,
@@ -68,6 +69,7 @@ type RuntimeGlobals = typeof globalThis & {
     connection: (name: string) => Promise<string>;
     connect: (name: string) => Promise<string>;
     disconnect: (name: string) => Promise<string>;
+    openExternal: (url: string) => Promise<string>;
     callWorkflow: (workflowId: string, input?: Record<string, unknown>) => Promise<string>;
     Selection: typeof SelectionWidget;
     Select: typeof SelectWidget;
@@ -227,6 +229,12 @@ runtime.intx = {
   },
   disconnect(name) {
     return callParent({ kind: INTX_CALL_DISCONNECT, name: typeof name === "string" ? name : "" });
+  },
+  openExternal(url) {
+    return callParent({
+      kind: INTX_CALL_OPEN_EXTERNAL,
+      input: typeof url === "string" ? url.trim() : "",
+    });
   },
   callAgentFiles(agentId, nameOrPayload, payload) {
     if (typeof nameOrPayload === "string") {

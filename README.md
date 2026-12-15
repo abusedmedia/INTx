@@ -11,7 +11,7 @@ Agents, apps, and workflows can be **archived** in Settings to hide them from th
 | Area | What it does |
 | --- | --- |
 | **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database, and Files when Artifacts is bound. |
-| **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb` / `intx.callAgentFiles`), and workflows (`intx.callWorkflow`). A public page cannot call a database call or a file call. |
+| **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb` / `intx.callAgentFiles`), and workflows (`intx.callWorkflow`). External https links use `intx.openExternal(url)` from a click handler. A public page cannot call a database call or a file call. |
 | **Tools** | Fourteen instantiable kinds: Code, API, Postgres, MCP, Browser, Artifacts, Dropbox, Google Drive / Sheets / Docs, Gmail, Trello, HubSpot, INTx Bridge. Build + Test + Presets (on non-Code, non-MCP instances) + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. Gmail, Drive, Sheets, Docs, and MCP can be a shared account or a personal connection. Browser uses the `BROWSER` binding. Artifacts uses the `ARTIFACTS` binding: each instance is one Git repository. |
 | **Models** | Catalog of providers and models, and token prices. API keys stay Worker secrets. |
 | **Workflows** | Deterministic steps over tools, agent database calls, agent file calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
@@ -60,7 +60,7 @@ A person who can open an app can run its checked tools, agent turns, and databas
 
 **Settings** (D1): **Profile** (signed-in identity), Users (sign-in allowlist), Groups (section access, settings page grants, and monthly USD limits per member), Agents (default prompt, builder model, and the model a new agent starts on), and Cost (organization caps and alert addresses). Promote stays admin-only. **Models** holds the provider catalogs and token prices. Prices and limits are described under [Cost](#cost).
 
-**Worker vars** (not edited in Settings): `ACCENT_COLOR`, `LIVE_DICTATION` (`true` for Live Nova-3), `COMPANY_NAME`, `COMPANY_LOGO`, `EMAIL_FROM`, `AI_MODEL` (fallback when the Cloudflare model list is empty).
+**Worker vars** (not edited in Settings): `ACCENT_COLOR`, `LIVE_DICTATION` (`true` for Live Nova-3), `COMPANY_NAME`, `COMPANY_LOGO`, `EMAIL_FROM`, `AI_MODEL` (fallback when the Cloudflare model list is empty), `AGENT_TURN_CONCURRENCY` (empty or `0` means no cap).
 
 **Worker secrets**: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `ADMIN_EMAILS`, optional `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `XAI_API_KEY`, plus tool-named secrets.
 
@@ -91,6 +91,8 @@ A warn and a limit each send one email per month, to the addresses in Settings â
 ## How a turn runs
 
 The agent stores the input and starts a Workflow. Chat and schedule read messages from the object; the turn can create and query private tables (reserved `cf_` / `sqlite_` / `__` / `pragma` names are refused). Output shape depends on the trigger: widget JSON for chat/schedule/function; API schema JSON when API is on; plain text for MCP and for app calls when API is off. Webhooks POST the result when configured. On a deployed Worker the turn finishes after the browser closes; locally it needs `npm run dev` still running.
+
+`AGENT_TURN_CONCURRENCY` caps how many top-level turns run at once across the deployment: chat, schedule, API, MCP, and app. A nested function call does not take a slot. Past the cap, the turn is stored as queued and starts when an earlier turn finishes, in the order they were asked. The chat shows that it is waiting. API, MCP, and app calls keep the same run id and poll until it finishes. One store still runs one turn at a time. Tools and workflow jobs are not capped. Promotion does not copy this var. An empty value leaves turns uncapped.
 
 ## Stack
 

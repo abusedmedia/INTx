@@ -49,7 +49,7 @@ A change is done when it fits these decisions, secrets stay out of the repo, and
 
 - Google OAuth only. No password store, no second user directory. Sign-in proceeds only when Settings → Users lists that email.
 - Login scopes: `openid`, `email`, `profile`. Ask for a further scope when a capability needs it.
-- Worker vars, not edited in Settings: `ACCENT_COLOR` (Mantine accent; default red), `LIVE_DICTATION` (`true` offers Live Nova-3), `COMPANY_NAME` (title and header; empty → INTx), `COMPANY_LOGO` (URL or asset; empty → name only).
+- Worker vars, not edited in Settings: `ACCENT_COLOR` (Mantine accent; default red), `LIVE_DICTATION` (`true` offers Live Nova-3), `COMPANY_NAME` (title and header; empty → INTx), `COMPANY_LOGO` (URL or asset; empty → name only), `AGENT_TURN_CONCURRENCY` (positive integer caps top-level agent turns; empty or `0` means no cap).
 - `EMAIL_FROM` is the Send Email bridge From address. It must be on an Email Routing domain. Empty means that bridge cannot send.
 
 ### Mac companion
@@ -66,6 +66,7 @@ An agent is an id. One Agents SDK Durable Object exists per person and agent. Ob
 - A person who can open the app can run a checked tool, a turn of a checked agent, a checked agent's database call, or a checked agent's file call, without those items granted on the group or their sections open.
 - Rows stay in that agent's database. On a personal agent they stay with the caller, or with the owner when there is no person. Schedule, API, and a public page use the owner's database. A public page cannot call a database.
 - The turn is a Workflow. It reads the agent and the input from D1; chat and schedule also read messages from the object. It finishes after the caller disconnects. `schedule()` only starts the turn.
+- `AGENT_TURN_CONCURRENCY` limits how many top-level turns (chat, schedule, API, MCP, app) run at once. `function` does not count, and the parent keeps its slot while a child runs. When the cap is full, the run is stored as `queued` and the chat input is already saved. The next finish starts the oldest queued run. One Durable Object, `AgentTurnGate`, holds the active ids and the wait list (at most 100). A full wait list refuses the turn. Stop removes a queued run. Activities shows Queued. Empty or `0` leaves the deployment uncapped. The var is not part of promotion.
 - Runs, turns, tool calls, timing, tokens, and cost stay in D1. Activities reads those runs. INTx leaves the object database off the app. Durable Objects Data Studio opens it for the PlatformAgent namespace.
 
 ### Agent database and documents
@@ -208,7 +209,7 @@ An app is a page generated for its owner. New app: default name, empty page, and
 - Opening the page is recorded. Build can call `intx.activity(name)`.
 - When Build needs a choice: selection widget (at most 5 options; checkbox if `multiple`, else radio) or select widget (more than 5; dropdown). The chosen label is the next message. The page can render `intx.Selection` or `intx.Select` with that same model; `onChange` receives the chosen values.
 - A turn that changes the page or input model commits a version (same as Save from Source). The compiled page stays on the current version and is rebuilt when an older version is opened. History lists versions; opening one shows that page and the chat up to the next change. A new message or Save from an older version removes later versions. An edit also removes later versions.
-- Sandboxed frame: no parent origin. Preview shows it. Select on preview includes that part's source in the next Build message. The same frame can appear in agent chat. Runtime is a separate asset of React, Mantine, Mantine dates, and ECharts, not the app bundle. No network from the frame.
+- Sandboxed frame: no parent origin. Preview shows it. Select on preview includes that part's source in the next Build message. The same frame can appear in agent chat. Runtime is a separate asset of React, Mantine, Mantine dates, and ECharts, not the app bundle. No network from the frame. External https links open with `intx.openExternal(url)` from a click handler; the parent opens a new tab.
 - Sidebar: Build, Tools, Agents, Workflows, Settings. History is a link at the bottom of Build. Settings: rename, preferred or folder, archived, input model, publish, delete.
 - Editing locked starts off. When on: Build hidden, Tools and Agents frozen, Source cannot be saved, MCP `app_save` / `app_bind` / `app_data` refuse that app.
 - Public starts off. On: a `/pub/` page with an id that is not the app id; anyone with the link, no sign-in, no input. Tools and agents on that page run for the visit; a save that needs the signed-in person does not. Off removes the id. On again creates a new id.

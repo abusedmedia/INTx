@@ -46,6 +46,7 @@ test("the apps guide names the write contract and the six tools", () => {
   assert.match(guide, /app_save/);
   assert.match(guide, /compile error does not save/);
   assert.match(guide, /editingLocked/);
+  assert.match(guide, /intx\.openExternal\(url\)/);
 });
 
 test("a bad component source fails compile and does not look like a page", () => {

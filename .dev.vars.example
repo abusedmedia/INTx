@@ -1,3 +1,6 @@
+# AGENT_TURN_CONCURRENCY is a Worker var in wrangler.jsonc, not a secret.
+# Empty or 0 means agent turns are not queued. A positive integer caps how many
+# top-level agent turns run at once. Nested function calls do not count.
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 SESSION_SECRET=

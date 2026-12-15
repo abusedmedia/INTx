@@ -27,3 +27,12 @@ export function readCompanyName(env: Env): string {
 export function readCompanyLogo(env: Env): string {
   return varString(env.COMPANY_LOGO as string | undefined);
 }
+
+/** Max top-level agent turns at once. Empty or 0 means no deployment cap. */
+export function readAgentTurnConcurrency(env: Env): number | null {
+  const raw = varString(env.AGENT_TURN_CONCURRENCY as string | undefined);
+  if (!/^[0-9]+$/.test(raw)) return null;
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(value) || value < 1) return null;
+  return value;
+}

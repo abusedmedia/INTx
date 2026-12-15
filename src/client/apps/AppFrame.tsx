@@ -6,6 +6,7 @@ import {
   INTX_CALL_CONNECT,
   INTX_CALL_CONNECTION,
   INTX_CALL_DISCONNECT,
+  INTX_CALL_OPEN_EXTERNAL,
   INTX_FIT,
   INTX_PICK,
   INTX_PICK_FOCUS,
@@ -220,6 +221,20 @@ export function AppFrame({
             else target.postMessage({ type: INTX_REPLY, id: call.id, result: result.result }, "*");
           },
         );
+        return;
+      }
+      if (call.kind === INTX_CALL_OPEN_EXTERNAL) {
+        const url = safeBrowserUrl(call.input ?? "");
+        if (!url) {
+          target.postMessage({ type: INTX_REPLY, id: call.id, error: "That link could not be opened." }, "*");
+          return;
+        }
+        const opened = window.open(url, "_blank", "noopener,noreferrer");
+        if (!opened) {
+          target.postMessage({ type: INTX_REPLY, id: call.id, error: "The link could not be opened." }, "*");
+          return;
+        }
+        target.postMessage({ type: INTX_REPLY, id: call.id, result: "ok" }, "*");
         return;
       }
       const id = appIdRef.current;

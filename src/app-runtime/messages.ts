@@ -17,6 +17,8 @@ export const INTX_CALL_ACTIVITY = "activity";
 export const INTX_CALL_CONNECTION = "connection";
 export const INTX_CALL_CONNECT = "connect";
 export const INTX_CALL_DISCONNECT = "disconnect";
+export const INTX_CALL_OPEN_EXTERNAL = "open-external";
+export const MAX_OPEN_EXTERNAL_URL = 2048;
 
 export type InterfaceCallMessage = {
   type: typeof INTX_CALL;
@@ -30,7 +32,8 @@ export type InterfaceCallMessage = {
     | typeof INTX_CALL_ACTIVITY
     | typeof INTX_CALL_CONNECTION
     | typeof INTX_CALL_CONNECT
-    | typeof INTX_CALL_DISCONNECT;
+    | typeof INTX_CALL_DISCONNECT
+    | typeof INTX_CALL_OPEN_EXTERNAL;
   name?: string;
   args?: Record<string, unknown>;
   agentId?: string;
@@ -59,21 +62,32 @@ export type InterfaceSetInputMessage = {
 export function isInterfaceCallMessage(value: unknown): value is InterfaceCallMessage {
   if (!value || typeof value !== "object") return false;
   const data = value as Partial<InterfaceCallMessage>;
-  return (
-    data.type === INTX_CALL &&
-    typeof data.id === "string" &&
-    data.id.length > 0 &&
-    data.id.length <= 80 &&
-    (data.kind === INTX_CALL_TOOL ||
-      data.kind === INTX_CALL_AGENT ||
-      data.kind === INTX_CALL_AGENT_DB ||
-      data.kind === INTX_CALL_AGENT_FILES ||
-      data.kind === INTX_CALL_WORKFLOW ||
-      data.kind === INTX_CALL_ACTIVITY ||
-      data.kind === INTX_CALL_CONNECTION ||
-      data.kind === INTX_CALL_CONNECT ||
-      data.kind === INTX_CALL_DISCONNECT)
-  );
+  if (data.type !== INTX_CALL || typeof data.id !== "string" || data.id.length < 1 || data.id.length > 80) {
+    return false;
+  }
+  switch (data.kind) {
+    case INTX_CALL_TOOL:
+    case INTX_CALL_AGENT:
+    case INTX_CALL_AGENT_DB:
+    case INTX_CALL_AGENT_FILES:
+    case INTX_CALL_WORKFLOW:
+    case INTX_CALL_ACTIVITY:
+    case INTX_CALL_CONNECTION:
+    case INTX_CALL_CONNECT:
+    case INTX_CALL_DISCONNECT:
+      return true;
+    case INTX_CALL_OPEN_EXTERNAL:
+      return readOpenExternalInput(data.input) !== null;
+    default:
+      return false;
+  }
+}
+
+function readOpenExternalInput(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const input = value.trim();
+  if (input.length < 1 || input.length > MAX_OPEN_EXTERNAL_URL) return null;
+  return input;
 }
 
 export function isAppReplyMessage(value: unknown): value is AppReplyMessage {

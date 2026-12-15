@@ -43,12 +43,12 @@ import { noteToolResult } from "../tools/tool-trigger-run";
 import { listToolsForAgent, pluginToLlmTool, runPlugin } from "../tools/tools";
 import { readTriggers, type FunctionTool } from "../triggers/triggers-db";
 import { readRun, type RunEconomics } from "../activities/runs-db";
+import { nextRunWait, TURN_WAIT_MS, type WaitClock } from "./turn-wait";
 import { widgetTypesForUser } from "../access/widget-access";
 import { inputFromToolArguments, webhookUrlError } from "../triggers/triggers";
 
 const MAX_TOOL_STEPS = 5;
 const MAX_OUTPUT = 8000;
-const WAIT_LIMIT_MS = 14 * 60 * 1000;
 
 export type AgentRunTrigger = "chat" | "schedule" | "api" | "function";
 
@@ -617,13 +617,15 @@ function sleep(ms: number): Promise<void> {
 }
 
 export async function waitForRun(env: Env, runId: string): Promise<InvokeResult> {
-  const deadline = Date.now() + WAIT_LIMIT_MS;
+  let clock: WaitClock = { now: Date.now(), queueDeadline: Date.now() + TURN_WAIT_MS, runDeadline: null };
   for (;;) {
     const run = await readRun(env, runId);
     if (!run) {
       return { ran: false, ok: false, runId, input: "", output: "", error: "The run was not found." };
     }
-    if (run.status !== "running") {
+    clock = { ...clock, now: Date.now() };
+    const step = nextRunWait(run.status, clock);
+    if (step.action === "finish") {
       const ok = run.status === "done";
       return {
         ran: true,
@@ -634,9 +636,10 @@ export async function waitForRun(env: Env, runId: string): Promise<InvokeResult>
         error: ok ? null : run.error ?? "The run failed.",
       };
     }
-    if (Date.now() >= deadline) {
-      return { ran: true, ok: false, runId, input: run.input, output: "", error: "The run is still going." };
+    if (step.action === "timeout") {
+      return { ran: true, ok: false, runId, input: run.input, output: "", error: step.error };
     }
+    clock = step.clock;
     await sleep(1000);
   }
 }

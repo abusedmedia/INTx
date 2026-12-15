@@ -19,6 +19,9 @@ import {
   turnVisitError,
   type TurnTrigger,
 } from "./turn-input";
+import { TURN_QUEUE_FULL, turnStartFailure } from "./turn-start.ts";
+
+export { TURN_QUEUE_FULL, turnStartFailure };
 
 export type { TurnTrigger } from "./turn-input";
 
@@ -41,6 +44,7 @@ export type TurnStart = {
   runId: string;
   reason?: string;
   skipped?: boolean;
+  queued?: boolean;
 };
 
 export type TurnOutcome =
@@ -56,7 +60,7 @@ const EMPTY_ECONOMICS: RunEconomics = {
   costUsd: null,
 };
 
-export async function openTurn(
+export async function prepareTurn(
   env: Env,
   args: {
     ownerId: string;
@@ -64,12 +68,10 @@ export async function openTurn(
     trigger: TurnTrigger;
     input: string;
     visited: string[];
-    chatUserId?: string;
-    launcherUserId?: string;
     allowEmptyInput?: boolean;
     scheduleTest?: boolean;
   },
-): Promise<{ ok: true; runId: string; input: string } | { ok: false; reason?: string; skipped?: boolean }> {
+): Promise<{ ok: true; input: string } | { ok: false; reason?: string; skipped?: boolean }> {
   const agent = await getAgentById(env, args.agentId);
   if (!agent || agent.owner_id !== args.ownerId) return { ok: false, reason: "Agent not found." };
 
@@ -82,18 +84,32 @@ export async function openTurn(
   if ("error" in resolved) return { ok: false, reason: resolved.error };
   const visitError = turnVisitError(args.agentId, args.visited);
   if (visitError) return { ok: false, reason: visitError };
+  return { ok: true, input: resolved.input };
+}
 
-  const runId = crypto.randomUUID();
+export async function commitTurn(
+  env: Env,
+  args: {
+    agentId: string;
+    trigger: TurnTrigger;
+    input: string;
+    visited: string[];
+    chatUserId?: string;
+    launcherUserId?: string;
+    runId: string;
+    status: "queued" | "running";
+  },
+): Promise<void> {
   await insertRun(env, {
-    id: runId,
+    id: args.runId,
     agentId: args.agentId,
     trigger: args.trigger,
-    input: resolved.input,
+    input: args.input,
     visited: [...args.visited, args.agentId],
     launcherUserId: storedLauncherId(args.launcherUserId || (args.trigger === "chat" ? args.chatUserId : "")),
     launcherAgentId: args.trigger === "function" ? storedLauncherId(args.visited.at(-1)) : "",
+    status: args.status,
   });
-  return { ok: true, runId, input: resolved.input };
 }
 
 export async function recordTurnInput(

@@ -843,6 +843,7 @@ function WorkflowActivity({
 }
 
 function statusLabel(status: string): string {
+  if (status === "queued") return "Queued";
   if (status === "running") return "Running";
   if (status === "done") return "Done";
   if (status === "error") return "Failed";
@@ -850,6 +851,7 @@ function statusLabel(status: string): string {
 }
 
 function statusColor(status: string): string {
+  if (status === "queued") return "yellow";
   if (status === "running") return "blue";
   if (status === "done") return "green";
   if (status === "error") return "red";
@@ -878,11 +880,13 @@ function toolCallSummary(names: string[]): string[] {
 }
 
 function durationLabel(run: ActivityRun, nowMs: number): string {
+  if (run.status === "queued") return "Waiting";
   if (!run.finishedAt && run.status !== "running") return "Not recorded";
   return formatDuration(run.createdAt, run.finishedAt, nowMs);
 }
 
 function turnsLabel(run: ActivityRun): string {
+  if (run.status === "queued") return "Waiting";
   if (run.turns !== null) return String(run.turns);
   return run.status === "running" ? "0" : "Not recorded";
 }
@@ -1269,7 +1273,7 @@ export function ActivitiesPage({
         const body = await api<Detail>(`/api/activities/${agentId}${query}`);
         if (cancel) return;
         setDetail(body);
-        if (body.runs.some((run) => run.status === "running")) runningRef.current = true;
+        if (body.runs.some((run) => run.status === "running" || run.status === "queued")) runningRef.current = true;
       } catch (err) {
         if (cancel) return;
         setDetail(null);
@@ -1788,7 +1792,8 @@ export function ActivitiesPage({
 function AgentDetails({ agent, runs }: { agent: Detail["agent"]; runs: ActivityRun[] }) {
   const latest = runs[0] ?? null;
   const running = runs.some((run) => run.status === "running");
-  const status = running ? "running" : (latest?.status ?? "");
+  const queued = runs.some((run) => run.status === "queued");
+  const status = running ? "running" : queued ? "queued" : (latest?.status ?? "");
   return (
     <Stack gap="sm">
       <Stack gap={2}>
@@ -1822,7 +1827,7 @@ function RunDetails({
   owner: string;
   now: number;
 }) {
-  const tools = run.tools === null && run.status === "running" ? [] : run.tools;
+  const tools = run.tools === null && (run.status === "running" || run.status === "queued") ? [] : run.tools;
   return (
     <Stack gap="sm">
       <Stack gap={2}>
@@ -1880,7 +1885,11 @@ function RunDetails({
           text={run.output}
           empty={
             <Text size="sm" c="dimmed">
-              {run.status === "running" ? "This run is still going." : "The agent returned an empty reply."}
+              {run.status === "queued"
+                ? "This run is waiting for a slot."
+                : run.status === "running"
+                  ? "This run is still going."
+                  : "The agent returned an empty reply."}
             </Text>
           }
         />
@@ -1891,7 +1900,7 @@ function RunDetails({
 
 function RunTurns({ run }: { run: ActivityRun }) {
   const turnTools =
-    run.turnTools === null && run.status === "running" ? [] : (run.turnTools ?? null);
+    run.turnTools === null && (run.status === "running" || run.status === "queued") ? [] : (run.turnTools ?? null);
   const defaultTurn = turnTools?.[0]?.turn ?? null;
   const [selectedTurn, setSelectedTurn] = useState<string | null>(
     defaultTurn === null ? null : String(defaultTurn),
@@ -1915,7 +1924,11 @@ function RunTurns({ run }: { run: ActivityRun }) {
   if (turnTools.length === 0) {
     return (
       <Text size="sm" c="dimmed">
-        {run.status === "running" ? "This run has not finished a turn yet." : "No turns recorded."}
+        {run.status === "queued"
+          ? "This run is waiting for a slot."
+          : run.status === "running"
+            ? "This run has not finished a turn yet."
+            : "No turns recorded."}
       </Text>
     );
   }

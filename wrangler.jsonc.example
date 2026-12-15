@@ -99,9 +99,15 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "PLATFORM_AGENT", "class_name": "PlatformAgent" }]
+    "bindings": [
+      { "name": "PLATFORM_AGENT", "class_name": "PlatformAgent" },
+      { "name": "AGENT_TURN_GATE", "class_name": "AgentTurnGate" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PlatformAgent"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PlatformAgent"] },
+    { "tag": "v2", "new_sqlite_classes": ["AgentTurnGate"] }
+  ],
   // Workers Paid. Omit on Free: Tools then hides Code and transforms.
   "worker_loaders": [{ "binding": "LOADER" }],
   // Tool schedules are checked every minute. Each tool stores its own five-field cron.
@@ -133,7 +139,10 @@
     // Optional logo URL or asset path (for example /logo.svg). Empty shows the company name only.
     "COMPANY_LOGO": "",
     // From address for the Send Email bridge. An address on a domain configured in Email Routing.
-    "EMAIL_FROM": ""
+    "EMAIL_FROM": "",
+    // Max top-level agent turns at once (chat, schedule, API, MCP, app). Empty or 0 means no cap.
+    // Nested function calls do not count. Extra turns wait in order until a slot is free.
+    "AGENT_TURN_CONCURRENCY": ""
   }
   // Optional: add env.<name> for another install (own D1, Worker name, secrets).
   // Locally: CLOUDFLARE_ENV=<name> npm run dev, .dev.vars.<name>, and

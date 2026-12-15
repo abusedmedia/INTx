@@ -40,7 +40,17 @@ import {
 } from "./agent-store";
 import { adoptLegacyChat } from "../chat/chat-store";
 import { cutAtUserMessage } from "../chat/edit-message.ts";
-import { openTurn, recordTurnInput, saveTurnResult, type TurnRequest, type TurnStart } from "./agent-turn";
+import { claimQueuedRun, readRun } from "../activities/runs-db";
+import { admitTurn, cancelTurnSeat } from "./turn-dispatch";
+import {
+  commitTurn,
+  prepareTurn,
+  recordTurnInput,
+  saveTurnResult,
+  TURN_QUEUE_FULL,
+  type TurnRequest,
+  type TurnStart,
+} from "./agent-turn";
 import { isCron } from "../triggers/cron";
 
 function schemaName(statement: string): string {
@@ -64,6 +74,8 @@ export type { TurnRequest, TurnStart } from "./agent-turn";
 
 export class PlatformAgent extends Agent<Env, AgentState> {
   initialState: AgentState = { runningRunId: null };
+  /** Set for the whole start, including the wait on the gate, so a second request cannot pass the lock. */
+  private startingRunId: string | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -77,15 +89,25 @@ export class PlatformAgent extends Agent<Env, AgentState> {
     const parsed = parseAgentObjectName(this.name);
     if (!parsed) return { started: false, runId: "", reason: "Agent not found." };
     skipSharedHistory(this.name, this.ctx.storage.sql);
-    await this.releaseIfFinished();
-    if (this.state.runningRunId) {
-      return {
-        started: false,
-        runId: this.state.runningRunId,
-        reason: "This agent is already running.",
-      };
+    if (this.startingRunId) {
+      return { started: false, runId: this.state.runningRunId ?? "", reason: "This agent is already running." };
     }
+    this.startingRunId = "pending";
+    try {
+      await this.releaseIfFinished();
+      if (this.state.runningRunId) {
+        return { started: false, runId: this.state.runningRunId, reason: "This agent is already running." };
+      }
+      return await this.startTurn(parsed, request);
+    } finally {
+      this.startingRunId = null;
+    }
+  }
 
+  private async startTurn(
+    parsed: { ownerId: string; agentId: string },
+    request: TurnRequest,
+  ): Promise<TurnStart> {
     const replaceMessageId = request.trigger === "chat" ? request.replaceMessageId?.trim() ?? "" : "";
     if (replaceMessageId) {
       await adoptLegacyChat(this.env, parsed.agentId, this.ctx.storage.sql);
@@ -93,52 +115,100 @@ export class PlatformAgent extends Agent<Env, AgentState> {
       if ("error" in cut) return { started: false, runId: "", reason: cut.error };
     }
 
-    const opened = await openTurn(this.env, {
+    const prepared = await prepareTurn(this.env, {
       ownerId: parsed.ownerId,
       agentId: parsed.agentId,
       trigger: request.trigger,
       input: request.input,
       visited: request.visited,
-      chatUserId: request.chatUserId,
-      launcherUserId: request.launcherUserId,
       allowEmptyInput: Boolean(request.documents && request.documents.length > 0),
       scheduleTest: request.scheduleTest,
     });
-    if (!opened.ok) {
+    if (!prepared.ok) {
       return {
         started: false,
         runId: "",
-        ...(opened.reason ? { reason: opened.reason } : {}),
-        ...(opened.skipped ? { skipped: true } : {}),
+        ...(prepared.reason ? { reason: prepared.reason } : {}),
+        ...(prepared.skipped ? { skipped: true } : {}),
       };
     }
 
-    this.setState({ runningRunId: opened.runId });
+    const runId = crypto.randomUUID();
+    this.startingRunId = runId;
+    let held = false;
     try {
+      const admitted = await admitTurn(this.env, runId, request.trigger);
+      if (admitted?.kind === "refused") {
+        return { started: false, runId: "", reason: TURN_QUEUE_FULL };
+      }
+      held = admitted !== null;
+      const queued = admitted?.kind === "queued";
+      this.setState({ runningRunId: runId });
+      await commitTurn(this.env, {
+        agentId: parsed.agentId,
+        trigger: request.trigger,
+        input: prepared.input,
+        visited: request.visited,
+        chatUserId: request.chatUserId,
+        launcherUserId: request.launcherUserId,
+        runId,
+        status: queued ? "queued" : "running",
+      });
       if (replaceMessageId) {
         const dropped = dropChatFrom(this.ctx.storage.sql, replaceMessageId);
-        if ("error" in dropped) {
-          await saveTurnResult(this.env, opened.runId, { ok: false, error: dropped.error }, this.ctx.storage.sql);
-          this.setState({ runningRunId: null });
-          return { started: false, runId: opened.runId, reason: dropped.error };
-        }
+        if ("error" in dropped) return await this.abandonTurn(runId, dropped.error, held);
       }
       await recordTurnInput(
         this.env,
         parsed.agentId,
         request.trigger,
-        opened.runId,
-        opened.input,
+        runId,
+        prepared.input,
         this.ctx.storage.sql,
         request.documents,
       );
-      await this.runWorkflow("AGENT_TURN", { runId: opened.runId }, { id: opened.runId });
-      return { started: true, runId: opened.runId };
+      if (queued) return { started: true, queued: true, runId };
+      await this.runWorkflow("AGENT_TURN", { runId }, { id: runId });
+      return { started: true, runId };
     } catch (error) {
       const message = error instanceof Error ? error.message : "The run could not start.";
-      await saveTurnResult(this.env, opened.runId, { ok: false, error: message }, this.ctx.storage.sql);
-      this.setState({ runningRunId: null });
-      return { started: false, runId: opened.runId, reason: message };
+      if (this.state.runningRunId === runId) return this.abandonTurn(runId, message, held);
+      if (held) await cancelTurnSeat(this.env, runId);
+      return { started: false, runId, reason: message };
+    }
+  }
+
+  /** Starts a turn that was waiting for a deployment slot. Safe to call more than once. */
+  async resumeQueuedTurn(runId: string): Promise<TurnStart> {
+    const parsed = parseAgentObjectName(this.name);
+    if (!parsed) return { started: false, runId, reason: "Agent not found." };
+    const run = await readRun(this.env, runId);
+    if (!run || run.agentId !== parsed.agentId) return { started: false, runId, reason: "The run was not found." };
+    if (run.status === "done" || run.status === "error") return { started: true, runId };
+    if (
+      (this.state.runningRunId && this.state.runningRunId !== runId) ||
+      (this.startingRunId && this.startingRunId !== runId)
+    ) {
+      return { started: false, runId, reason: "This agent is already running." };
+    }
+    if (run.status === "queued") {
+      const claimed = await claimQueuedRun(this.env, runId);
+      if (!claimed) {
+        const again = await readRun(this.env, runId);
+        if (!again || again.status === "done" || again.status === "error") return { started: true, runId };
+        if (again.status !== "running") return { started: false, runId, reason: "The run could not start." };
+      }
+    } else if (run.status !== "running") {
+      return { started: false, runId, reason: "The run could not start." };
+    }
+    this.setState({ runningRunId: runId });
+    try {
+      await this.runWorkflow("AGENT_TURN", { runId }, { id: runId });
+      return { started: true, runId };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The run could not start.";
+      if (/already exists/i.test(message)) return { started: true, runId };
+      return { started: false, runId, reason: message };
     }
   }
 
@@ -168,6 +238,14 @@ export class PlatformAgent extends Agent<Env, AgentState> {
     const cron = schedules.find((schedule) => schedule.type === "cron");
     if (!cron || cron.type !== "cron") return null;
     return { cron: cron.cron };
+  }
+
+  private async abandonTurn(runId: string, message: string, held: boolean): Promise<TurnStart> {
+    await claimQueuedRun(this.env, runId);
+    await saveTurnResult(this.env, runId, { ok: false, error: message }, this.ctx.storage.sql);
+    if (this.state.runningRunId === runId) this.setState({ runningRunId: null });
+    if (held) await cancelTurnSeat(this.env, runId);
+    return { started: false, runId, reason: message };
   }
 
   async markRunFinished(runId: string): Promise<void> {
@@ -314,10 +392,10 @@ export class PlatformAgent extends Agent<Env, AgentState> {
 
   private async releaseIfFinished(): Promise<void> {
     const runId = this.state.runningRunId;
-    if (!runId) return;
+    if (!runId || runId === this.startingRunId) return;
     const row = await this.env.DB.prepare("SELECT status FROM runs WHERE id = ?")
       .bind(runId)
       .first<{ status: string }>();
-    if (!row || row.status !== "running") this.setState({ runningRunId: null });
+    if (!row || (row.status !== "running" && row.status !== "queued")) this.setState({ runningRunId: null });
   }
 }

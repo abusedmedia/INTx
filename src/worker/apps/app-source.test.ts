@@ -255,6 +255,8 @@ test("tells the model to write a component and names the tools it may call", () 
   assert.match(prompt, /with intx\.callAgentDb when a database call is available/);
   assert.match(prompt, /Do not use browser storage/);
   assert.match(prompt, /intx\.setInput\(values\)/);
+  assert.match(prompt, /intx\.openExternal\(url\)/);
+  assert.match(prompt, /sandboxed frame/);
   assert.match(prompt, /Tools this app may call/);
   assert.match(prompt, /Agents this app may call/);
   assert.match(prompt, /current_datetime \(Clock\)/);

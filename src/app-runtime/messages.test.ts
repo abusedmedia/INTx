@@ -1,6 +1,46 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { INTX_SET_INPUT, readSetInputMessage } from "./messages.ts";
+import {
+  INTX_CALL,
+  INTX_CALL_OPEN_EXTERNAL,
+  INTX_SET_INPUT,
+  isInterfaceCallMessage,
+  readSetInputMessage,
+} from "./messages.ts";
+
+describe("isInterfaceCallMessage", () => {
+  it("accepts open-external with a url input", () => {
+    assert.equal(
+      isInterfaceCallMessage({
+        type: INTX_CALL,
+        id: "call-1",
+        kind: INTX_CALL_OPEN_EXTERNAL,
+        input: "https://example.com/doc",
+      }),
+      true,
+    );
+  });
+
+  it("rejects open-external without a url", () => {
+    assert.equal(
+      isInterfaceCallMessage({
+        type: INTX_CALL,
+        id: "call-1",
+        kind: INTX_CALL_OPEN_EXTERNAL,
+        input: "",
+      }),
+      false,
+    );
+    assert.equal(
+      isInterfaceCallMessage({
+        type: INTX_CALL,
+        id: "call-1",
+        kind: INTX_CALL_OPEN_EXTERNAL,
+      }),
+      false,
+    );
+  });
+});
 
 describe("readSetInputMessage", () => {
   it("accepts a patch of string, number, boolean, and null", () => {

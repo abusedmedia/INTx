@@ -153,6 +153,21 @@ function setAgentInUrl(agentId: string | null) {
   updateAppSearch("/agents", (url) => applyPermalink(url, "a", agentId));
 }
 
+function activityForTurn(body: {
+  running?: boolean;
+  queued?: boolean;
+  queuePosition?: number | null;
+  activity?: ChatActivity | null;
+}): ChatActivity | null {
+  if (body.running !== true) return null;
+  if (body.queued === true) {
+    const position = body.queuePosition;
+    const place = typeof position === "number" && position > 0 ? ` (${position})` : "";
+    return { thought: "", steps: [], status: `Waiting for a run slot…${place}` };
+  }
+  return activityOf(body.activity) ?? EMPTY_CHAT_ACTIVITY;
+}
+
 function activityOf(value: ChatActivity | null | undefined): ChatActivity | null {
   if (!value || typeof value !== "object") return null;
   return {
@@ -581,13 +596,15 @@ export function AgentsPage({
       messages: ChatMessage[];
       hasMore?: boolean;
       running: boolean;
+      queued?: boolean;
+      queuePosition?: number | null;
       activity?: ChatActivity | null;
     }>(`/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`)
       .then((body) => {
         if (cancelled || pendingRef.current[agentId] || stoppingRef.current) return;
         applyMessagePage(agentId, body, "replace");
         setRunning(agentId, body.running === true);
-        setActivity(agentId, body.running ? activityOf(body.activity) : null);
+        setActivity(agentId, activityForTurn(body));
         mergeAgent(body.agent);
       })
       .catch((err: unknown) => {
@@ -612,6 +629,8 @@ export function AgentsPage({
         messages: ChatMessage[];
         hasMore?: boolean;
         running: boolean;
+        queued?: boolean;
+        queuePosition?: number | null;
         activity?: ChatActivity | null;
       }>(`/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`);
       if (cancelled || pendingRef.current[agentId] || stoppingRef.current) return;
@@ -620,7 +639,7 @@ export function AgentsPage({
       if ((runningRef.current[agentId] === true) !== (body.running === true)) {
         setRunning(agentId, body.running === true);
       }
-      setActivity(agentId, body.running ? activityOf(body.activity) : null);
+      setActivity(agentId, activityForTurn(body));
     }
 
     void pull().catch(() => undefined);
@@ -734,7 +753,13 @@ export function AgentsPage({
     }));
     const controller = new AbortController();
     submitAbort.current = controller;
-    const request = api<{ messages: ChatMessage[]; hasMore?: boolean; running: boolean }>(
+    const request = api<{
+      messages: ChatMessage[];
+      hasMore?: boolean;
+      running: boolean;
+      queued?: boolean;
+      queuePosition?: number | null;
+    }>(
       `/api/agents/${agentId}/messages`,
       {
         method: "POST",
@@ -747,14 +772,21 @@ export function AgentsPage({
       const body = await request;
       applyMessagePage(agentId, body, "merge");
       setRunning(agentId, body.running === true);
+      setActivity(agentId, activityForTurn(body));
     } catch (err) {
       if (wasAborted(err) || stoppingRef.current) return;
       try {
-        const body = await api<{ messages: ChatMessage[]; hasMore?: boolean; running: boolean }>(
-          `/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`,
-        );
+        const body = await api<{
+          messages: ChatMessage[];
+          hasMore?: boolean;
+          running: boolean;
+          queued?: boolean;
+          queuePosition?: number | null;
+          activity?: ChatActivity | null;
+        }>(`/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`);
         applyMessagePage(agentId, body, "merge");
         setRunning(agentId, body.running === true);
+        setActivity(agentId, activityForTurn(body));
       } catch {
         applyMessagePage(agentId, { messages: previous, hasMore: hasMoreRef.current[agentId] }, "replace");
       }
@@ -852,7 +884,13 @@ export function AgentsPage({
     }));
     const controller = new AbortController();
     submitAbort.current = controller;
-    const request = api<{ messages: ChatMessage[]; hasMore?: boolean; running: boolean }>(
+    const request = api<{
+      messages: ChatMessage[];
+      hasMore?: boolean;
+      running: boolean;
+      queued?: boolean;
+      queuePosition?: number | null;
+    }>(
       `/api/agents/${agentId}/messages`,
       {
         method: "POST",
@@ -868,14 +906,21 @@ export function AgentsPage({
       const body = await request;
       applyMessagePage(agentId, body, "merge");
       setRunning(agentId, body.running === true);
+      setActivity(agentId, activityForTurn(body));
     } catch (err) {
       if (wasAborted(err) || stoppingRef.current) return;
       try {
-        const body = await api<{ messages: ChatMessage[]; hasMore?: boolean; running: boolean }>(
-          `/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`,
-        );
+        const body = await api<{
+          messages: ChatMessage[];
+          hasMore?: boolean;
+          running: boolean;
+          queued?: boolean;
+          queuePosition?: number | null;
+          activity?: ChatActivity | null;
+        }>(`/api/agents/${agentId}/messages?limit=${CHAT_PAGE_SIZE}`);
         applyMessagePage(agentId, body, "merge");
         setRunning(agentId, body.running === true);
+        setActivity(agentId, activityForTurn(body));
       } catch {
         setMessagesByAgent((current) => ({
           ...current,

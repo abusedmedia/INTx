@@ -5,6 +5,7 @@ import {
   DEFAULT_COMPANY_NAME,
   liveDictationEnabled,
   readAccent,
+  readAgentTurnConcurrency,
   readCompanyLogo,
   readCompanyName,
 } from "./deployment.ts";
@@ -30,6 +31,15 @@ test("company name falls back to INTx", () => {
   assert.equal(readCompanyName(env({ COMPANY_NAME: "Acme" })), "Acme");
   assert.equal(readCompanyName(env({ COMPANY_NAME: "  " })), DEFAULT_COMPANY_NAME);
   assert.equal(readCompanyName(env({})), DEFAULT_COMPANY_NAME);
+});
+
+test("agent turn concurrency is a positive integer", () => {
+  assert.equal(readAgentTurnConcurrency(env({ AGENT_TURN_CONCURRENCY: "3" })), 3);
+  assert.equal(readAgentTurnConcurrency(env({ AGENT_TURN_CONCURRENCY: " 12 " })), 12);
+  assert.equal(readAgentTurnConcurrency(env({ AGENT_TURN_CONCURRENCY: "" })), null);
+  assert.equal(readAgentTurnConcurrency(env({ AGENT_TURN_CONCURRENCY: "0" })), null);
+  assert.equal(readAgentTurnConcurrency(env({ AGENT_TURN_CONCURRENCY: "3.5" })), null);
+  assert.equal(readAgentTurnConcurrency(env({})), null);
 });
 
 test("company logo trims empty to blank", () => {

@@ -17,7 +17,7 @@ import { readAgentFileCallInput, readAgentFileCallsInput } from "./agents/agent-
 import { readAgentFileCalls, writeAgentFileCalls } from "./agents/agent-file-call-db";
 import { runAgentFileContract } from "./agents/agent-file-run";
 import { deleteOwnedAgent, ensureAgentChat, readAgentStoreTables, startAgentTurn } from "./agents/agent-stub";
-import { agentStoreIsRunning, readChatActivity, readRun } from "./activities/runs-db";
+import { readChatActivity, readRun, readViewerTurn } from "./activities/runs-db";
 import {
   createAgent,
   getAgentAccess,
@@ -713,7 +713,7 @@ app.post("/api/agents/:agentId/schedule/test", async (c) => {
       status,
     );
   }
-  return c.json({ runId: started.runId, status: "running" }, 202);
+  return c.json({ runId: started.runId, status: started.queued ? "queued" : "running" }, 202);
 });
 
 app.post("/api/agents/:agentId/api-token", async (c) => {
@@ -774,7 +774,7 @@ app.post("/api/agents/:agentId/run", async (c) => {
       status,
     );
   }
-  return c.json({ runId: started.runId, status: "running" }, 202);
+  return c.json({ runId: started.runId, status: started.queued ? "queued" : "running" }, 202);
 });
 
 app.get("/api/agents/:agentId/runs/:runId", async (c) => {
@@ -879,13 +879,15 @@ app.get("/api/agents/:agentId/messages", async (c) => {
   }
   const page = await listChatMessagePage(c.env, agentId, { limit, beforeId }, user.id);
   if ("error" in page) return c.json({ error: page.error }, 400);
-  const running = await agentStoreIsRunning(c.env, agentId, user.id);
+  const turn = await readViewerTurn(c.env, agentId, user.id);
   return c.json({
     agent: { ...toAgentView(access.agent), role: access.role },
     messages: page.messages,
     hasMore: page.hasMore,
-    running,
-    activity: running ? await readChatActivity(c.env, agentId, user.id) : null,
+    running: turn.running,
+    queued: turn.queued,
+    queuePosition: turn.queuePosition,
+    activity: turn.running && !turn.queued ? await readChatActivity(c.env, agentId, user.id) : null,
   });
 });
 
@@ -943,7 +945,16 @@ app.post("/api/agents/:agentId/messages", async (c) => {
     await stopChatTurn(c.env, user.id, agentId);
     return c.json({ error: "Stopped." }, 400);
   }
-  return c.json({ messages: accepted.messages, hasMore: accepted.hasMore, running: true }, 202);
+  return c.json(
+    {
+      messages: accepted.messages,
+      hasMore: accepted.hasMore,
+      running: true,
+      queued: accepted.queued,
+      queuePosition: accepted.queuePosition,
+    },
+    202,
+  );
 });
 
 app.get("/api/agents/:agentId/documents/:documentId", async (c) => {
@@ -1389,6 +1400,7 @@ function isUpload(value: unknown): value is Blob {
 }
 
 export { PlatformAgent } from "./agents/agent";
+export { AgentTurnGate } from "./agents/agent-turn-gate";
 export { ToolOutbound } from "./tools/tool-outbound";
 export { TurnWorkflow } from "./agents/turn-workflow";
 export { JobWorkflow } from "./workflows/job-workflow";
