@@ -7,6 +7,7 @@ import {
   grantSubject,
   oauthInstanceKey,
   readConnectionRequired,
+  sharedConnectFromAppOrAgent,
   SHARED_SUBJECT,
 } from "./connection.ts";
 
@@ -42,4 +43,13 @@ test("return paths stay on the app, the agent, or the tool", () => {
   assert.equal(connectionReturnPath("//evil.example", { appId: app }), null);
   assert.equal(oauthInstanceKey(`${tool}_search`), tool);
   assert.equal(oauthInstanceKey(tool), tool);
+});
+
+test("shared connect from an app or agent return path is recognized", () => {
+  const app = "11111111-1111-1111-1111-111111111111";
+  const agent = "22222222-2222-2222-2222-222222222222";
+  assert.equal(sharedConnectFromAppOrAgent(`/apps?i=${app}`), true);
+  assert.equal(sharedConnectFromAppOrAgent(`/agents?a=${agent}`), true);
+  assert.equal(sharedConnectFromAppOrAgent("/tools?t=t0123456789abcdef0123"), false);
+  assert.equal(sharedConnectFromAppOrAgent("//evil.example/apps"), false);
 });

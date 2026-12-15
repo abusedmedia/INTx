@@ -9,6 +9,7 @@ export type StoredGrant = {
   access_token: string;
   access_expires_at: string;
   scope: string;
+  connected_by_user_id: string;
 };
 
 export type PendingOauth = {
@@ -33,7 +34,7 @@ export type PendingOauth = {
 export async function readStoredGrant(env: Env, toolKey: string, subject: string): Promise<StoredGrant | null> {
   return env.DB.prepare(
     `SELECT provider, resource, issuer, token_endpoint, client_id, client_secret, refresh_token, access_token,
-            access_expires_at, scope
+            access_expires_at, scope, connected_by_user_id
      FROM tool_oauth_grants WHERE tool_key = ? AND subject = ?`,
   )
     .bind(toolKey, subject)
@@ -49,8 +50,8 @@ export async function writeStoredGrant(
   await env.DB.prepare(
     `INSERT INTO tool_oauth_grants (
        tool_key, subject, provider, resource, issuer, token_endpoint, client_id, client_secret,
-       refresh_token, access_token, access_expires_at, scope, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       refresh_token, access_token, access_expires_at, scope, connected_by_user_id, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(tool_key, subject) DO UPDATE SET
        provider = excluded.provider,
        resource = excluded.resource,
@@ -62,6 +63,7 @@ export async function writeStoredGrant(
        access_token = excluded.access_token,
        access_expires_at = excluded.access_expires_at,
        scope = excluded.scope,
+       connected_by_user_id = excluded.connected_by_user_id,
        updated_at = excluded.updated_at`,
   )
     .bind(
@@ -77,6 +79,7 @@ export async function writeStoredGrant(
       grant.access_token,
       grant.access_expires_at,
       grant.scope,
+      grant.connected_by_user_id,
       new Date().toISOString(),
     )
     .run();

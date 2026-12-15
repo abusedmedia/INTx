@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { decryptSecret, encryptSecret, randomToken } from "../auth/crypto.ts";
-import { getSessionUser, userIsAdmin, type AppEnv } from "../auth/auth.ts";
-import { editingForUser } from "../access/groups-db.ts";
+import { getSessionUser, type AppEnv } from "../auth/auth.ts";
+import { mayConnectSharedAccount } from "./shared-connection-access.ts";
 import { deploymentOrigin } from "../mcp/mcp-oauth.ts";
 import { mcpListTools, type McpAuth } from "../../tools/mcp/client.ts";
 import { MCP_CONNECT, MCP_PLUGIN_KEY, MCP_RECONNECT, MCP_TOKEN_REFUSED } from "../../tools/mcp/key.ts";
@@ -46,6 +46,7 @@ type GrantRow = {
   access_token: string;
   access_expires_at: string;
   scope: string;
+  connected_by_user_id: string;
 };
 
 export function mountMcpClientOauth(app: Hono<AppEnv>): void {
@@ -238,9 +239,12 @@ async function finishMcpOauth(c: Context<AppEnv>): Promise<Response> {
   const user = await getSessionUser(c);
   if (!user || user.id !== row.user_id) return back("state");
   if (row.subject === SHARED_SUBJECT) {
-    const admin = userIsAdmin(c.env, user.email);
-    const editing = await editingForUser(c.env, user.id, admin);
-    if (!editing.includes("tools")) return back("editing");
+    const allowed = await mayConnectSharedAccount(c.env, user, {
+      appId: "",
+      agentId: "",
+      returnPath: row.return_path,
+    });
+    if (!allowed) return back("editing");
   }
   const loaded = await loadMcpInstance(c.env, row.tool_key);
   if ("error" in loaded || loaded.token || canonicalUrl(loaded.url) !== row.resource) {
@@ -304,6 +308,7 @@ async function usableAccess(
     env,
     {
       tool_key: toolKey,
+      user_id: grant.connected_by_user_id,
       subject: grant.subject,
       resource: grant.resource,
       issuer: grant.issuer,
@@ -527,6 +532,7 @@ async function writeGrant(
   env: Env,
   row: {
     tool_key: string;
+    user_id: string;
     subject: string;
     resource: string;
     issuer: string;
@@ -550,6 +556,7 @@ async function writeGrant(
     access_token: await seal(env, token.accessToken),
     access_expires_at: expires,
     scope: row.scope,
+    connected_by_user_id: row.user_id,
   });
   return { ok: true };
 }

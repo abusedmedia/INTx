@@ -30,6 +30,20 @@ export function grantSubject(mode: AccountMode, userId: string): string {
   return mode === "personal" ? userId : SHARED_SUBJECT;
 }
 
+/** Shared connect from an app or agent page; access to that tool was checked when sign-in started. */
+export function sharedConnectFromAppOrAgent(returnPath: string): boolean {
+  if (!returnPath.startsWith("/") || returnPath.startsWith("//") || returnPath.length > 500) return false;
+  try {
+    const url = new URL(returnPath, "https://intx.local");
+    if (url.origin !== "https://intx.local" || url.username || url.password) return false;
+    if (url.pathname === "/agents" && url.searchParams.get("a")) return true;
+    if (url.pathname === "/apps" && url.searchParams.get("i")) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function connectionRequired(toolKey: string, name: string, mode: AccountMode): string {
   const body: ConnectionRequired = {
     connection: "required",

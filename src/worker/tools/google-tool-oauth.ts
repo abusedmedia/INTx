@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
-import { editingForUser } from "../access/groups-db.ts";
-import { getSessionUser, userIsAdmin, type AppEnv } from "../auth/auth.ts";
+import { mayConnectSharedAccount } from "./shared-connection-access.ts";
+import { getSessionUser, type AppEnv } from "../auth/auth.ts";
 import { decryptSecret, encryptSecret, randomToken } from "../auth/crypto.ts";
 import { deploymentOrigin } from "../mcp/mcp-oauth.ts";
 import { accountMode, grantSubject, SHARED_SUBJECT, type AccountMode } from "../../tools/connection.ts";
@@ -131,9 +131,12 @@ export async function finishGoogleOauth(c: Context<AppEnv>, allowed: ReadonlySet
   const user = await getSessionUser(c);
   if (!user || user.id !== row.user_id) return back("state");
   if (row.subject === SHARED_SUBJECT) {
-    const admin = userIsAdmin(c.env, user.email);
-    const editing = await editingForUser(c.env, user.id, admin);
-    if (!editing.includes("tools")) return back("editing");
+    const allowed = await mayConnectSharedAccount(c.env, user, {
+      appId: "",
+      agentId: "",
+      returnPath: row.return_path,
+    });
+    if (!allowed) return back("editing");
   }
   let clientSecret = "";
   try {
@@ -167,6 +170,7 @@ export async function finishGoogleOauth(c: Context<AppEnv>, allowed: ReadonlySet
     access_token: "",
     access_expires_at: "",
     scope: row.scope,
+    connected_by_user_id: row.user_id,
   });
   await bumpToolCacheGeneration(c.env, row.tool_key);
   return back("ok");

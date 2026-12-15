@@ -8,6 +8,7 @@ type Status = {
   connected: boolean;
   usingSecret?: boolean;
   canConnect: boolean;
+  connectedBy?: { name: string; email: string } | null;
   name: string;
 };
 
@@ -65,23 +66,43 @@ export function ConnectionPanel({ toolKey }: { toolKey: string }) {
 
   const mode = status?.mode === "shared" ? "Shared account." : "Personal account.";
   const state = status?.connected ? "Connected." : status?.usingSecret ? "Using the Worker secret." : "Not connected.";
+  const by =
+    status?.connected && status.connectedBy
+      ? status.mode === "shared"
+        ? `Connected by ${status.connectedBy.name || status.connectedBy.email}.`
+        : `Connected as ${status.connectedBy.name || status.connectedBy.email}.`
+      : null;
+  const needTools =
+    status && status.mode === "shared" && !status.canConnect && !status.connected
+      ? "You need access to Tools to connect this shared account."
+      : null;
   return (
     <Stack gap="xs">
       <Text size="sm" c="dimmed">
         {status ? `${mode} ${state}` : "Checking the connection."}
       </Text>
+      {by ? (
+        <Text size="sm" c="dimmed">
+          {by}
+        </Text>
+      ) : null}
       <Group gap="xs">
-        {status && !status.connected ? (
+        {status && !status.connected && status.canConnect ? (
           <Button size="sm" loading={busy} onClick={() => void connect()}>
             Connect
           </Button>
         ) : null}
-        {status?.connected ? (
+        {status?.connected && status.canConnect ? (
           <Button size="sm" variant="default" loading={busy} onClick={() => void disconnect()}>
             Disconnect
           </Button>
         ) : null}
       </Group>
+      {needTools ? (
+        <Text size="sm" c="dimmed">
+          {needTools}
+        </Text>
+      ) : null}
       {note ? (
         <Text size="sm" c="red">
           {note}

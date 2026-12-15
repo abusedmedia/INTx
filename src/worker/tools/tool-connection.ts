@@ -1,4 +1,5 @@
-import { editingForUser, sectionsForUser } from "../access/groups-db.ts";
+import { sectionsForUser } from "../access/groups-db.ts";
+import { readUser } from "../access/users-db.ts";
 import { getAgentAccess } from "../agents/agents-db.ts";
 import { openInterface, readAppFocus } from "../apps/apps-db.ts";
 import { userIsAdmin } from "../auth/auth.ts";
@@ -24,12 +25,19 @@ import { beginFileOauth } from "./google-tool-oauth.ts";
 import { beginMcpOauth } from "./mcp-client-oauth.ts";
 import { bumpToolCacheGeneration } from "./tool-cache.ts";
 import { deleteStoredGrant, readStoredGrant } from "./tool-oauth-store.ts";
+import { mayConnectSharedAccount } from "./shared-connection-access.ts";
+
+export type ConnectionConnectedBy = {
+  name: string;
+  email: string;
+};
 
 export type ConnectionStatus = {
   mode: AccountMode;
   connected: boolean;
   usingSecret: boolean;
   canConnect: boolean;
+  connectedBy: ConnectionConnectedBy | null;
   name: string;
   toolKey: string;
 };
@@ -121,19 +129,46 @@ async function openConnection(
   const mode = instance.pluginKey === "gmail" ? gmailMode(values) : accountMode(values, "shared");
   const allowed = await mayUse(env, user, instance.key, appId, agentId);
   if (!allowed) return { error: "That tool is not available.", status: 404 };
-  const admin = userIsAdmin(env, user.email);
-  const editing = await editingForUser(env, user.id, admin);
-  const canConnect = mode === "shared" ? editing.includes("tools") : true;
-  if (starting && !canConnect) return { error: "An editor connects this shared account.", status: 403 };
+  const canConnect =
+    mode === "personal" ? true : await mayConnectSharedAccount(env, user, { appId, agentId, returnPath: "" });
+  if (starting && !canConnect) {
+    return { error: "You need access to Tools to connect this shared account.", status: 403 };
+  }
   const subject = grantSubject(mode, user.id);
   const account = await connectedAccount(env, instance, subject, values, mode);
+  const connectedBy = account.connected
+    ? await readConnectedBy(env, instance.key, subject, mode, user.id)
+    : null;
   return {
     instance,
     values,
     mode,
     subject,
-    status: { mode, connected: account.connected, usingSecret: account.usingSecret, canConnect, name: instance.name, toolKey: instance.key },
+    status: {
+      mode,
+      connected: account.connected,
+      usingSecret: account.usingSecret,
+      canConnect,
+      connectedBy,
+      name: instance.name,
+      toolKey: instance.key,
+    },
   };
+}
+
+async function readConnectedBy(
+  env: Env,
+  toolKey: string,
+  subject: string,
+  mode: AccountMode,
+  viewerId: string,
+): Promise<ConnectionConnectedBy | null> {
+  const row = await readStoredGrant(env, toolKey, subject);
+  const byId = row?.connected_by_user_id?.trim() || (mode === "personal" ? viewerId : "");
+  if (!byId) return null;
+  const person = await readUser(env, byId);
+  if (!person) return null;
+  return { name: person.name, email: person.email };
 }
 
 async function connectedAccount(

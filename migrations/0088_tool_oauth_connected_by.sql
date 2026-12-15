@@ -1,0 +1,1 @@
+ALTER TABLE tool_oauth_grants ADD COLUMN connected_by_user_id TEXT NOT NULL DEFAULT '';
