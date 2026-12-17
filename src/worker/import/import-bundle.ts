@@ -27,6 +27,7 @@ import {
   type PortableStep,
   type ToolRef,
 } from "./format.ts";
+import { importProvider } from "../llm/provider-import.ts";
 import { createImportedTool, rollbackImportedTool, toolExportItem } from "./create-imported-tool.ts";
 import { resolveToolRef, toolCandidates, type ToolCandidate } from "./tool-resolve.ts";
 
@@ -51,6 +52,9 @@ export async function importBundle(
   doc: ExportDocument,
   options: { dryRun?: boolean } = {},
 ): Promise<ImportResult | { error: string }> {
+  if (doc.primary.kind === "provider" || doc.items.some((item) => item.kind === "provider")) {
+    return importProvider(env, user, doc, options);
+  }
   if (doc.primary.kind === "tool") {
     return importToolBundle(env, user, doc, options);
   }
@@ -309,7 +313,7 @@ async function rollback(env: Env, userId: string, created: readonly Created[]): 
       if (item.kind === "app") await deleteApp(env, userId, item.id);
       else if (item.kind === "workflow") await deleteWorkflow(env, userId, item.id);
       else if (item.kind === "tool") await rollbackImportedTool(env, item.id);
-      else await deleteOwnedAgent(env, userId, item.id);
+      else if (item.kind === "agent") await deleteOwnedAgent(env, userId, item.id);
     } catch {
       // Keep removing the rest of this import.
     }
@@ -499,7 +503,15 @@ async function editingError(
   ]);
   for (const kind of kinds) {
     const section =
-      kind === "app" ? "apps" : kind === "agent" ? "agents" : kind === "tool" ? "tools" : "workflows";
+      kind === "app"
+        ? "apps"
+        : kind === "agent"
+          ? "agents"
+          : kind === "tool"
+            ? "tools"
+            : kind === "provider"
+              ? "models"
+              : "workflows";
     if (!sections.includes(section)) return "This section is not open to you.";
     if (!editing.includes(section)) return "Editing is not open for this section.";
   }

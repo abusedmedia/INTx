@@ -2,8 +2,7 @@ import { Alert, Box, Button, Center, Paper, Select, Stack, Text, Textarea } from
 import { useMemo, useState, useEffect } from "react";
 import { DEFAULT_AGENT_INSTRUCTIONS, MAX_AGENT_INSTRUCTIONS } from "../../worker/agents/agents-defaults";
 import {
-  LLM_PROVIDER_IDS,
-  llmProvider,
+  groupedModelOptions,
   modelRefKey,
   offeredModels,
   parseModelRefKey,
@@ -58,6 +57,7 @@ export function SettingsPage({
 }) {
   const [agentPrompt, setAgentPrompt] = useState(DEFAULT_AGENT_INSTRUCTIONS);
   const [offers, setOffers] = useState<LlmModelRef[]>([]);
+  const [providerNames, setProviderNames] = useState<Record<string, string>>({});
   const [appModelKey, setAppModelKey] = useState("");
   const [agentModelKey, setAgentModelKey] = useState("");
   const [promptReady, setPromptReady] = useState(false);
@@ -78,6 +78,7 @@ export function SettingsPage({
         allowed: Record<LlmProviderId, LlmAllowedModel[]>;
         apiKeys: Record<LlmProviderId, boolean>;
         cloudflareDefault: string;
+        custom?: { id: string; name: string; secretSet: boolean; models: LlmAllowedModel[] }[];
       };
       appModel: LlmModelRef | null;
       agentModel: LlmModelRef | null;
@@ -85,11 +86,14 @@ export function SettingsPage({
     }>("/api/admin/settings")
       .then((body) => {
         setAgentPrompt(body.agentPrompt.trim() || DEFAULT_AGENT_INSTRUCTIONS);
+        const custom = body.llm.custom ?? [];
+        setProviderNames(Object.fromEntries(custom.map((item) => [item.id, item.name])));
         setOffers(
           offeredModels({
             allowed: body.llm.allowed,
             keys: body.llm.apiKeys,
             cloudflareModel: body.llm.cloudflareDefault,
+            custom: custom.map((item) => ({ id: item.id, ready: item.secretSet, models: item.models })),
           }),
         );
         setAppModelKey(body.appModel ? modelRefKey(body.appModel) : "");
@@ -226,6 +230,7 @@ export function SettingsPage({
                 appModelKey={appModelKey}
                 agentModelKey={agentModelKey}
                 offers={offers}
+                providerNames={providerNames}
                 ready={promptReady}
                 editing={pageEditing}
                 saving={savingAgents}
@@ -264,6 +269,7 @@ function AgentsDefaults({
   appModelKey,
   agentModelKey,
   offers,
+  providerNames,
   ready,
   editing,
   saving,
@@ -277,6 +283,7 @@ function AgentsDefaults({
   appModelKey: string;
   agentModelKey: string;
   offers: LlmModelRef[];
+  providerNames: Record<string, string>;
   ready: boolean;
   editing: boolean;
   saving: boolean;
@@ -286,16 +293,7 @@ function AgentsDefaults({
   onSave: () => void;
   saved: boolean;
 }) {
-  const data = useMemo(
-    () =>
-      LLM_PROVIDER_IDS.flatMap((id) => {
-        const items = offers
-          .filter((item) => item.provider === id)
-          .map((item) => ({ value: modelRefKey(item), label: item.model }));
-        return items.length > 0 ? [{ group: llmProvider(id).label, items }] : [];
-      }),
-    [offers],
-  );
+  const data = useMemo(() => groupedModelOptions(offers, providerNames), [offers, providerNames]);
   const disabled = !editing || !ready || saving;
   const appOffered = Boolean(offeredRef(appModelKey, offers));
   const agentOffered = Boolean(offeredRef(agentModelKey, offers));

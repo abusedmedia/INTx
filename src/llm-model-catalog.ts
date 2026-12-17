@@ -228,7 +228,7 @@ export const LLM_MODEL_CATALOG: CatalogModel[] = [
   },
 ];
 
-export function catalogForProvider(provider: LlmProviderId): CatalogModel[] {
+export function catalogForProvider(provider: string): CatalogModel[] {
   return LLM_MODEL_CATALOG.filter((model) => model.provider === provider);
 }
 

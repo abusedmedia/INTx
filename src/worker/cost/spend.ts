@@ -100,7 +100,7 @@ export async function writeToolPricing(env: Env, toolKey: string, pricing: Resou
 
 export async function modelPricing(env: Env, provider: string, model: string): Promise<ResourcePricing> {
   const config = await readLlmPublic(env);
-  const allowed = findAllowedModel(config.allowed, provider, model);
+  const allowed = findAllowedModel(config.allowed, provider, model, config.custom);
   return {
     inputPerMillion: allowed?.inputPerMillion ?? null,
     outputPerMillion: allowed?.outputPerMillion ?? null,

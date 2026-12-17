@@ -45,7 +45,7 @@ export type LlmProviderInfo = {
 };
 
 export type LlmModelRef = {
-  provider: LlmProviderId;
+  provider: string;
   model: string;
 };
 
@@ -162,8 +162,15 @@ export const LLM_PROVIDERS: LlmProviderInfo[] = [
   },
 ];
 
+const PROVIDER_ID = /^[a-z][a-z0-9_]{0,39}$/;
+
 export function isLlmProviderId(value: string): value is LlmProviderId {
   return (LLM_PROVIDER_IDS as readonly string[]).includes(value);
+}
+
+/** Built-in ids and ids created in Models. */
+export function isProviderId(value: string): boolean {
+  return PROVIDER_ID.test(value);
 }
 
 export function llmProvider(id: LlmProviderId): LlmProviderInfo {
@@ -204,12 +211,16 @@ export function providerSecretValue(
   return value || null;
 }
 
+export function chatCompletionsUrl(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+}
+
 export function providerChatCompletionsUrl(id: LlmProviderId): string | null {
   const provider = llmProvider(id);
   if ((provider.apiKind !== "openai" && provider.apiKind !== "openai_compatible") || !provider.baseUrl) {
     return null;
   }
-  return `${provider.baseUrl}/chat/completions`;
+  return chatCompletionsUrl(provider.baseUrl);
 }
 
 /** Responses API is OpenAI's own host. Compatible providers use chat completions. */
@@ -228,8 +239,10 @@ export function isLlmModel(provider: LlmProviderId, model: string): boolean {
   return llmProvider(provider).modelIdPattern.test(model);
 }
 
-function modelIdError(provider: LlmProviderId): string {
-  return llmProvider(provider).modelHint.replace(/\.$/, "") + ".";
+export const CUSTOM_MODEL_HINT = "Model id from that host, such as llama-3.3-70b or org/model.";
+
+function hintError(hint: string): string {
+  return hint.replace(/\.$/, "") + ".";
 }
 
 function parseAllowedEntry(item: unknown): LlmAllowedModel | null {
@@ -253,14 +266,14 @@ function parseAllowedEntry(item: unknown): LlmAllowedModel | null {
   };
 }
 
-export function normalizeAllowedModels(
-  provider: LlmProviderId,
+function normalizeModelList(
+  pattern: RegExp,
+  hint: string,
   models: readonly (string | LlmAllowedModelInput)[],
 ): { ok: true; models: LlmAllowedModel[] } | { ok: false; error: string } {
   if (models.length > MAX_ALLOWED_MODELS) {
     return { ok: false, error: `Add at most ${MAX_ALLOWED_MODELS} models.` };
   }
-  const pattern = llmProvider(provider).modelIdPattern;
   const cleaned: LlmAllowedModel[] = [];
   for (const raw of models) {
     const id =
@@ -268,7 +281,7 @@ export function normalizeAllowedModels(
         ? raw.trim()
         : (typeof raw.id === "string" ? raw.id : typeof raw.model === "string" ? raw.model : "").trim();
     if (!id) return { ok: false, error: "Name each model." };
-    if (!pattern.test(id)) return { ok: false, error: modelIdError(provider) };
+    if (!pattern.test(id)) return { ok: false, error: hintError(hint) };
     if (cleaned.some((item) => item.id === id)) return { ok: false, error: "Each model can appear once." };
     const input = normalizePerMillion(typeof raw === "string" ? null : raw.inputPerMillion);
     if (!input.ok) return input;
@@ -279,6 +292,20 @@ export function normalizeAllowedModels(
     cleaned.push({ id, inputPerMillion: input.value, outputPerMillion: output.value, tokensPerCall: tokens.value });
   }
   return { ok: true, models: cleaned };
+}
+
+export function normalizeAllowedModels(
+  provider: LlmProviderId,
+  models: readonly (string | LlmAllowedModelInput)[],
+): { ok: true; models: LlmAllowedModel[] } | { ok: false; error: string } {
+  const info = llmProvider(provider);
+  return normalizeModelList(info.modelIdPattern, info.modelHint, models);
+}
+
+export function normalizeCustomModels(
+  models: readonly (string | LlmAllowedModelInput)[],
+): { ok: true; models: LlmAllowedModel[] } | { ok: false; error: string } {
+  return normalizeModelList(SLASH_MODEL, CUSTOM_MODEL_HINT, models);
 }
 
 /** `listJson` null means the allowed-list setting was never saved. Accepts legacy string[] rows. */
@@ -314,9 +341,10 @@ export function findAllowedModel(
   allowed: Record<LlmProviderId, readonly LlmAllowedModel[]>,
   provider: string,
   model: string,
+  custom: readonly { id: string; models: readonly LlmAllowedModel[] }[] = [],
 ): LlmAllowedModel | null {
-  if (!isLlmProviderId(provider)) return null;
-  return allowed[provider].find((item) => item.id === model) ?? null;
+  if (isLlmProviderId(provider)) return allowed[provider].find((item) => item.id === model) ?? null;
+  return custom.find((item) => item.id === provider)?.models.find((item) => item.id === model) ?? null;
 }
 
 export function ratesForModel(model: LlmAllowedModel | null): LlmModelRates {
@@ -348,14 +376,34 @@ export function parseModelRefKey(value: string): LlmModelRef | null {
   if (splitAt < 1) return null;
   const provider = value.slice(0, splitAt);
   const model = value.slice(splitAt + 1);
-  if (!isLlmProviderId(provider) || model.length < 1) return null;
+  if (!isProviderId(provider) || model.length < 1) return null;
   return { provider, model };
+}
+
+export function groupedModelOptions(
+  offers: readonly LlmModelRef[],
+  names: Readonly<Record<string, string>> = {},
+): { group: string; items: { value: string; label: string }[] }[] {
+  const order: string[] = [];
+  for (const id of LLM_PROVIDER_IDS) {
+    if (offers.some((item) => item.provider === id)) order.push(id);
+  }
+  for (const offer of offers) {
+    if (!order.includes(offer.provider)) order.push(offer.provider);
+  }
+  return order.map((id) => ({
+    group: isLlmProviderId(id) ? llmProvider(id).label : names[id] || id,
+    items: offers
+      .filter((item) => item.provider === id)
+      .map((item) => ({ value: modelRefKey(item), label: item.model })),
+  }));
 }
 
 export function offeredModels(input: {
   allowed: Record<LlmProviderId, readonly LlmAllowedModel[]>;
   keys: Record<LlmProviderId, boolean>;
   cloudflareModel: string;
+  custom?: readonly { id: string; ready: boolean; models: readonly LlmAllowedModel[] }[];
 }): LlmModelRef[] {
   const offers: LlmModelRef[] = [];
   for (const provider of LLM_PROVIDERS) {
@@ -373,6 +421,10 @@ export function offeredModels(input: {
     for (const model of allowedModelIds(input.allowed[provider.id])) {
       offers.push({ provider: provider.id, model });
     }
+  }
+  for (const provider of input.custom ?? []) {
+    if (!provider.ready) continue;
+    for (const model of allowedModelIds(provider.models)) offers.push({ provider: provider.id, model });
   }
   return offers;
 }

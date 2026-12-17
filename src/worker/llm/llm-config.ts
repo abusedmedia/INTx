@@ -1,46 +1,70 @@
+import { isCustomProviderId, workerSecretValue } from "../../llm-custom-provider.ts";
 import {
+  chatCompletionsUrl,
   emptyAllowed,
   findOffer,
   isLlmProviderId,
+  LLM_PROVIDERS,
   LLM_PROVIDER_IDS,
   llmKeysPresent,
+  llmProvider,
   llmProviderSecret,
   modelRefKey,
   normalizeAllowedModels,
+  normalizeCustomModels,
   offeredModels,
   parseModelRefKey,
   parseStoredAllowed,
+  providerChatCompletionsUrl,
+  providerResponsesUrl,
   providerSecretValue,
   resolveAgentModel,
   resolveAppModel,
   type LlmAllowedModel,
   type LlmAllowedModelInput,
+  type LlmApiKind,
   type LlmModelRef,
   type LlmProviderId,
   type LlmSecretName,
 } from "../../llm-providers.ts";
+import { listCustomProviders, readCustomProvider } from "./custom-provider-db.ts";
+
+export type CustomProviderView = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  secretName: string;
+  secretSet: boolean;
+  models: LlmAllowedModel[];
+};
 
 export type LlmPublicConfig = {
   allowed: Record<LlmProviderId, LlmAllowedModel[]>;
   apiKeys: Record<LlmProviderId, boolean>;
   cloudflareDefault: string;
+  custom: CustomProviderView[];
 };
 
 export type LlmRuntimeConfig = {
-  provider: LlmProviderId;
+  provider: string;
   model: string;
   apiKey: string | null;
+  apiKind: LlmApiKind;
+  label: string;
+  secretEnv: string | null;
+  chatUrl: string | null;
+  responsesUrl: string | null;
 };
 
-function allowedKey(provider: LlmProviderId): string {
+function allowedKey(provider: string): string {
   return `llm_allowed_${provider}`;
 }
 
-function defaultKey(provider: LlmProviderId): string {
+function defaultKey(provider: string): string {
   return `llm_default_${provider}`;
 }
 
-function modelKey(provider: LlmProviderId): string {
+function modelKey(provider: string): string {
   return `llm_model_${provider}`;
 }
 
@@ -89,34 +113,66 @@ function secretBag(env: Env): Partial<Record<LlmSecretName, string | undefined>>
 }
 
 export async function readLlmPublic(env: Env): Promise<LlmPublicConfig> {
+  const customRows = await listCustomProviders(env);
   const keys = ["ai_model"];
-  for (const id of LLM_PROVIDER_IDS) {
-    keys.push(allowedKey(id), modelKey(id));
-  }
+  for (const id of LLM_PROVIDER_IDS) keys.push(allowedKey(id), modelKey(id));
+  for (const row of customRows) keys.push(allowedKey(row.id));
   const stored = await readSettingMap(env, keys);
   const allowed = emptyAllowed();
   for (const id of LLM_PROVIDER_IDS) allowed[id] = storedModels(stored, id);
+  const custom: CustomProviderView[] = customRows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    baseUrl: row.baseUrl,
+    secretName: row.secretName,
+    secretSet: Boolean(workerSecretValue(env, row.secretName)),
+    models: parseStoredAllowed(stored.has(allowedKey(row.id)) ? stored.get(allowedKey(row.id)) ?? null : null, ""),
+  }));
   return {
     allowed,
     apiKeys: llmKeysPresent(secretBag(env)),
     cloudflareDefault: env.AI_MODEL,
+    custom,
   };
 }
 
-export async function readLlmOffers(env: Env): Promise<LlmModelRef[]> {
-  const pub = await readLlmPublic(env);
+export function offersFromPublic(pub: LlmPublicConfig): LlmModelRef[] {
   return offeredModels({
     allowed: pub.allowed,
     keys: pub.apiKeys,
     cloudflareModel: pub.cloudflareDefault,
+    custom: pub.custom.map((item) => ({ id: item.id, ready: item.secretSet, models: item.models })),
   });
+}
+
+export async function readLlmOffers(env: Env): Promise<LlmModelRef[]> {
+  return offersFromPublic(await readLlmPublic(env));
+}
+
+export async function readLlmCatalog(env: Env): Promise<{
+  models: LlmModelRef[];
+  providers: { id: string; label: string }[];
+}> {
+  const pub = await readLlmPublic(env);
+  const models = offersFromPublic(pub);
+  const providers = [
+    ...LLM_PROVIDERS.filter((item) => models.some((model) => model.provider === item.id)).map((item) => ({
+      id: item.id,
+      label: item.label,
+    })),
+    ...pub.custom
+      .filter((item) => models.some((model) => model.provider === item.id))
+      .map((item) => ({ id: item.id, label: item.name })),
+  ];
+  return { models, providers };
 }
 
 export async function readLlmRuntime(
   env: Env,
   agent: { provider: string; model: string },
 ): Promise<LlmRuntimeConfig> {
-  const offers = await readLlmOffers(env);
+  const pub = await readLlmPublic(env);
+  const offers = offersFromPublic(pub);
   const needsDefault = !agent.provider.trim() && !agent.model.trim();
   const appModel = needsDefault ? await readAppModel(env) : null;
   const resolved = resolveAgentModel(offers, agent, env.AI_MODEL, appModel);
@@ -127,10 +183,32 @@ export async function readLlmRuntime(
         : "Add a model in Models.",
     );
   }
+  if (isLlmProviderId(resolved.provider)) {
+    const info = llmProvider(resolved.provider);
+    return {
+      provider: resolved.provider,
+      model: resolved.model,
+      apiKey: providerSecretValue(secretBag(env), resolved.provider),
+      apiKind: info.apiKind,
+      label: info.label,
+      secretEnv: info.secretEnv,
+      chatUrl: providerChatCompletionsUrl(resolved.provider),
+      responsesUrl: providerResponsesUrl(resolved.provider),
+    };
+  }
+  const custom = pub.custom.find((item) => item.id === resolved.provider);
+  if (!custom) {
+    throw new Error("Choose a model for this agent. The saved model is no longer available.");
+  }
   return {
-    provider: resolved.provider,
+    provider: custom.id,
     model: resolved.model,
-    apiKey: providerSecretValue(secretBag(env), resolved.provider),
+    apiKey: workerSecretValue(env, custom.secretName),
+    apiKind: "openai_compatible",
+    label: custom.name,
+    secretEnv: custom.secretName,
+    chatUrl: chatCompletionsUrl(custom.baseUrl),
+    responsesUrl: null,
   };
 }
 
@@ -138,11 +216,23 @@ export async function writeLlmSettings(
   env: Env,
   input: { provider: string; models?: Array<string | LlmAllowedModelInput>; model?: string },
 ): Promise<string | null> {
+  const models = input.models ?? ((input.model ?? "").trim() ? [(input.model ?? "").trim()] : []);
   if (!isLlmProviderId(input.provider)) {
-    return "Choose a provider.";
+    if (!isCustomProviderId(input.provider)) return "Choose a provider.";
+    const row = await readCustomProvider(env, input.provider);
+    if (!row) return "Choose a provider.";
+    const normalized = normalizeCustomModels(models);
+    if (!normalized.ok) return normalized.error;
+    await writeSetting(env, allowedKey(input.provider), JSON.stringify(normalized.models));
+    await deleteSetting(env, defaultKey(input.provider));
+    if (normalized.models.length > 0) {
+      await writeSetting(env, modelKey(input.provider), normalized.models[0]?.id ?? "");
+    } else {
+      await deleteSetting(env, modelKey(input.provider));
+    }
+    return null;
   }
   const provider = input.provider;
-  const models = input.models ?? ((input.model ?? "").trim() ? [(input.model ?? "").trim()] : []);
   const normalized = normalizeAllowedModels(provider, models);
   if (!normalized.ok) return normalized.error;
 

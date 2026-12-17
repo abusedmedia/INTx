@@ -1,8 +1,9 @@
-import { Alert, Box, Button, Group, ScrollArea, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { Alert, Box, Button, Group, Modal, ScrollArea, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { useEffect, useMemo, useState } from "react";
 import { catalogForProvider, findCatalogModel, type CatalogModel } from "../../llm-model-catalog";
 import {
+  CUSTOM_MODEL_HINT,
   LLM_PROVIDERS,
   isLlmProviderId,
   llmProvider,
@@ -10,19 +11,35 @@ import {
   type LlmProviderId,
 } from "../../llm-providers";
 import { api, messageOf } from "../api";
+import { readAppLocation, updateAppSearch } from "../extension-context";
 import type { AppSection } from "../sections";
 import { InterfaceWorkspace } from "../shell/InterfaceWorkspace";
 import { IntxShell } from "../shell/IntxShell";
+import { downloadExport, exportFileName } from "../transfer/download";
+import { ImportModal } from "../transfer/ImportModal";
+import { NewProviderModal, type NewProviderInput } from "./NewProviderModal";
 
 type User = { email: string; name: string };
 
+type CustomProvider = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  secretName: string;
+  secretSet: boolean;
+  models: LlmAllowedModel[];
+};
+
+type ModelsLlm = {
+  allowed: Record<LlmProviderId, LlmAllowedModel[]>;
+  apiKeys: Record<LlmProviderId, boolean>;
+  cloudflareDefault: string;
+  custom: CustomProvider[];
+};
+
 type ModelsPayload = {
   catalog: CatalogModel[];
-  llm: {
-    allowed: Record<LlmProviderId, LlmAllowedModel[]>;
-    apiKeys: Record<LlmProviderId, boolean>;
-    cloudflareDefault: string;
-  };
+  llm: ModelsLlm;
 };
 
 type RateDraft = {
@@ -71,32 +88,50 @@ export function ModelsPage({
 }) {
   const [payload, setPayload] = useState<ModelsPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [providerId, setProviderId] = useState<LlmProviderId>("cloudflare");
+  const [providerId, setProviderId] = useState("cloudflare");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [customId, setCustomId] = useState("");
   const [draft, setDraft] = useState<RateDraft>({ inputPerMillion: "", outputPerMillion: "", tokensPerCall: "" });
+  const [providerDraft, setProviderDraft] = useState({ name: "", baseUrl: "", secretName: "" });
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     api<ModelsPayload>("/api/models")
       .then((body) => {
         setPayload(body);
-        const first = body.llm.allowed.cloudflare[0]?.id ?? catalogForProvider("cloudflare")[0]?.id ?? null;
-        setSelectedId(first);
+        const requested = new URLSearchParams(readAppLocation().search).get("p");
+        const customHit = body.llm.custom.find((item) => item.id === requested);
+        const initial = requested && isLlmProviderId(requested) ? requested : customHit ? customHit.id : "cloudflare";
+        setProviderId(initial);
+        setSelectedId(firstModelId(body.llm, initial));
       })
       .catch((err: unknown) => setError(messageOf(err)));
   }, []);
 
-  const provider = llmProvider(providerId);
-  const allowed = payload?.llm.allowed[providerId] ?? [];
+  const builtin = isLlmProviderId(providerId) ? llmProvider(providerId) : null;
+  const customRow = payload?.llm.custom.find((item) => item.id === providerId) ?? null;
+  const providerLabel = builtin?.label ?? customRow?.name ?? providerId;
+  const secretEnv = builtin ? builtin.secretEnv : customRow?.secretName ?? null;
+  const exampleModel = builtin?.exampleModel ?? "";
+  const modelHint = builtin?.modelHint ?? CUSTOM_MODEL_HINT;
+  const allowed = isLlmProviderId(providerId) ? (payload?.llm.allowed[providerId] ?? []) : (customRow?.models ?? []);
   const suggestion = selectedId ? findCatalogModel(providerId, selectedId) : null;
   const savedRow = selectedId ? allowed.find((model) => model.id === selectedId) ?? null : null;
 
   useEffect(() => {
     setDraft(draftFromModel(savedRow, suggestion));
   }, [providerId, selectedId, savedRow, suggestion]);
+
+  useEffect(() => {
+    if (!customRow) return;
+    setProviderDraft({ name: customRow.name, baseUrl: customRow.baseUrl, secretName: customRow.secretName });
+  }, [customRow?.id, customRow?.name, customRow?.baseUrl, customRow?.secretName]);
 
   const rows = useMemo(() => {
     const catalog = payload?.catalog.filter((model) => model.provider === providerId) ?? catalogForProvider(providerId);
@@ -115,13 +150,15 @@ export function ModelsPage({
     return list.filter((row) => row.label.toLowerCase().includes(needle) || row.id.toLowerCase().includes(needle));
   }, [payload, providerId, allowed, query]);
 
-  function selectProvider(id: string) {
-    if (!isLlmProviderId(id)) return;
+  function selectProvider(id: string, source: ModelsLlm | null = payload?.llm ?? null) {
     setProviderId(id);
     setQuery("");
     setSavedNote(null);
-    const next = payload?.llm.allowed[id][0]?.id ?? catalogForProvider(id)[0]?.id ?? null;
-    setSelectedId(next);
+    setConfirmDelete(false);
+    setSelectedId(source ? firstModelId(source, id) : null);
+    updateAppSearch("/models", (url) => {
+      url.searchParams.set("p", id);
+    });
   }
 
   async function saveProvider(models: LlmAllowedModel[], note: string) {
@@ -129,7 +166,7 @@ export function ModelsPage({
     setSavedNote(null);
     setSaving(true);
     try {
-      const body = await api<Pick<ModelsPayload, "llm">>("/api/models", {
+      const body = await api<{ llm: ModelsLlm }>("/api/models", {
         method: "PUT",
         body: JSON.stringify({ llm: { provider: providerId, models } }),
       });
@@ -181,17 +218,80 @@ export function ModelsPage({
     );
   }
 
-  const keyReady = provider.needsApiKey ? Boolean(payload?.llm.apiKeys[providerId]) : true;
-  const providers = LLM_PROVIDERS.map((item) => {
-    const count = payload?.llm.allowed[item.id].length ?? 0;
-    const ready = item.needsApiKey ? Boolean(payload?.llm.apiKeys[item.id]) : true;
-    return {
+  const keyReady = builtin ? (builtin.needsApiKey ? Boolean(payload?.llm.apiKeys[builtin.id]) : true) : Boolean(customRow?.secretSet);
+  const providers = [
+    ...LLM_PROVIDERS.map((item) => {
+      const count = payload?.llm.allowed[item.id].length ?? 0;
+      const ready = item.needsApiKey ? Boolean(payload?.llm.apiKeys[item.id]) : true;
+      return {
+        id: item.id,
+        label: item.label,
+        description: item.needsApiKey ? `${count} enabled · ${ready ? "key set" : "no key"}` : `${count} enabled`,
+        ready,
+      };
+    }),
+    ...(payload?.llm.custom ?? []).map((item) => ({
       id: item.id,
-      label: item.label,
-      description: item.needsApiKey ? `${count} enabled · ${ready ? "key set" : "no key"}` : `${count} enabled`,
-      ready,
-    };
-  });
+      label: item.name,
+      description: `${item.models.length} enabled · ${item.secretSet ? "key set" : "no key"}`,
+      ready: item.secretSet,
+    })),
+  ];
+
+  async function createProvider(input: NewProviderInput) {
+    const body = await api<{ id: string; llm: ModelsLlm }>("/api/models/providers", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    setPayload((current) => (current ? { ...current, llm: body.llm } : current));
+    selectProvider(body.id, body.llm);
+  }
+
+  async function saveProviderSettings() {
+    if (!customRow) return;
+    setError(null);
+    setSavedNote(null);
+    setSaving(true);
+    try {
+      const body = await api<{ llm: ModelsLlm }>(`/api/models/providers/${providerId}`, {
+        method: "PATCH",
+        body: JSON.stringify(providerDraft),
+      });
+      setPayload((current) => (current ? { ...current, llm: body.llm } : current));
+      setSavedNote("Saved.");
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeProvider() {
+    setError(null);
+    setSaving(true);
+    try {
+      const body = await api<{ llm: ModelsLlm }>(`/api/models/providers/${providerId}`, { method: "DELETE" });
+      setPayload((current) => (current ? { ...current, llm: body.llm } : current));
+      selectProvider("cloudflare", body.llm);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setSaving(false);
+      setConfirmDelete(false);
+    }
+  }
+
+  async function exportProvider() {
+    setError(null);
+    setExporting(true);
+    try {
+      await downloadExport(`/api/models/providers/${providerId}/export`, exportFileName(providerLabel));
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <IntxShell
@@ -199,9 +299,12 @@ export function ModelsPage({
       admin={admin}
       sections={sections}
       section="models"
+      editing={editing}
       providers={providers}
       selectedProviderId={providerId}
       onSelectProvider={selectProvider}
+      onNewProvider={() => setNewOpen(true)}
+      onImport={() => setImportOpen(true)}
     >
       <Box className="intx-page intx-page--interface">
         {error ? (
@@ -217,61 +320,106 @@ export function ModelsPage({
         <InterfaceWorkspace
           aside={
             <ScrollArea className="intx-interface-tab" type="auto" offsetScrollbars p="md">
-              {selectedId ? (
-                <Stack gap="md">
-                  <div>
-                    <Text fw={700}>{suggestion?.label ?? selectedId}</Text>
-                    <Text size="sm" c="dimmed">{suggestion?.description ?? "Custom model id."}</Text>
-                  </div>
-                  <Stack gap={6}>
-                    <DetailLine label="Model ID" value={selectedId} />
-                    <DetailLine label="Provider" value={provider.label} />
-                    {suggestion?.contextTokens ? (
-                      <DetailLine label="Context length" value={contextLabel(suggestion.contextTokens) ?? ""} />
-                    ) : null}
-                    <DetailLine
-                      label="API key"
-                      value={
-                        provider.secretEnv
-                          ? keyReady
-                            ? `${provider.secretEnv} is set`
-                            : `${provider.secretEnv} is not set`
-                          : "Workers AI binding"
+              <Stack gap="md">
+                {customRow ? (
+                  <Stack gap="sm">
+                    <TextInput
+                      label="Name"
+                      value={providerDraft.name}
+                      disabled={!editing || saving || !payload}
+                      maxLength={80}
+                      onChange={(event) => setProviderDraft((current) => ({ ...current, name: event.currentTarget.value }))}
+                    />
+                    <TextInput
+                      label="Base URL"
+                      description="Calls are sent to /chat/completions on this URL."
+                      value={providerDraft.baseUrl}
+                      disabled={!editing || saving || !payload}
+                      maxLength={200}
+                      onChange={(event) => setProviderDraft((current) => ({ ...current, baseUrl: event.currentTarget.value }))}
+                    />
+                    <TextInput
+                      label="Secret name"
+                      description="Worker secret. The value stays on the Worker."
+                      value={providerDraft.secretName}
+                      disabled={!editing || saving || !payload}
+                      autoComplete="off"
+                      maxLength={52}
+                      onChange={(event) =>
+                        setProviderDraft((current) => ({ ...current, secretName: event.currentTarget.value }))
                       }
                     />
+                    <Button disabled={!editing || saving || !payload} loading={saving} onClick={() => void saveProviderSettings()}>
+                      Save provider
+                    </Button>
                   </Stack>
-                  {!keyReady ? (
-                    <Text size="sm" c="dimmed">
-                      This provider stays off until {provider.secretEnv} is set on the Worker.
-                    </Text>
-                  ) : null}
-                  <TextInput
-                    label="Input USD / 1M tokens"
-                    value={draft.inputPerMillion}
-                    disabled={!editing || saving || !payload}
-                    onChange={(event) => setDraft((current) => ({ ...current, inputPerMillion: event.currentTarget.value }))}
-                  />
-                  <TextInput
-                    label="Output USD / 1M tokens"
-                    value={draft.outputPerMillion}
-                    disabled={!editing || saving || !payload}
-                    onChange={(event) => setDraft((current) => ({ ...current, outputPerMillion: event.currentTarget.value }))}
-                  />
-                  <TextInput
-                    label="Tokens per call"
-                    description="Added to input tokens on every completion. Empty means 0."
-                    value={draft.tokensPerCall}
-                    disabled={!editing || saving || !payload}
-                    onChange={(event) => setDraft((current) => ({ ...current, tokensPerCall: event.currentTarget.value }))}
-                  />
-                  <Button disabled={!editing || saving || !payload} loading={saving} onClick={saveRates}>
-                    Save
+                ) : null}
+                {selectedId ? (
+                  <Stack gap="md">
+                    <div>
+                      <Text fw={700}>{suggestion?.label ?? selectedId}</Text>
+                      <Text size="sm" c="dimmed">{suggestion?.description ?? "Custom model id."}</Text>
+                    </div>
+                    <Stack gap={6}>
+                      <DetailLine label="Model ID" value={selectedId} />
+                      <DetailLine label="Provider" value={providerLabel} />
+                      {suggestion?.contextTokens ? (
+                        <DetailLine label="Context length" value={contextLabel(suggestion.contextTokens) ?? ""} />
+                      ) : null}
+                      <DetailLine
+                        label="API key"
+                        value={
+                          secretEnv
+                            ? keyReady
+                              ? `${secretEnv} is set`
+                              : `${secretEnv} is not set`
+                            : "Workers AI binding"
+                        }
+                      />
+                    </Stack>
+                    {!keyReady && secretEnv ? (
+                      <Text size="sm" c="dimmed">
+                        This provider stays off until {secretEnv} is set on the Worker.
+                      </Text>
+                    ) : null}
+                    <TextInput
+                      label="Input USD / 1M tokens"
+                      value={draft.inputPerMillion}
+                      disabled={!editing || saving || !payload}
+                      onChange={(event) => setDraft((current) => ({ ...current, inputPerMillion: event.currentTarget.value }))}
+                    />
+                    <TextInput
+                      label="Output USD / 1M tokens"
+                      value={draft.outputPerMillion}
+                      disabled={!editing || saving || !payload}
+                      onChange={(event) => setDraft((current) => ({ ...current, outputPerMillion: event.currentTarget.value }))}
+                    />
+                    <TextInput
+                      label="Tokens per call"
+                      description="Added to input tokens on every completion. Empty means 0."
+                      value={draft.tokensPerCall}
+                      disabled={!editing || saving || !payload}
+                      onChange={(event) => setDraft((current) => ({ ...current, tokensPerCall: event.currentTarget.value }))}
+                    />
+                    <Button disabled={!editing || saving || !payload} loading={saving} onClick={saveRates}>
+                      Save
+                    </Button>
+                  </Stack>
+                ) : (
+                  <Text c="dimmed">Select a model.</Text>
+                )}
+                {savedNote ? <Alert color="green">{savedNote}</Alert> : null}
+                {editing ? (
+                  <Button variant="default" loading={exporting} disabled={saving || !payload} onClick={() => void exportProvider()}>
+                    Export
                   </Button>
-                  {savedNote ? <Alert color="green">{savedNote}</Alert> : null}
-                </Stack>
-              ) : (
-                <Text c="dimmed">Select a model.</Text>
-              )}
+                ) : null}
+                {editing && customRow ? (
+                  <Button color="red" variant="light" disabled={saving || exporting} onClick={() => setConfirmDelete(true)}>
+                    Delete
+                  </Button>
+                ) : null}
+              </Stack>
             </ScrollArea>
           }
         >
@@ -313,7 +461,7 @@ export function ModelsPage({
             <Group gap="xs" align="flex-end" pt="sm">
               <TextInput
                 label="Custom model id"
-                placeholder={provider.exampleModel || provider.modelHint}
+                placeholder={exampleModel || modelHint}
                 value={customId}
                 disabled={!editing || saving || !payload}
                 onChange={(event) => setCustomId(event.currentTarget.value)}
@@ -331,8 +479,30 @@ export function ModelsPage({
           </Box>
         </InterfaceWorkspace>
       </Box>
+      <NewProviderModal opened={newOpen} onClose={() => setNewOpen(false)} onCreate={createProvider} />
+      <ImportModal opened={importOpen} onClose={() => setImportOpen(false)} />
+      <Modal opened={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete provider" centered>
+        <Stack>
+          <Text size="sm">
+            Delete {providerLabel}? Agents that use it keep the saved model until you choose another.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setConfirmDelete(false)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button color="red" loading={saving} onClick={() => void removeProvider()}>
+              Delete
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </IntxShell>
   );
+}
+
+function firstModelId(llm: ModelsLlm, id: string): string | null {
+  if (isLlmProviderId(id)) return llm.allowed[id][0]?.id ?? catalogForProvider(id)[0]?.id ?? null;
+  return llm.custom.find((item) => item.id === id)?.models[0]?.id ?? null;
 }
 
 function DetailLine({ label, value }: { label: string; value: string }) {

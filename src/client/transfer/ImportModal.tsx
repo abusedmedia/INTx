@@ -4,7 +4,7 @@ import { api, messageOf } from "../api";
 import { openImported } from "./download";
 
 type Imported = {
-  kind: "app" | "agent" | "workflow" | "tool";
+  kind: "app" | "agent" | "workflow" | "tool" | "provider";
   id: string;
   name: string;
   ref: string;
@@ -72,7 +72,8 @@ export function ImportModal({ opened, onClose }: { opened: boolean; onClose: () 
       <Stack>
         <Text size="sm">
           Choose an export file. Import creates new items you own. Agent, app, and workflow exports match tools by name on
-          this deployment. A tool export creates a new tool.
+          this deployment. A tool export creates a new tool. A custom provider export creates a new provider and its
+          models. A built-in provider export replaces that provider's model list.
         </Text>
         <FileButton accept=".json,application/json" onChange={(file) => void readFile(file)} disabled={busy}>
           {(props) => (
@@ -96,7 +97,9 @@ export function ImportModal({ opened, onClose }: { opened: boolean; onClose: () 
                       ? "Workflow"
                       : item.kind === "tool"
                         ? "Tool"
-                        : "App"}{" "}
+                        : item.kind === "provider"
+                          ? "Provider"
+                          : "App"}{" "}
                   · {item.name}
                 </Text>
               ))}

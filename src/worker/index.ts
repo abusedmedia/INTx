@@ -6,6 +6,7 @@ import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
 import { mountCostRoutes } from "./cost/cost-http";
 import { mountImportRoutes } from "./import/http";
+import { mountModelProviderRoutes } from "./llm/models-http";
 import { mountPromoteRoutes } from "./promote/http";
 import { mountWorkflowRoutes } from "./workflows/http";
 import { mountSidebarOrderRoutes } from "./shell/sidebar-order-http";
@@ -106,7 +107,7 @@ import {
 } from "./tools/tool-trigger-run";
 import { purgeToolCache, readCachePatch, writeToolCacheSettings } from "./tools/tool-cache.ts";
 import { runDueWorkflowSchedules } from "./workflows/execute";
-import { findOffer, isLlmProviderId } from "../llm-providers";
+import { findOffer, isProviderId } from "../llm-providers";
 import { LLM_MODEL_CATALOG } from "../llm-model-catalog";
 import {
   liveDictationEnabled,
@@ -116,6 +117,7 @@ import {
 } from "./settings/deployment";
 import {
   readAppModel,
+  readLlmCatalog,
   readLlmOffers,
   readLlmPublic,
   writeAppModel,
@@ -212,6 +214,7 @@ mountActivityRoutes(app);
 mountCostRoutes(app);
 mountWorkflowRoutes(app);
 mountImportRoutes(app);
+mountModelProviderRoutes(app);
 mountPromoteRoutes(app);
 mountSidebarOrderRoutes(app);
 
@@ -267,7 +270,7 @@ app.get("/api/me/profile", async (c) => {
 });
 
 app.get("/api/llm", async (c) => {
-  return c.json({ models: await readLlmOffers(c.env) });
+  return c.json(await readLlmCatalog(c.env));
 });
 
 app.get("/api/models", async (c) => {
@@ -439,7 +442,7 @@ app.patch("/api/agents/:agentId", async (c) => {
     }
     const provider = body.provider.trim();
     const model = body.model.trim();
-    if (!isLlmProviderId(provider) || !model) {
+    if (!isProviderId(provider) || !model) {
       return c.json({ error: "Choose a model from the available list." }, 400);
     }
     const offers = await readLlmOffers(c.env);
@@ -1383,7 +1386,7 @@ app.put("/api/admin/settings", async (c) => {
   if (body.appModel !== undefined) {
     const provider = body.appModel.provider ?? "";
     const model = (body.appModel.model ?? "").trim();
-    if (!isLlmProviderId(provider) || !model) {
+    if (!isProviderId(provider) || !model) {
       return c.json({ error: "Choose a model from the ones this deployment offers." }, 400);
     }
     const error = await writeAppModel(c.env, { provider, model });
@@ -1392,7 +1395,7 @@ app.put("/api/admin/settings", async (c) => {
   if (body.agentModel !== undefined) {
     const provider = body.agentModel.provider ?? "";
     const model = (body.agentModel.model ?? "").trim();
-    if (!isLlmProviderId(provider) || !model) {
+    if (!isProviderId(provider) || !model) {
       return c.json({ error: "Choose a model from the ones this deployment offers." }, 400);
     }
     const error = await writeAgentModel(c.env, { provider, model });

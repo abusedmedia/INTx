@@ -1,3 +1,12 @@
+import { normalizeProviderBaseUrl, normalizeProviderSecretName } from "../../llm-custom-provider.ts";
+import {
+  isLlmProviderId,
+  normalizeAllowedModels,
+  normalizeCustomModels,
+  type LlmAllowedModel,
+  type LlmAllowedModelInput,
+  type LlmProviderId,
+} from "../../llm-providers.ts";
 import { readAgentDbCallsInput, type AgentDbCall } from "../agents/agent-db-call.ts";
 import { readAgentFileCallsInput, type AgentFileCall } from "../agents/agent-file-call.ts";
 import { agentSharing, type AgentSharing } from "../agents/agent-sharing.ts";
@@ -17,7 +26,7 @@ export const EXPORT_VERSION = 1;
 export const CODE_PLUGIN_KEY = "code";
 export const MAX_EXPORT_CHARS = 2_000_000;
 
-export type ItemKind = "app" | "agent" | "workflow" | "tool";
+export type ItemKind = "app" | "agent" | "workflow" | "tool" | "provider";
 
 export type ToolRef = {
   pluginKey: string;
@@ -106,11 +115,20 @@ export type ToolCodePayload = {
 
 export type ToolPayload = ToolInstancePayload | ToolCodePayload;
 
+export type ProviderPayload = {
+  name: string;
+  builtinId: LlmProviderId | null;
+  baseUrl: string;
+  secretName: string;
+  models: LlmAllowedModel[];
+};
+
 export type ExportItem =
   | { ref: string; kind: "agent"; payload: AgentPayload }
   | { ref: string; kind: "app"; payload: AppPayload }
   | { ref: string; kind: "workflow"; payload: WorkflowPayload }
-  | { ref: string; kind: "tool"; payload: ToolPayload };
+  | { ref: string; kind: "tool"; payload: ToolPayload }
+  | { ref: string; kind: "provider"; payload: ProviderPayload };
 
 export type ExportEdge =
   | { from: string; rel: "tool"; tool: ToolRef }
@@ -262,6 +280,11 @@ function readItem(value: unknown): { item: ExportItem } | { error: string } {
   }
   if (kind === "tool") {
     const payload = readToolPayload(body.payload);
+    if ("error" in payload) return payload;
+    return { item: { ref, kind, payload: payload.payload } };
+  }
+  if (kind === "provider") {
+    const payload = readProviderPayload(body.payload);
     if ("error" in payload) return payload;
     return { item: { ref, kind, payload: payload.payload } };
   }
@@ -555,8 +578,39 @@ function readExportFolder(value: unknown): string | null {
   return folder;
 }
 
+function readProviderPayload(value: unknown): { payload: ProviderPayload } | { error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "A provider in the export is not valid." };
+  const body = value as Record<string, unknown>;
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name || name.length > 80) return { error: "Name the provider in 80 characters or fewer." };
+  if (body.builtinId !== null && body.builtinId !== undefined && typeof body.builtinId !== "string") {
+    return { error: "A provider in the export is not valid." };
+  }
+  const builtinId = typeof body.builtinId === "string" ? body.builtinId : null;
+  if (builtinId !== null && !isLlmProviderId(builtinId)) return { error: "That provider is not on this deployment." };
+  if (!Array.isArray(body.models)) return { error: "Send the provider's models." };
+  const models = body.models.flatMap((item) =>
+    typeof item === "string" || (item && typeof item === "object") ? [item as string | LlmAllowedModelInput] : [],
+  );
+  if (models.length !== body.models.length) return { error: "Name each model." };
+  if (builtinId) {
+    const normalized = normalizeAllowedModels(builtinId, models);
+    if (!normalized.ok) return { error: normalized.error };
+    return { payload: { name, builtinId, baseUrl: "", secretName: "", models: normalized.models } };
+  }
+  const baseUrl = normalizeProviderBaseUrl(typeof body.baseUrl === "string" ? body.baseUrl : "");
+  if (!baseUrl.ok) return { error: baseUrl.error };
+  const secretName = normalizeProviderSecretName(typeof body.secretName === "string" ? body.secretName : "");
+  if (!secretName.ok) return { error: secretName.error };
+  const normalized = normalizeCustomModels(models);
+  if (!normalized.ok) return { error: normalized.error };
+  return {
+    payload: { name, builtinId: null, baseUrl: baseUrl.url, secretName: secretName.secretName, models: normalized.models },
+  };
+}
+
 function itemKind(value: unknown): ItemKind | null {
-  if (value === "app" || value === "agent" || value === "workflow" || value === "tool") return value;
+  if (value === "app" || value === "agent" || value === "workflow" || value === "tool" || value === "provider") return value;
   return null;
 }
 

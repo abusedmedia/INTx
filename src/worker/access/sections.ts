@@ -100,6 +100,9 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "GET" && /^\/api\/workflows\/[^/]+\/export$/.test(path)) return "workflows";
 
   if (method === "PUT" && path === "/api/models") return "models";
+  if (method === "POST" && path === "/api/models/providers") return "models";
+  if ((method === "PATCH" || method === "DELETE") && /^\/api\/models\/providers\/[^/]+$/.test(path)) return "models";
+  if (method === "GET" && /^\/api\/models\/providers\/[^/]+\/export$/.test(path)) return "models";
 
   if (
     method !== "GET" &&

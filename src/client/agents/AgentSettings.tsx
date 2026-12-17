@@ -17,10 +17,9 @@ import {
 } from "@mantine/core";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  LLM_PROVIDER_IDS,
   findOffer,
-  isLlmProviderId,
-  llmProvider,
+  groupedModelOptions,
+  isProviderId,
   modelRefKey,
   parseModelRefKey,
   type LlmModelRef,
@@ -119,7 +118,7 @@ async function readJson<T>(response: Response): Promise<T & { error?: string; ap
 }
 
 function savedModelKey(agent: { provider: string; model: string }): string {
-  return isLlmProviderId(agent.provider) && agent.model
+  return isProviderId(agent.provider) && agent.model
     ? modelRefKey({ provider: agent.provider, model: agent.model })
     : "";
 }
@@ -151,6 +150,7 @@ export function AgentSettings({
   const [sharing, setSharing] = useState<AgentSharing>(() => savedSharing(agent));
   const [selection, setSelection] = useState(() => savedModelKey(agent));
   const [catalog, setCatalog] = useState<LlmModelRef[] | null>(null);
+  const [providerNames, setProviderNames] = useState<Record<string, string>>({});
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -183,9 +183,12 @@ export function AgentSettings({
     let cancelled = false;
     fetch("/api/llm")
       .then(async (response) => {
-        const body = await readJson<{ models?: LlmModelRef[] }>(response);
+        const body = await readJson<{ models?: LlmModelRef[]; providers?: { id: string; label: string }[] }>(response);
         if (!response.ok || !body.models) throw new Error(body.error ?? "Models could not be loaded.");
-        if (!cancelled) setCatalog(body.models);
+        if (!cancelled) {
+          setCatalog(body.models);
+          setProviderNames(Object.fromEntries((body.providers ?? []).map((item) => [item.id, item.label])));
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -412,12 +415,7 @@ export function AgentSettings({
                   <Select
                     label="Model"
                     description="Saved on this agent. The list includes every model from every ready provider."
-                    data={LLM_PROVIDER_IDS.flatMap((id) => {
-                      const items = catalog
-                        .filter((item) => item.provider === id)
-                        .map((item) => ({ value: modelRefKey(item), label: item.model }));
-                      return items.length > 0 ? [{ group: llmProvider(id).label, items }] : [];
-                    })}
+                    data={groupedModelOptions(catalog, providerNames)}
                     value={catalog.some((item) => modelRefKey(item) === selection) ? selection : null}
                     allowDeselect={false}
                     disabled={busy}

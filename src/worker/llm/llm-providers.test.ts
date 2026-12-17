@@ -250,3 +250,25 @@ test("an empty Cloudflare list still offers the deployment model", () => {
   });
   assert.deepEqual(offers, [{ provider: "cloudflare", model: "@cf/default" }]);
 });
+
+test("offers a ready custom provider and prices its model", () => {
+  const priced = { id: "llama-3.3-70b", inputPerMillion: 0.5, outputPerMillion: 0.8, tokensPerCall: 0 };
+  const custom = [{ id: "groq", ready: true, models: [priced] }];
+  const offers = offeredModels({
+    allowed: emptyAllowed(),
+    keys: llmKeysPresent({}),
+    cloudflareModel: "",
+    custom,
+  });
+  assert.deepEqual(offers, [{ provider: "groq", model: "llama-3.3-70b" }]);
+  assert.deepEqual(findAllowedModel(emptyAllowed(), "groq", "llama-3.3-70b", custom), priced);
+  assert.equal(findAllowedModel(emptyAllowed(), "groq", "missing", custom), null);
+  const quiet = offeredModels({
+    allowed: emptyAllowed(),
+    keys: llmKeysPresent({}),
+    cloudflareModel: "",
+    custom: [{ id: "groq", ready: false, models: [priced] }],
+  });
+  assert.deepEqual(quiet, []);
+  assert.deepEqual(parseModelRefKey("groq\tllama-3.3-70b"), { provider: "groq", model: "llama-3.3-70b" });
+});

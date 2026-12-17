@@ -196,7 +196,7 @@ export async function runTurn(
     readLlmPublic(env),
     readLlmRuntime(env, agent),
   ]);
-  const allowedModel = findAllowedModel(llmPublic.allowed, runtime.provider, runtime.model);
+  const allowedModel = findAllowedModel(llmPublic.allowed, runtime.provider, runtime.model, llmPublic.custom);
   const runtimeRates = ratesForModel(allowedModel);
   const modelPricing = {
     ...runtimeRates,

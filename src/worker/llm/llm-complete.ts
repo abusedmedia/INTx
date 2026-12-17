@@ -1,9 +1,4 @@
-import {
-  googleGenerateUrl,
-  llmProvider,
-  providerChatCompletionsUrl,
-  providerResponsesUrl,
-} from "../../llm-providers";
+import { googleGenerateUrl } from "../../llm-providers";
 import { parseLlmUsage, type LlmUsage } from "../../llm-usage.ts";
 import type { ResponseSchema } from "../../response-model.ts";
 import { withCurrentDateTime } from "../chat/system-datetime.ts";
@@ -79,22 +74,20 @@ export async function completeLlm(
   if (options?.spend) {
     await assertModelSpend(env, { ...options.spend, provider: config.provider, model: config.model });
   }
-  const provider = llmProvider(config.provider);
-  if (provider.apiKind !== "cloudflare" && !config.apiKey) {
-    const secret = provider.secretEnv;
-    throw new Error(secret ? `Set ${secret} on this Worker.` : "This provider is not available.");
+  if (config.apiKind !== "cloudflare" && !config.apiKey) {
+    throw new Error(config.secretEnv ? `Set ${config.secretEnv} on this Worker.` : "This provider is not available.");
   }
   const run = (responseSchema?: ResponseSchema) => {
-    if (provider.apiKind === "openai") {
+    if (config.apiKind === "openai") {
       return completeOpenAi(config, datedMessages, tools, maxTokens, responseSchema, onUpdate, signal);
     }
-    if (provider.apiKind === "openai_compatible") {
+    if (config.apiKind === "openai_compatible") {
       return completeOpenAiChat(config, datedMessages, tools, maxTokens, responseSchema, signal, Boolean(onUpdate), onUpdate);
     }
-    if (provider.apiKind === "anthropic") {
+    if (config.apiKind === "anthropic") {
       return completeAnthropic(config, datedMessages, tools, true, maxTokens, responseSchema, onUpdate, signal);
     }
-    if (provider.apiKind === "google") {
+    if (config.apiKind === "google") {
       return completeGoogle(config, datedMessages, tools, true, maxTokens, responseSchema, onUpdate, signal);
     }
     return completeCloudflare(env, config.model, datedMessages, tools, maxTokens, responseSchema, onUpdate, signal);
@@ -281,7 +274,7 @@ async function requestOpenAiResponses(
   onUpdate?: (update: LlmUpdate) => void,
   signal?: AbortSignal,
 ): Promise<LlmCompletion> {
-  const url = providerResponsesUrl(config.provider);
+  const url = config.responsesUrl;
   if (!url) throw new ResponsesUnsupported("This provider does not offer the Responses API.");
   const response = await fetch(url, {
     method: "POST",
@@ -321,7 +314,7 @@ async function requestOpenAiResponses(
         : {}),
     }),
   });
-  const label = llmProvider(config.provider).label;
+  const label = config.label;
   if (response.status === 400) throw new ResponsesUnsupported(await providerError(response, label));
   if (!response.ok) throw new Error(await providerError(response, label));
   let usage: LlmUsage | undefined;
@@ -375,9 +368,9 @@ async function completeOpenAiChat(
   stream = false,
   onUpdate?: (update: LlmUpdate) => void,
 ): Promise<LlmCompletion> {
-  const url = providerChatCompletionsUrl(config.provider);
+  const url = config.chatUrl;
   if (!url) throw new Error("This provider is not available.");
-  const label = llmProvider(config.provider).label;
+  const label = config.label;
   const response = await fetch(url, {
     method: "POST",
     signal,

@@ -23,7 +23,7 @@ Chat, schedule, API, function, app, and MCP calls start the **same turn** on one
 
 ## Import and export
 
-The owner of an app, agent, or workflow can download one JSON file from Settings. The file includes that item and the agents and workflows it uses. With Editing on Tools, a tool can be exported from its Settings the same way. Import creates new copies for the signed-in person, or a new tool from a tool export. It does not copy chat, triggers, tokens, rows, or file bytes. Custom tables are created empty, with the same database calls. File calls are saved; the repository is created empty on first use. On app, agent, and workflow files, import attaches a tool only when this deployment has one enabled tool with the same kind and name. A tool file carries definition, settings, presets, follow-up, and secret names so import can duplicate it. Anything it cannot match is listed before you confirm, and left off. A model this deployment does not offer falls back to the default. Editing on each section in the file is required. Import does not add group grants.
+The owner of an app, agent, or workflow can download one JSON file from Settings. The file includes that item and the agents and workflows it uses. With Editing on Tools, a tool can be exported from its Settings the same way. With Editing on Models, a provider can be exported with the models saved on it. Import creates new copies for the signed-in person, or a new tool from a tool export. A custom provider export creates a new provider and its models. A built-in provider export replaces that provider's model list. API keys stay out of the file. It does not copy chat, triggers, tokens, rows, or file bytes. Custom tables are created empty, with the same database calls. File calls are saved; the repository is created empty on first use. On app, agent, and workflow files, import attaches a tool only when this deployment has one enabled tool with the same kind and name. A tool file carries definition, settings, presets, follow-up, and secret names so import can duplicate it. Anything it cannot match is listed before you confirm, and left off. A model this deployment does not offer falls back to the default. Editing on each section in the file is required. Import does not add group grants.
 
 An admin can download a promotion file from Settings → Promote and apply it on another deployment. Agents, apps, workflows, and tools keep their ids, so a later apply replaces the same item and creates one that is missing. Items that exist only on the target stay. The owner's email must already be on that deployment's user list. Chat, table rows, group grants, OAuth tokens, API tokens, and Worker secret values stay on the instance where they were created. Secret fields in a tool are names, not values. Custom tables that are missing are created empty. A table that already exists with a different shape is left as it is.
 
@@ -58,11 +58,11 @@ A person who can open an app can run its checked tools, agent turns, and databas
 
 ## Settings and deployment config
 
-**Settings** (D1): **Profile** (signed-in identity), Users (sign-in allowlist), Groups (section access, settings page grants, and monthly USD limits per member), Agents (default prompt, builder model, and the model a new agent starts on), and Cost (organization caps and alert addresses). Promote stays admin-only. **Models** holds the provider catalogs and token prices. Prices and limits are described under [Cost](#cost).
+**Settings** (D1): **Profile** (signed-in identity), Users (sign-in allowlist), Groups (section access, settings page grants, and monthly USD limits per member), Agents (default prompt, builder model, and the model a new agent starts on), and Cost (organization caps and alert addresses). Promote stays admin-only. **Models** holds the provider catalogs and token prices. It lists the built-in providers and any OpenAI-compatible provider added there. New asks for a name, an https base URL, and a Worker secret name starting with `LLM_`. The secret value stays on the Worker. Export downloads that provider and the models saved on it, with prices and without the secret value. Import creates a new provider from a custom export, or replaces the model list of a built-in provider. A name already in use gets a copy suffix. Built-in providers stay and cannot be deleted. A provider is offered when its secret is set and it has at least one model. Promotion does not copy providers added here. Prices and limits are described under [Cost](#cost).
 
 **Worker vars** (not edited in Settings): `ACCENT_COLOR`, `LIVE_DICTATION` (`true` for Live Nova-3), `COMPANY_NAME`, `COMPANY_LOGO`, `EMAIL_FROM`, `AI_MODEL` (fallback when the Cloudflare model list is empty), `AGENT_TURN_CONCURRENCY` (empty or `0` means no cap).
 
-**Worker secrets**: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `ADMIN_EMAILS`, optional `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `XAI_API_KEY`, plus tool-named secrets.
+**Worker secrets**: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `ADMIN_EMAILS`, optional `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `XAI_API_KEY`, `LLM_` secrets for providers added in Models, plus tool-named secrets.
 
 Until Settings → Agents saves a prompt, a new agent starts with a short helpful default. Until it saves a new-agent model, a new agent uses the builder model, then the first Cloudflare model. Cloudflare needs no key. Each other provider needs its secret and at least one listed model.
 
@@ -103,7 +103,7 @@ The agent stores the input and starts a Workflow. Chat and schedule read message
 | App and API | One Cloudflare Worker + static assets |
 | Agent / schedule | Agents SDK Durable Object + turn Workflow; private SQLite on the object; runs in D1 |
 | Data | D1 for people, groups, apps, tools, workflows, MCP grants, activity, and the cost ledger |
-| Models | Workers AI (no key); optional OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Moonshot, and xAI |
+| Models | Workers AI (no key); optional OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Moonshot, and xAI; OpenAI-compatible hosts added in Models |
 | Auth | Google OAuth; INTx groups for access |
 | License | MIT |
 

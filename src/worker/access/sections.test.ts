@@ -127,6 +127,11 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("POST", "/api/workflows/abc/steps/test"), null);
   assert.equal(editSection("GET", "/api/models"), null);
   assert.equal(editSection("PUT", "/api/models"), "models");
+  assert.equal(editSection("POST", "/api/models/providers"), "models");
+  assert.equal(editSection("PATCH", "/api/models/providers/groq"), "models");
+  assert.equal(editSection("DELETE", "/api/models/providers/groq"), "models");
+  assert.equal(editSection("GET", "/api/models/providers/openai/export"), "models");
+  assert.equal(editSection("GET", "/api/models/providers/groq"), null);
   assert.equal(editSection("GET", "/api/activities"), null);
   assert.equal(editSection("DELETE", "/api/activities/abc"), null);
   assert.equal(editSection("PUT", "/api/admin/settings"), "settings");

@@ -390,9 +390,12 @@ type ModelsShellProps = {
   user: ShellUser;
   admin: boolean;
   sections: AppSection[];
+  editing: boolean;
   providers: ModelProviderItem[];
   selectedProviderId: string | null;
   onSelectProvider: (id: string) => void;
+  onNewProvider: () => void;
+  onImport: () => void;
   children: ReactNode;
 };
 
@@ -1213,6 +1216,19 @@ export function IntxShell(
       {modelsProps ? (
         <AppShell.Navbar className="intx-navbar" p={8}>
           <NavbarBody sectionItems={sectionItems} section={section} account={accountLine} onNavigate={closeNavIfMobile}>
+            {modelsProps.editing ? (
+              <SidebarCreateImportRow
+                newLabel="New provider"
+                onNew={() => {
+                  closeNavIfMobile();
+                  modelsProps.onNewProvider();
+                }}
+                onImport={() => {
+                  closeNavIfMobile();
+                  modelsProps.onImport();
+                }}
+              />
+            ) : null}
             <ScrollArea flex={1} type="auto" offsetScrollbars>
               {modelsProps.providers.map((provider) => (
                 <NavLink
