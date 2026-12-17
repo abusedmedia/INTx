@@ -61,6 +61,15 @@ describe("chat page merge", () => {
     );
   });
 
+  it("drops a lone pending row when the first real message arrives", () => {
+    const existing = [{ ...msg("pending-1", "2026-01-01T00:00:00.000Z"), content: "Hello" }];
+    const page = [msg("2", "2026-01-01T00:00:00.100Z", "Hello")];
+    assert.deepEqual(
+      mergeChatTail(existing, page).map((message) => message.id),
+      ["2"],
+    );
+  });
+
   it("prepends older messages once", () => {
     const existing = [msg("3", "2026-01-01T00:00:02.000Z"), msg("4", "2026-01-01T00:00:03.000Z")];
     const older = [msg("1", "2026-01-01T00:00:00.000Z"), msg("2", "2026-01-01T00:00:01.000Z"), msg("3", "2026-01-01T00:00:02.000Z")];

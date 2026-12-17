@@ -26,8 +26,9 @@ export function mergeChatTail(existing: ChatMessage[], page: ChatMessage[]): Cha
 
   const older = existing.filter(
     (message) =>
-      message.createdAt < anchor.createdAt ||
-      (message.createdAt === anchor.createdAt && message.id < anchor.id),
+      !message.id.startsWith("pending-") &&
+      (message.createdAt < anchor.createdAt ||
+        (message.createdAt === anchor.createdAt && message.id < anchor.id)),
   );
   return [...older, ...page];
 }
