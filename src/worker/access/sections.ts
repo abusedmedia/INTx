@@ -71,6 +71,8 @@ export function editableSections(admin: boolean, rows: readonly MembershipEditin
 /** The edit of an item in one section. Chat, a run, a page call, and creating an item stay outside it. */
 export function editSection(method: string, path: string): MainSection | null {
   if (method === "PATCH" && /^\/api\/agents\/[^/]+$/.test(path)) return "agents";
+  if (method === "PATCH" && /^\/api\/agents\/[^/]+\/interface$/.test(path)) return "agents";
+  if (method === "POST" && /^\/api\/agents\/[^/]+\/interface\/versions\/[^/]+\/restore$/.test(path)) return "agents";
   if (method === "DELETE" && /^\/api\/agents\/[^/]+$/.test(path)) return "agents";
   if (method === "PUT" && /^\/api\/agents\/[^/]+\/(?:tools|agents|triggers|workflows)$/.test(path)) return "agents";
   if (method === "POST" && /^\/api\/agents\/[^/]+\/api-token$/.test(path)) return "agents";
@@ -78,7 +80,6 @@ export function editSection(method: string, path: string): MainSection | null {
 
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/apps\/[^/]+$/.test(path)) return "apps";
   if (method === "PUT" && /^\/api\/apps\/[^/]+\/(?:tools|agents|workflows)$/.test(path)) return "apps";
-  if (method === "POST" && /^\/api\/apps\/[^/]+\/messages$/.test(path)) return "apps";
   if (method === "POST" && /^\/api\/apps\/[^/]+\/versions\/[^/]+\/restore$/.test(path)) return "apps";
   if (method === "GET" && /^\/api\/apps\/[^/]+\/export$/.test(path)) return "apps";
 
@@ -96,7 +97,6 @@ export function editSection(method: string, path: string): MainSection | null {
   if ((method === "PATCH" || method === "DELETE") && /^\/api\/workflows\/[^/]+$/.test(path)) return "workflows";
   if (method === "PUT" && /^\/api\/workflows\/[^/]+\/triggers$/.test(path)) return "workflows";
   if (method === "POST" && /^\/api\/workflows\/[^/]+\/api-token$/.test(path)) return "workflows";
-  if (method === "POST" && /^\/api\/workflows\/[^/]+\/messages$/.test(path)) return "workflows";
   if (method === "GET" && /^\/api\/workflows\/[^/]+\/export$/.test(path)) return "workflows";
 
   if (method === "PUT" && path === "/api/models") return "models";

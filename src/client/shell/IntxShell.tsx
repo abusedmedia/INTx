@@ -413,7 +413,6 @@ type HeaderNavItem = {
 
 const HEADER_SECTIONS: HeaderNavItem[] = [
   { id: "agents", label: "Agents", href: "/agents", icon: IconRobot },
-  { id: "apps", label: "Apps", href: "/apps", icon: IconLayout },
   { id: "workflows", label: "Workflows", href: "/workflows", icon: IconRoute },
   { id: "tools", label: "Tools", href: "/tools", icon: IconTool },
   { id: "models", label: "Models", href: "/models", icon: IconCpu },

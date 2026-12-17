@@ -2,7 +2,6 @@ import { Box, Center, Loader, Text } from "@mantine/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivitiesPage } from "./activities/ActivitiesPage";
 import { AgentsPage } from "./agents/AgentsPage";
-import { AppsPage } from "./apps/AppsPage";
 import { PublicApp } from "./apps/PublicApp";
 import { EXTENSION_SESSION, isExtensionContext, readAppLocation } from "./extension-context";
 import { applyPermalink, permalinkId } from "./permalink";
@@ -54,13 +53,11 @@ export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [kept, setKept] = useState(() => ({
     agents: readAppLocation().pathname === "/agents",
-    apps: isAppsPath(readAppLocation().pathname),
   }));
 
   useEffect(() => {
     setKept((current) => ({
       agents: current.agents || path === "/agents",
-      apps: current.apps || isAppsPath(path),
     }));
   }, [path]);
 
@@ -75,8 +72,8 @@ export function App() {
   }, [path]);
 
   useEffect(() => {
-    if (path !== "/interfaces") return;
-    const next = `/apps${readAppLocation().search}`;
+    if (!isAppsPath(path)) return;
+    const next = `/agents${readAppLocation().search}`;
     const url = isExtensionContext()
       ? `${window.location.pathname}${window.location.search}#${next}`
       : `${next}${window.location.hash}`;
@@ -171,7 +168,6 @@ export function App() {
   }
 
   const showAgents = path === "/agents";
-  const showApps = isAppsPath(path);
   const showDashboard =
     path !== "/agents" &&
     !isAppsPath(path) &&
@@ -196,19 +192,7 @@ export function App() {
           />
         </KeptPage>
       ) : null}
-      {kept.apps && session.sections.includes("apps") ? (
-        <KeptPage visible={showApps}>
-          <AppsPage
-            user={session.user}
-            admin={session.admin}
-            sections={session.sections}
-            editing={session.editing.includes("apps")}
-            active={showApps}
-          />
-        </KeptPage>
-      ) : null}
       {showAgents && !session.sections.includes("agents") ? closed(session) : null}
-      {showApps && !session.sections.includes("apps") ? closed(session) : null}
       {path === "/activities"
         ? gated(
             session,

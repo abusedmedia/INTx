@@ -71,6 +71,22 @@ export async function agentMayRunWorkflow(env: Env, ownerId: string, agentId: st
   return Boolean(row);
 }
 
+export async function workflowsForAgent(
+  env: Env,
+  agentId: string,
+): Promise<{ id: string; name: string; inputSchema: string }[]> {
+  const result = await env.DB.prepare(
+    `SELECT w.id, w.name, w.input_schema
+     FROM agent_workflows g
+     JOIN workflows w ON w.id = g.workflow_id
+     WHERE g.agent_id = ? AND w.enabled = 1
+     ORDER BY w.created_at`,
+  )
+    .bind(agentId)
+    .all<{ id: string; name: string; input_schema: string }>();
+  return result.results.map((row) => ({ id: row.id, name: row.name, inputSchema: row.input_schema }));
+}
+
 export async function appMayRunWorkflow(env: Env, appId: string, workflowId: string): Promise<boolean> {
   const row = await env.DB.prepare(
     `SELECT w.id
@@ -81,7 +97,12 @@ export async function appMayRunWorkflow(env: Env, appId: string, workflowId: str
   )
     .bind(appId, workflowId)
     .first<{ id: string }>();
-  return Boolean(row);
+  if (row) return true;
+  const host = await env.DB.prepare("SELECT agent_id, owner_id FROM apps WHERE id = ?")
+    .bind(appId)
+    .first<{ agent_id: string | null; owner_id: string }>();
+  if (!host?.agent_id) return false;
+  return agentMayRunWorkflow(env, host.owner_id, host.agent_id, workflowId);
 }
 
 export async function workflowsForApp(

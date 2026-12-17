@@ -1,41 +1,19 @@
-import {
-  ActionIcon,
-  Alert,
-  Box,
-  Button,
-  Group,
-  Loader,
-  Paper,
-  ScrollArea,
-  Stack,
-  Text,
-  Textarea,
-  TextInput,
-} from "@mantine/core";
+import { ActionIcon, Box, Group, Loader, Stack, Text, Textarea } from "@mantine/core";
 import { IconMicrophone, IconPlayerStop } from "@tabler/icons-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, messageOf } from "../api";
+import { useEffect, useRef, useState } from "react";
 import { MAX_AGENT_INSTRUCTIONS } from "../../worker/agents/agents-defaults";
 
-type AssistMessage = { role: "user" | "assistant"; content: string };
-
 export type AgentPromptComposerProps = {
-  name: string;
   instructions: string;
   onInstructionsChange: (value: string) => void;
   disabled?: boolean;
 };
 
 export function AgentPromptComposer({
-  name,
   instructions,
   onInstructionsChange,
   disabled = false,
 }: AgentPromptComposerProps) {
-  const [assistDraft, setAssistDraft] = useState("");
-  const [assistHistory, setAssistHistory] = useState<AssistMessage[]>([]);
-  const [assistBusy, setAssistBusy] = useState(false);
-  const [assistError, setAssistError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [dictating, setDictating] = useState(false);
   const [dictateError, setDictateError] = useState<string | null>(null);
@@ -79,7 +57,7 @@ export function AgentPromptComposer({
   }
 
   async function toggleDictate() {
-    if (disabled || dictating || assistBusy) return;
+    if (disabled || dictating) return;
     if (recording) {
       recorderRef.current?.stop();
       return;
@@ -126,46 +104,7 @@ export function AgentPromptComposer({
     setDictateError(null);
   }
 
-  async function sendAssist(event: FormEvent) {
-    event.preventDefault();
-    const trimmed = assistDraft.trim();
-    if (!trimmed || assistBusy || disabled) return;
-    setAssistBusy(true);
-    setAssistError(null);
-    const optimistic: AssistMessage[] = [...assistHistory, { role: "user", content: trimmed }];
-    setAssistHistory(optimistic);
-    setAssistDraft("");
-    try {
-      const body = await api<{ reply?: string; instructions?: string; error?: string }>(
-        "/api/agents/prompt-assist",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            name,
-            instructions,
-            message: trimmed,
-            history: assistHistory,
-          }),
-        },
-      );
-      if (body.error) throw new Error(body.error);
-      const reply = body.reply?.trim() ?? "";
-      if (reply) {
-        setAssistHistory((current) => [...current, { role: "assistant", content: reply }]);
-      }
-      if (typeof body.instructions === "string" && body.instructions.trim()) {
-        onInstructionsChange(body.instructions);
-      }
-    } catch (err) {
-      setAssistHistory(optimistic.slice(0, -1));
-      setAssistDraft(trimmed);
-      setAssistError(messageOf(err));
-    } finally {
-      setAssistBusy(false);
-    }
-  }
-
-  const busy = disabled || dictating || assistBusy;
+  const busy = disabled || dictating;
 
   return (
     <Stack gap="sm">
@@ -185,7 +124,7 @@ export function AgentPromptComposer({
           </ActionIcon>
         </Group>
         <Text size="xs" c="dimmed" mb="xs">
-          System prompt for this agent. Dictate to append text, or use Assist below to draft or refine it.
+          System prompt for this agent. Dictate to append text.
         </Text>
         <Textarea
           autosize
@@ -212,47 +151,6 @@ export function AgentPromptComposer({
           </Text>
         ) : null}
       </Box>
-
-      <Paper withBorder p="sm" className="intx-agent-prompt-assist">
-        <Text size="sm" fw={500} mb="xs">
-          Assist
-        </Text>
-        {assistHistory.length > 0 ? (
-          <ScrollArea.Autosize mah={160} type="auto" offsetScrollbars mb="sm">
-            <Stack gap="xs">
-              {assistHistory.map((message, index) => (
-                <Text key={`${message.role}-${index}`} size="sm" c={message.role === "user" ? undefined : "dimmed"}>
-                  {message.role === "user" ? "You: " : "Assist: "}
-                  {message.content}
-                </Text>
-              ))}
-            </Stack>
-          </ScrollArea.Autosize>
-        ) : (
-          <Text size="xs" c="dimmed" mb="sm">
-            Describe what this agent should do. Assist returns a system prompt you can edit before saving.
-          </Text>
-        )}
-        <form onSubmit={(event) => void sendAssist(event)}>
-          <Group align="flex-end" wrap="nowrap" gap="xs">
-            <TextInput
-              flex={1}
-              value={assistDraft}
-              onChange={(event) => setAssistDraft(event.currentTarget.value)}
-              placeholder="Describe the agent or ask for changes…"
-              disabled={busy}
-            />
-            <Button type="submit" loading={assistBusy} disabled={busy || assistDraft.trim().length < 1}>
-              Send
-            </Button>
-          </Group>
-        </form>
-        {assistError ? (
-          <Alert color="red" mt="sm" title="Assist could not continue">
-            {assistError}
-          </Alert>
-        ) : null}
-      </Paper>
     </Stack>
   );
 }

@@ -476,6 +476,21 @@
   flex: none;
 }
 
+.intx-agent-surface,
+.intx-agent-surface-body,
+.intx-agent-interface {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.intx-interface-history {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
 .intx-interface-frame--pick {
   cursor: crosshair;
   outline: 2px solid var(--mantine-primary-color-filled);

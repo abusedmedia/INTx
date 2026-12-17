@@ -257,9 +257,15 @@ export async function openInterface(
            JOIN group_members gm ON gm.group_id = ga.group_id
            WHERE gm.user_id = ?
          )
+         OR agent_id IN (
+           SELECT ga.agent_id
+           FROM group_agents ga
+           JOIN group_members gm ON gm.group_id = ga.group_id
+           WHERE gm.user_id = ?
+         )
        )`,
   )
-    .bind(appId, userId, userId)
+    .bind(appId, userId, userId, userId)
     .first<InterfaceRow & { owner_id: string }>();
   if (!row) return null;
   return {
@@ -314,8 +320,30 @@ export async function interfacePromptForMessages(
 }
 
 async function listNameableInterfaces(env: Env, userId: string): Promise<NamedApp[]> {
-  const rows = await visibleRows(env, userId);
-  return rows.map((row) => ({
+  const rows = await env.DB.prepare(
+    `SELECT COALESCE(agents.id, apps.id) AS id,
+            COALESCE(agents.name, apps.name) AS name,
+            apps.input_schema
+     FROM apps
+     LEFT JOIN agents ON agents.id = apps.agent_id
+     WHERE apps.owner_id = ?
+        OR apps.agent_id IN (
+          SELECT ga.agent_id
+          FROM group_agents ga
+          JOIN group_members gm ON gm.group_id = ga.group_id
+          WHERE gm.user_id = ?
+        )
+        OR apps.id IN (
+          SELECT ga.app_id
+          FROM group_apps ga
+          JOIN group_members gm ON gm.group_id = ga.group_id
+          WHERE gm.user_id = ?
+        )
+     ORDER BY apps.created_at`,
+  )
+    .bind(userId, userId, userId)
+    .all<{ id: string; name: string; input_schema: string }>();
+  return rows.results.map((row) => ({
     id: row.id,
     name: row.name,
     inputFields: fieldsFromSchema(row.input_schema),
@@ -802,6 +830,42 @@ export type AppFocusRows = {
   /** Agents with at least one granted file call (intx.callAgentFiles). */
   fileAgentIds: string[];
 };
+
+export async function readAppHostAgentId(env: Env, appId: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT agent_id FROM apps WHERE id = ?")
+    .bind(appId)
+    .first<{ agent_id: string | null }>();
+  const id = row?.agent_id?.trim() ?? "";
+  return id || null;
+}
+
+const APP_ROW = `id, name, prompt, html, css, js, source, compiled, input_schema, interactive, provider, model, head_version_id, public_id, editing_locked, folder, starred, archived, created_at, updated_at`;
+
+export async function readAppByAgentId(env: Env, agentId: string): Promise<AppRecord | null> {
+  const row = await env.DB.prepare(`SELECT ${APP_ROW} FROM apps WHERE agent_id = ?`)
+    .bind(agentId)
+    .first<InterfaceRow>();
+  return row ? toRecord(row) : null;
+}
+
+export async function readInterfaceForAgent(env: Env, agentId: string): Promise<{ id: string } | null> {
+  const row = await env.DB.prepare("SELECT id FROM apps WHERE agent_id = ?")
+    .bind(agentId)
+    .first<{ id: string }>();
+  return row ? { id: row.id } : null;
+}
+
+export async function listInterfaceIdsByAgent(env: Env, agentIds: readonly string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (agentIds.length === 0) return map;
+  const result = await env.DB.prepare(
+    `SELECT id, agent_id FROM apps WHERE agent_id IN (${agentIds.map(() => "?").join(",")})`,
+  )
+    .bind(...agentIds)
+    .all<{ id: string; agent_id: string }>();
+  for (const row of result.results) map.set(row.agent_id, row.id);
+  return map;
+}
 
 export async function readAppFocus(env: Env, appId: string): Promise<AppFocusRows | null> {
   const row = await env.DB.prepare("SELECT tools_set, agents_set FROM apps WHERE id = ?")

@@ -11,8 +11,6 @@ test("App Builder MCP names are fixed and reserved in the catalog", () => {
     "apps_list",
     "app_read",
     "app_save",
-    "app_bind",
-    "app_data",
   ]);
   assert.equal(isAppBuilderMcpName("apps_guide"), true);
   assert.equal(isAppBuilderMcpName("apps_guide_extra"), false);
@@ -34,15 +32,15 @@ test("App Builder MCP names are fixed and reserved in the catalog", () => {
   assert.ok(catalog.every((tool) => !isAppBuilderMcpName(tool.name)));
 });
 
-test("the apps guide names the write contract and the six tools", () => {
+test("the apps guide names the write contract", () => {
   const guide = appsGuideText();
   assert.match(guide, /Export default function Interface/);
-  assert.match(guide, /intx\.callTool\(key/);
-  assert.match(guide, /intx\.callAgent\(agentId/);
+  assert.match(guide, /intx\.callTool uses a tool checked on that agent/);
+  assert.match(guide, /intx\.callAgent uses another agent/);
   assert.match(guide, /intx\.callAgentDb/);
   assert.match(guide, /intx\.callAgentFiles/);
-  assert.match(guide, /app_data/);
-  assert.match(guide, /app_bind/);
+  assert.match(guide, /agent_calls/);
+  assert.match(guide, /agent_interface_save/);
   assert.match(guide, /app_save/);
   assert.match(guide, /compile error does not save/);
   assert.match(guide, /editingLocked/);

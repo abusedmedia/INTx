@@ -14,5 +14,5 @@ export const HOME_SECTION: Record<HomeSection, { label: string; href: string }> 
 
 /** Sections this person can open, in the header order. */
 export function homeSections(open: readonly AppSection[]): HomeSection[] {
-  return APP_SECTIONS.filter((id) => open.includes(id));
+  return APP_SECTIONS.filter((id) => id !== "apps" && open.includes(id));
 }

@@ -324,7 +324,6 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onArchived,
             </Text>
           </Stack>
           <AgentPromptComposer
-            name={name}
             instructions={instructions}
             onInstructionsChange={setInstructions}
             disabled={busy}

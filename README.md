@@ -10,11 +10,11 @@ Agents, apps, and workflows can be **archived** in Settings to hide them from th
 
 | Area | What it does |
 | --- | --- |
-| **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@app` mentions, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database, and Files when Artifacts is bound. |
-| **Apps** | Model-written React pages in a sandboxed frame (React, Mantine, ECharts). Build chat (History from a link under the chat), Source, optional input model, Public `/pub/` links, Editing locked. Pages call checked tools, agents (`intx.callAgent` / `intx.callAgentDb` / `intx.callAgentFiles`), and workflows (`intx.callWorkflow`). External https links use `intx.openExternal(url)` from a click handler. A public page cannot call a database call or a file call. |
+| **Agents** | Chat with instructions, model choice, live reasoning and tool steps, widgets (text, selection, select, tasks, app), `@` mentions for agents with an interface, paste/attach documents, dictation, fork, clear, edit. Owner sidebar: Settings, Tools, Agents, Workflows, Triggers, Database, and Files when Artifacts is bound. |
+| **Agent interface** | Optional React page on an agent (sandboxed frame: React, Mantine, ECharts). Opening the agent shows it; Chat stays a switch. Source and History sit on that page. Public `/pub/` links and Editing locked stay. The page uses that agent's database calls and file calls, and the tools, other agents, and workflows checked on it. Written in Source or with MCP `agent_interface_save`. `@` names an agent, and a reply can show its interface. A public visit cannot call a database call or a file call. |
 | **Tools** | Fourteen instantiable kinds: Code, API, Postgres, MCP, Browser, Artifacts, Dropbox, Google Drive / Sheets / Docs, Gmail, Trello, HubSpot, INTx Bridge. Build + Test + Presets (on non-Code, non-MCP instances) + Triggers (Schedule, API, Webhook, MCP) + Settings. Secrets stay on the Worker. Gmail, Drive, Sheets, Docs, and MCP can be a shared account or a personal connection. Browser uses the `BROWSER` binding. Artifacts uses the `ARTIFACTS` binding: each instance is one Git repository. |
 | **Models** | Catalog of providers and models, and token prices. API keys stay Worker secrets. |
-| **Workflows** | Deterministic steps over tools, agent database calls, agent file calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. Build chat revises the definition. |
+| **Workflows** | Deterministic steps over tools, agent database calls, agent file calls, nested workflows, sleep, and for-each. No model turn. Test, Schedule, API, Webhook, MCP. The step list edits the definition. MCP can save it too. |
 | **Activities** | Agent runs, app opens, tool calls, workflow jobs, and a Cost view (USD and tokens by model, tool, agent, app, workflow, group, and user). |
 | **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools for apps, workflows, and agents. |
 | **Clients** | Web UI, Chrome side panel (`npm run build:extension`), Mac menu-bar companion (`npm run build:macos`). |
@@ -76,7 +76,7 @@ Each priced call is one row on the ledger. Activities → Cost shows USD and tok
 | --- | --- |
 | Agent, app, or workflow | That category, for the person who started it. A schedule or an API call with no person uses the owner. A public page uses the app owner. |
 | A workflow step started from an agent or an app | Workflows, for that same person. |
-| Build (app, tool, follow-up, workflow, or agent Assist) | The model cap only. |
+| Build (tool or follow-up) | The model cap only. |
 | Tool Test, Schedule, or API | The tool cap only. |
 
 Limits use the UTC calendar month.

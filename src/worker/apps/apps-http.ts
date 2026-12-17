@@ -1,4 +1,6 @@
 import { recordAppAccess, saveAppEvent } from "../activities/app-accesses-db";
+import { getAgentAccess } from "../agents/agents-db";
+import { saveAgentInterface } from "./app-builder-api";
 import { readAppAccessSource, readTrackedSource } from "../activities/activity-args";
 import type { Hono } from "hono";
 import type { AppEnv } from "../auth/auth";
@@ -11,10 +13,8 @@ import {
 } from "./app-focus";
 import { compileInterfaceSource } from "./app-compile";
 import { confirmDatabaseProposal } from "./app-database";
-import { reviseApp } from "./app-generate";
 import { readAgentGrants } from "./app-selection";
 import { readToolGrantsInput } from "../tools/tool-preset-grants.ts";
-import { editMessageId } from "../chat/edit-message.ts";
 import {
   commitInterfaceTurn,
   deleteApp,
@@ -25,6 +25,7 @@ import {
   listVisibleApps,
   openInterface,
   readApp,
+  readAppByAgentId,
   readAppVersion,
   renameApp,
   restoreAppVersion,
@@ -37,25 +38,11 @@ import {
   type AppVersionSummary,
 } from "./apps-db";
 import { appEditingLockedError } from "./app-editing-locked";
-import {
-  interfacePageForModel,
-  messagesThroughVersion,
-  planMessageEdit,
-  planVersionTurn,
-  toVersionSummaries,
-} from "./app-versions";
-import { defaultInterfaceName, MAX_INTERFACE_PROMPT, normalizeInterfaceName } from "./app-source";
+import { messagesThroughVersion, planVersionTurn, toVersionSummaries } from "./app-versions";
+import { defaultInterfaceName, normalizeInterfaceName } from "./app-source";
 
 function failure(value: object): value is { error: string } {
   return "error" in value && typeof value.error === "string";
-}
-
-function readMessage(value: unknown): { content: string } | { error: string } {
-  const content = typeof value === "string" ? value.trim() : "";
-  if (content.length < 1 || content.length > MAX_INTERFACE_PROMPT) {
-    return { error: `Write a message of ${MAX_INTERFACE_PROMPT} characters or fewer.` };
-  }
-  return { content };
 }
 
 type PublishedApp = AppRecord & Pick<InterfaceAccess, "role">;
@@ -99,89 +86,52 @@ async function interfaceTurnBody(
 
 const ownerAccess = { role: "owner" as const };
 
-async function reply(
-  env: Env,
-  ownerId: string,
-  record: AppRecord,
-  content: string,
-  messageId?: string,
-  signal?: AbortSignal,
-): Promise<AppTurnBody | { error: string }> {
-  const [allMessages, versions] = await Promise.all([
-    listAppMessages(env, record.id),
-    listAppVersions(env, record.id),
-  ]);
-  const edit = messageId ? planMessageEdit(allMessages, versions, messageId) : null;
-  if (edit && "error" in edit) return edit;
-
-  const history = edit ? edit.history : messagesThroughVersion(allMessages, versions, record.headVersionId);
-  const rewound = edit?.rewind ? compileRewind(edit.rewind) : null;
-  if (rewound && "error" in rewound) return rewound;
-  const page = rewound
-    ? {
-        source: rewound.source,
-        compiled: rewound.compiled,
-        html: "",
-        css: "",
-        js: "",
-        inputSchema: rewound.inputSchema,
-      }
-    : interfacePageForModel(record);
-  const revised = await reviseApp(
-    env,
-    ownerId,
-    record.id,
-    [...history.map((message) => ({ role: message.role, content: message.content })), { role: "user", content }],
-    page,
-    signal,
-  );
-  if (failure(revised)) return revised;
-  if (signal?.aborted) return { error: "Stopped." };
-
-  const plan = planVersionTurn(versions, record.headVersionId, record.source, revised.changed);
-  const kept = edit ? versions.length - edit.dropVersionIds.length : versions.length;
-  const priorSource = edit?.rewind?.source ?? record.source;
-  const committed = await commitInterfaceTurn(env, ownerId, record, {
-    userContent: content,
-    assistantContent: revised.reply,
-    changed: revised.changed,
-    source: revised.source,
-    compiled: revised.compiled,
-    provider: revised.provider,
-    model: revised.model,
-    priorSource,
-    inputSchema: revised.inputSchema,
-    versions,
-    dropFromMessageId: edit ? edit.dropFromMessageId : plan.dropFromMessageId,
-    dropVersionIds: edit ? edit.dropVersionIds : plan.dropVersionIds,
-    snapshotPriorSource: edit
-      ? revised.changed && kept === 0 && priorSource.length > 0
-      : plan.snapshotPriorSource,
-    rewind: rewound,
-  });
-  if (!committed) return { error: "App not found." };
-  return interfaceTurnBody(env, committed.record, ownerAccess);
-}
-
-function compileRewind(rewind: {
-  source: string;
-  inputSchema: string;
-  headVersionId: string | null;
-}): { source: string; compiled: string; inputSchema: string; headVersionId: string | null } | { error: string } {
-  if (!rewind.source.trim()) {
-    return { source: "", compiled: "", inputSchema: rewind.inputSchema, headVersionId: rewind.headVersionId };
-  }
-  const compiled = compileInterfaceSource(rewind.source);
-  if ("error" in compiled) return compiled;
-  return {
-    source: rewind.source,
-    compiled: compiled.compiled,
-    inputSchema: rewind.inputSchema,
-    headVersionId: rewind.headVersionId,
-  };
-}
-
 export function mountAppRoutes(app: Hono<AppEnv>): void {
+  app.get("/api/agents/:agentId/interface", async (c) => {
+    const access = await getAgentAccess(c.env, c.get("user").id, c.req.param("agentId"));
+    if (!access) return c.json({ error: "Agent not found." }, 404);
+    const record = await readAppByAgentId(c.env, access.agent.id);
+    if (!record) return c.json({ interface: null });
+    const role = access.role === "owner" ? "owner" : "member";
+    return c.json({ interface: await interfaceTurnBody(c.env, record, { role }) });
+  });
+
+  app.patch("/api/agents/:agentId/interface", async (c) => {
+    const user = c.get("user");
+    const agentId = c.req.param("agentId");
+    const access = await getAgentAccess(c.env, user.id, agentId);
+    if (!access || access.role !== "owner") return c.json({ error: "Agent not found." }, 404);
+    const body = await c.req.json<{ name?: unknown; source?: unknown; input?: unknown }>().catch(() => null);
+    const saved = await saveAgentInterface(c.env, user.id, {
+      agentId,
+      name: body && typeof body.name === "string" ? body.name : undefined,
+      source: body && typeof body.source === "string" ? body.source : undefined,
+      inputFields: body && "input" in body ? body.input : undefined,
+    });
+    if ("error" in saved) return c.json({ error: saved.error }, 400);
+    const record = await readAppByAgentId(c.env, agentId);
+    if (!record) return c.json({ error: "Agent not found." }, 404);
+    return c.json({ interface: await interfaceTurnBody(c.env, record, ownerAccess) });
+  });
+
+  app.post("/api/agents/:agentId/interface/versions/:versionId/restore", async (c) => {
+    const user = c.get("user");
+    const agentId = c.req.param("agentId");
+    const access = await getAgentAccess(c.env, user.id, agentId);
+    if (!access || access.role !== "owner") return c.json({ error: "Agent not found." }, 404);
+    const record = await readAppByAgentId(c.env, agentId);
+    if (!record) return c.json({ error: "Agent not found." }, 404);
+    const editing = appEditingLockedError(record);
+    if (editing) return c.json({ error: editing.error }, 403);
+    const version = await readAppVersion(c.env, record.id, c.req.param("versionId"));
+    if (!version) return c.json({ error: "Version not found." }, 404);
+    const compiled = compileInterfaceSource(version.source);
+    if (failure(compiled)) return c.json({ error: compiled.error }, 400);
+    const saved = await restoreAppVersion(c.env, user.id, record.id, version.id, compiled.compiled);
+    if (!saved) return c.json({ error: "Agent not found." }, 404);
+    return c.json({ interface: await interfaceTurnBody(c.env, saved, ownerAccess) });
+  });
+
   app.get("/api/apps", async (c) => {
     const user = c.get("user");
     return c.json({ apps: await listVisibleApps(c.env, user.id) });
@@ -287,22 +237,6 @@ export function mountAppRoutes(app: Hono<AppEnv>): void {
     const created = await confirmDatabaseProposal(c.env, user.id, appId, messageId);
     if (failure(created)) return c.json({ error: created.error }, 400);
     return c.json(created);
-  });
-
-  app.post("/api/apps/:appId/messages", async (c) => {
-    const user = c.get("user");
-    const current = await readApp(c.env, user.id, c.req.param("appId"));
-    if (!current) return c.json({ error: "App not found." }, 404);
-    const editing = appEditingLockedError(current);
-    if (editing) return c.json({ error: editing.error }, 403);
-    const body = await c.req.json<{ content?: string; messageId?: unknown }>();
-    const message = readMessage(body.content);
-    if (failure(message)) return c.json({ error: message.error }, 400);
-    const edit = editMessageId(body.messageId);
-    if (edit && typeof edit !== "string") return c.json({ error: edit.error }, 400);
-    const turned = await reply(c.env, user.id, current, message.content, edit ?? undefined, c.req.raw.signal);
-    if (failure(turned)) return c.json({ error: turned.error }, 400);
-    return c.json(turned);
   });
 
   app.post("/api/apps/:appId/versions/:versionId/restore", async (c) => {

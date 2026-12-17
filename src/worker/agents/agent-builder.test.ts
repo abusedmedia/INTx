@@ -44,6 +44,8 @@ test("agent builder MCP names are fixed and reserved in the catalog", () => {
     "agent_read",
     "agent_save",
     "agent_calls",
+    "agent_interface_read",
+    "agent_interface_save",
   ]);
   assert.equal(isAgentBuilderMcpName("agent_save"), true);
   assert.equal(isAgentBuilderMcpName("agent_save_extra"), false);

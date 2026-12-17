@@ -308,7 +308,7 @@ function AgentsDefaults({
       </Text>
       <Select
         label="Builder model"
-        description="Apps, tools, workflows, and agent Assist use this model."
+        description="Tools and follow-up code use this model."
         data={data}
         value={appOffered ? appModelKey : null}
         placeholder={offers.length > 0 ? "Choose a model" : "No models are available yet"}

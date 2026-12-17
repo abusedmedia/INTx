@@ -12,7 +12,7 @@ export const interfaceWidget: ChatWidgetSpec = {
   label: "App",
   when: "named" as const,
   instruction:
-    'type "app". content is the id of an app named in this conversation. Use it when showing that page is the answer.',
+    'type "app". content is the id of an agent named in this conversation. Use it when showing that agent\'s interface is the answer.',
   acceptContent(value: unknown): string | null {
     if (typeof value !== "string") return null;
     if (INTERFACE_ID.test(value)) return value.toLowerCase();

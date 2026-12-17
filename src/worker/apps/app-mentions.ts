@@ -41,7 +41,7 @@ export function mentionedApps(text: string, catalog: readonly NamedApp[]): Named
 export function formatAppContext(apps: readonly NamedApp[]): string {
   if (apps.length === 0) return "";
   return [
-    "Apps named in this conversation. Show one when the page is the answer.",
+    "Agents named in this conversation. Show one when the page is the answer.",
     ...apps.flatMap((item) => appLines(item)),
   ].join("\n");
 }

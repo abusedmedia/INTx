@@ -1,12 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { userMayUseAppBuilderMcp } from "../access/groups-db.ts";
-import {
-  applyOwnedAppData,
-  bindOwnedApp,
-  listOwnedApps,
-  readOwnedApp,
-  saveOwnedApp,
-} from "../apps/app-builder-api.ts";
+import { listOwnedApps, readOwnedApp, saveOwnedApp } from "../apps/app-builder-api.ts";
 import { APP_BUILDER_MCP_NAMES, appsGuideText } from "../apps/app-builder-names.ts";
 import type { FunctionParameters } from "../triggers/triggers.ts";
 import { zodParameters } from "./mcp-catalog.ts";
@@ -85,76 +79,6 @@ const TOOLS: ToolDef[] = [
       });
       if ("error" in saved) throw new Error(saved.error);
       return saved;
-    },
-  },
-  {
-    name: "app_bind",
-    title: "Bind app tools",
-    description: "Replaces the tools and agents this owned app may call. Send the full selection.",
-    parameters: {
-      type: "object",
-      properties: {
-        appId: { type: "string", description: "The app id." },
-        tools: {
-          type: "array",
-          description:
-            "Tool grants from app_read (full list to keep): objects { key, full?: boolean, presets?: string[] } or bare tool key strings for full tool.",
-        },
-        agents: {
-          type: "array",
-          description:
-            "Objects { id, plainLanguage?: boolean, calls: string[] }. plainLanguage grants a model turn; calls grants database calls. Omit plainLanguage to keep the older true default.",
-        },
-      },
-      required: ["appId"],
-    },
-    async run(env, userId, args) {
-      const appId = typeof args.appId === "string" ? args.appId.trim() : "";
-      if (!appId) throw new Error("Name the app.");
-      const bound = await bindOwnedApp(env, userId, appId, {
-        tools: args.tools,
-        agents: args.agents,
-      });
-      if ("error" in bound) throw new Error(bound.error);
-      return bound;
-    },
-  },
-  {
-    name: "app_data",
-    title: "App data model",
-    description:
-      "Creates or updates the data agent for an owned app: table statement and database calls. Pass agentId to update.",
-    parameters: {
-      type: "object",
-      properties: {
-        appId: { type: "string", description: "The app id." },
-        name: { type: "string", description: "Data agent name." },
-        instructions: { type: "string", description: "What the records are." },
-        statement: {
-          type: "string",
-          description: "One CREATE TABLE, or for updates one schema change or empty string.",
-        },
-        calls: {
-          type: "array",
-          description: "Database calls with name, inputSchema, outputSchema, statement, and params.",
-        },
-        agentId: { type: "string", description: "Pass to update a checked agent on this app." },
-        confirmNew: {
-          type: "boolean",
-          description: "Set true to create another data agent when one already exists.",
-        },
-      },
-      required: ["appId", "name", "instructions", "statement", "calls"],
-    },
-    async run(env, userId, args) {
-      const result = await applyOwnedAppData(env, userId, args);
-      if ("error" in result) {
-        if (result.agents) {
-          return { error: result.error, agents: result.agents };
-        }
-        throw new Error(result.error);
-      }
-      return result;
     },
   },
 ];

@@ -7,6 +7,7 @@ import {
   saveOwnedAgent,
   saveOwnedAgentCalls,
 } from "../agents/agent-builder-api.ts";
+import { readAgentInterface, saveAgentInterface } from "../apps/app-builder-api.ts";
 import { AGENT_BUILDER_MCP_NAMES, agentsGuideText } from "../agents/agent-builder-names.ts";
 import type { FunctionParameters } from "../triggers/triggers.ts";
 import { zodParameters } from "./mcp-catalog.ts";
@@ -79,6 +80,55 @@ const TOOLS: ToolDef[] = [
     schema: agentCallsSchema(),
     async run(env, userId, args) {
       return saveOwnedAgentCalls(env, userId, args);
+    },
+  },
+  {
+    name: "agent_interface_read",
+    title: "Read agent interface",
+    description: "Reads the optional page on an agent this account owns.",
+    parameters: {
+      type: "object",
+      properties: {
+        agentId: { type: "string", description: "The agent id." },
+      },
+      required: ["agentId"],
+    },
+    async run(env, userId, args) {
+      const agentId = typeof args.agentId === "string" ? args.agentId.trim() : "";
+      if (!agentId) throw new Error("Name the agent.");
+      const read = await readAgentInterface(env, userId, agentId);
+      if ("error" in read) throw new Error(read.error);
+      return read;
+    },
+  },
+  {
+    name: "agent_interface_save",
+    title: "Save agent interface",
+    description: "Creates or updates the React page on an agent this account owns. Compiles before save.",
+    parameters: {
+      type: "object",
+      properties: {
+        agentId: { type: "string", description: "The agent id." },
+        name: { type: "string", description: "Page name. Defaults to the agent name when creating." },
+        source: { type: "string", description: "Full React component source for Interface()." },
+        input: {
+          type: "array",
+          description: "Input model fields: name, type (string|number|boolean), description. Empty list clears.",
+        },
+      },
+      required: ["agentId"],
+    },
+    async run(env, userId, args) {
+      const agentId = typeof args.agentId === "string" ? args.agentId.trim() : "";
+      if (!agentId) throw new Error("Name the agent.");
+      const saved = await saveAgentInterface(env, userId, {
+        agentId,
+        name: typeof args.name === "string" ? args.name : undefined,
+        source: typeof args.source === "string" ? args.source : undefined,
+        inputFields: args.input,
+      });
+      if ("error" in saved) throw new Error(saved.error);
+      return saved;
     },
   },
 ];

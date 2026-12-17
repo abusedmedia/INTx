@@ -1,9 +1,20 @@
 import { filterPickerToolRows, pickableToolKeySet } from "../access/groups.ts";
 import { toolPickerKeysForUser } from "../access/groups-db.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db";
-import { readAppAgentDbCalls, writeAppAgentDbCalls } from "../agents/agent-db-call-grants";
+import { readAgentAgentSelection, readAgentToolSelection } from "../tools/tools-db";
+import {
+  listAgentAgentDbGrantCalleeIds,
+  readAgentAgentDbCalls,
+  readAppAgentDbCalls,
+  writeAppAgentDbCalls,
+} from "../agents/agent-db-call-grants";
 import { readAgentFileCalls } from "../agents/agent-file-call-db";
-import { readAppAgentFileCalls, writeAppAgentFileCalls } from "../agents/agent-file-call-grants";
+import {
+  listAgentAgentFileGrantCalleeIds,
+  readAgentAgentFileCalls,
+  readAppAgentFileCalls,
+  writeAppAgentFileCalls,
+} from "../agents/agent-file-call-grants";
 import { artifactsEnabled } from "../../tools/artifacts/binding";
 import { selectConfiguredAgents } from "../agents/agent-functions";
 import { getAgentById, listAgentsForUser } from "../agents/agents-db";
@@ -11,11 +22,11 @@ import { isToolEnabled, selectAgentTools, toolPickerClosed } from "../../tools/s
 import type { ToolPlugin } from "../../tools/types.ts";
 import { expandMcpServers, loadToolCatalog, type ToolPresetChoice } from "../tools/tools";
 import { buildPresetPlugin, listAllToolPresets, presetCallableKey, presetCapable } from "../tools/tool-preset.ts";
-import { readAppToolPresets, writeAppToolPresets, type ToolGrantInput } from "../tools/tool-preset-grants.ts";
+import { readAgentToolPresets, readAppToolPresets, writeAppToolPresets, type ToolGrantInput } from "../tools/tool-preset-grants.ts";
 import { readTriggers } from "../triggers/triggers-db";
 import type { AgentGrantInput } from "./app-selection";
-import { openInterface, readApp, readAppFocus, writeAppAgents, writeAppTools } from "./apps-db";
-import { workflowsForApp } from "../workflows/grants";
+import { openInterface, readApp, readAppFocus, readAppHostAgentId, writeAppAgents, writeAppTools, type AppFocusRows } from "./apps-db";
+import { workflowsForAgent, workflowsForApp } from "../workflows/grants";
 
 export type FocusDbCall = {
   name: string;
@@ -73,12 +84,16 @@ export async function interfaceFocus(
 } | null> {
   const opened = await openInterface(env, userId, appId);
   if (!opened || !("record" in opened)) return null;
-  const [catalog, focus, allPresets, grantedPresets] = await Promise.all([
+  const hostId = await readAppHostAgentId(env, appId);
+  const [catalog, appFocus, allPresets, appPresets] = await Promise.all([
     loadToolCatalog(env),
     readAppFocus(env, appId),
     listAllToolPresets(env),
     readAppToolPresets(env, appId),
   ]);
+  const host = hostId ? await hostFocusRows(env, hostId) : null;
+  const focus = host?.rows ?? appFocus;
+  const grantedPresets = host?.presets ?? appPresets;
   const selected = selectAgentTools(
     catalog.tools,
     catalog.enabled,
@@ -115,19 +130,28 @@ export async function interfaceFocus(
     await Promise.all(boundIds.map((agentId) => getAgentById(env, agentId)))
   ).filter((agent): agent is NonNullable<typeof agent> => agent !== null);
   const filesOn = artifactsEnabled(env);
-  const [triggerRows, dbCalls, grantedCalls, agentFileCalls, grantedFileCalls] = await Promise.all([
-    Promise.all(bound.map((agent) => readTriggers(env, agent.id))),
-    Promise.all(bound.map((agent) => readAgentDbCalls(env, agent.id))),
-    focus?.agentsConfigured
-      ? readAppAgentDbCalls(env, appId, databaseAgentIds)
-      : Promise.resolve(new Map<string, string[]>()),
-    filesOn
-      ? Promise.all(bound.map((agent) => readAgentFileCalls(env, agent.id)))
-      : Promise.resolve(bound.map(() => [])),
-    focus?.agentsConfigured && filesOn
-      ? readAppAgentFileCalls(env, appId, fileAgentIds)
-      : Promise.resolve(new Map<string, string[]>()),
-  ]);
+  const otherDbIds = hostId ? databaseAgentIds.filter((id) => id !== hostId) : [];
+  const otherFileIds = hostId ? fileAgentIds.filter((id) => id !== hostId) : [];
+  const [triggerRows, dbCalls, appGrantedCalls, agentFileCalls, appGrantedFiles, hostDbGrants, hostFileGrants] =
+    await Promise.all([
+      Promise.all(bound.map((agent) => readTriggers(env, agent.id))),
+      Promise.all(bound.map((agent) => readAgentDbCalls(env, agent.id))),
+      !hostId && focus?.agentsConfigured
+        ? readAppAgentDbCalls(env, appId, databaseAgentIds)
+        : Promise.resolve(new Map<string, string[]>()),
+      filesOn
+        ? Promise.all(bound.map((agent) => readAgentFileCalls(env, agent.id)))
+        : Promise.resolve(bound.map(() => [])),
+      !hostId && focus?.agentsConfigured && filesOn
+        ? readAppAgentFileCalls(env, appId, fileAgentIds)
+        : Promise.resolve(new Map<string, string[]>()),
+      hostId ? readAgentAgentDbCalls(env, hostId, otherDbIds) : Promise.resolve(new Map<string, string[]>()),
+      hostId && filesOn
+        ? readAgentAgentFileCalls(env, hostId, otherFileIds)
+        : Promise.resolve(new Map<string, string[]>()),
+    ]);
+  const grantedCalls = hostId ? hostCallMap(hostId, bound, dbCalls, hostDbGrants) : appGrantedCalls;
+  const grantedFileCalls = hostId ? hostCallMap(hostId, bound, agentFileCalls, hostFileGrants) : appGrantedFiles;
   return {
     tools,
     agents: bound.map((agent, index) => {
@@ -161,9 +185,52 @@ export async function interfaceFocus(
     databaseCalls: grantedCalls,
     fileAgentIds,
     fileCalls: grantedFileCalls,
-    workflows: await workflowsForApp(env, appId),
+    workflows: hostId ? await workflowsForAgent(env, hostId) : await workflowsForApp(env, appId),
     ownerId: opened.ownerId,
   };
+}
+
+async function hostFocusRows(
+  env: Env,
+  hostId: string,
+): Promise<{ rows: AppFocusRows; presets: Map<string, string[]> } | null> {
+  const agent = await getAgentById(env, hostId);
+  if (!agent) return null;
+  const [tools, presets, others, dbCallees, fileCallees] = await Promise.all([
+    readAgentToolSelection(env, hostId),
+    readAgentToolPresets(env, hostId),
+    readAgentAgentSelection(env, hostId),
+    listAgentAgentDbGrantCalleeIds(env, hostId),
+    listAgentAgentFileGrantCalleeIds(env, hostId),
+  ]);
+  const plainIds = others.configured ? others.ids.filter((id) => id !== hostId) : [];
+  return {
+    presets,
+    rows: {
+      toolsConfigured: tools.configured,
+      toolKeys: tools.keys,
+      agentsConfigured: true,
+      agentIds: plainIds,
+      databaseAgentIds: [hostId, ...dbCallees.filter((id) => id !== hostId)],
+      fileAgentIds: [hostId, ...fileCallees.filter((id) => id !== hostId)],
+    },
+  };
+}
+
+function hostCallMap(
+  hostId: string,
+  agents: { id: string }[],
+  calls: { name: string; enabled: boolean; outputSchema: string }[][],
+  otherGrants: Map<string, string[]>,
+): Map<string, string[]> {
+  const map = new Map(otherGrants);
+  const hostIndex = agents.findIndex((agent) => agent.id === hostId);
+  const hostCalls = hostIndex >= 0 ? (calls[hostIndex] ?? []) : [];
+  map.set(
+    hostId,
+    hostCalls.filter((call) => call.enabled && call.outputSchema.trim()).map((call) => call.name),
+  );
+  return map;
 }
 
 async function focusOwned(env: Env, userId: string, appId: string): Promise<boolean> {

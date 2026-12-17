@@ -24,19 +24,34 @@ export function AppReply({
   const extension = useExtension();
   const { accent } = useAccent();
   const [page, setPage] = useState<InterfacePage | null>(null);
+  const [frameAppId, setFrameAppId] = useState(appId);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancel = false;
     setPage(null);
     setError(null);
-    api<{ app: InterfacePage }>(`/api/apps/${appId}?source=chat`)
+    setFrameAppId(appId);
+    const show = (app: InterfacePage & { id?: string }) => {
+      if (cancel) return;
+      if (app.id) setFrameAppId(app.id);
+      setPage(app);
+    };
+    api<{ interface: { app: InterfacePage & { id: string } } | null }>(`/api/agents/${appId}/interface`)
       .then((body) => {
-        if (!cancel) setPage(body.app);
+        if (body.interface) {
+          show(body.interface.app);
+          return;
+        }
+        return api<{ app: InterfacePage }>(`/api/apps/${appId}?source=chat`).then((legacy) => show(legacy.app));
       })
-      .catch((err: unknown) => {
-        if (!cancel) setError(messageOf(err));
-      });
+      .catch(() =>
+        api<{ app: InterfacePage }>(`/api/apps/${appId}?source=chat`)
+          .then((legacy) => show(legacy.app))
+          .catch((err: unknown) => {
+            if (!cancel) setError(messageOf(err));
+          }),
+      );
     return () => {
       cancel = true;
     };
@@ -52,7 +67,7 @@ export function AppReply({
         </Text>
       ) : frame && page ? (
         <AppFrame
-          appId={appId}
+          appId={frameAppId}
           title={page.name}
           doc={frame.doc}
           className="intx-interface-chat-frame"

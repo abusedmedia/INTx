@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { mountAccessRoutes } from "./access/access-http";
 import { mountAppRoutes } from "./apps/apps-http";
+import { listInterfaceIdsByAgent } from "./apps/apps-db";
 import { mountPublicAppRoutes } from "./apps/public-http";
 import { mountActivityRoutes } from "./activities/activities-http";
 import { mountCostRoutes } from "./cost/cost-http";
@@ -56,7 +57,6 @@ import {
 } from "./agents/agent-settings";
 import { forkAgentChat } from "./agents/fork-agent";
 import { listAgentCallableChoices, saveAgentCallableChoices } from "./agents/agent-callables";
-import { replyAgentInstructionsAssist } from "./agents/agent-prompt-assist";
 import { readAgentGrants } from "./apps/app-selection";
 import { transcribeAudio } from "./chat/dictate";
 import { extractDocument } from "./chat/extract";
@@ -316,47 +316,22 @@ app.put("/api/models", async (c) => {
 app.get("/api/agents", async (c) => {
   const user = c.get("user");
   const agents = await listAgentsForUser(c.env, user.id);
+  const interfaces = await listInterfaceIdsByAgent(
+    c.env,
+    agents.map((agent) => agent.id),
+  );
   return c.json({
     agents: agents.map((agent) => ({
       ...toAgentView(agent),
       role: agent.role,
       triggers: agent.triggers,
+      interfaceId: interfaces.get(agent.id) ?? null,
     })),
   });
 });
 
 app.get("/api/agents/defaults", async (c) => {
   return c.json({ instructions: await readAgentPrompt(c.env) });
-});
-
-app.post("/api/agents/prompt-assist", async (c) => {
-  const body = await c.req.json<{
-    name?: string;
-    instructions?: string;
-    message?: string;
-    history?: { role?: string; content?: string }[];
-  }>();
-  if (typeof body.message !== "string") {
-    return c.json({ error: "Write a message for the assistant." }, 400);
-  }
-  const history: { role: "user" | "assistant"; content: string }[] = [];
-  for (const row of body.history ?? []) {
-    if ((row.role !== "user" && row.role !== "assistant") || typeof row.content !== "string") continue;
-    history.push({ role: row.role, content: row.content });
-  }
-  const result = await replyAgentInstructionsAssist(
-    c.env,
-    {
-      name: typeof body.name === "string" ? body.name : "",
-      instructions: typeof body.instructions === "string" ? body.instructions : "",
-      message: body.message,
-      history,
-    },
-    c.req.raw.signal,
-    c.get("user").id,
-  );
-  if ("error" in result) return c.json({ error: result.error }, 400);
-  return c.json({ reply: result.reply, instructions: result.instructions ?? undefined });
 });
 
 app.post("/api/agents", async (c) => {

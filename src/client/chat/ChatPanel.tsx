@@ -265,15 +265,17 @@ export function ChatPanel({
   useEffect(() => {
     if (!useApps) return;
     let cancel = false;
-    api<{ apps: { id: string; name: string; kind?: string; role?: string }[] }>("/api/apps")
+    api<{ agents: { id: string; name: string; role?: string; interfaceId?: string | null }[] }>("/api/agents")
       .then((body) => {
         if (!cancel) {
           setAppMentions(
-            body.apps.map((item) => ({
-              id: item.id,
-              label: item.name,
-              note: item.role === "member" ? "Shared" : undefined,
-            })),
+            body.agents
+              .filter((item) => item.interfaceId)
+              .map((item) => ({
+                id: item.id,
+                label: item.name,
+                note: item.role === "member" ? "Shared" : undefined,
+              })),
           );
         }
       })

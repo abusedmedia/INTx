@@ -27,8 +27,7 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
-import { api, messageOf, wasAborted } from "../api";
-import { ChatPanel, type ChatMessage } from "../chat/ChatPanel";
+import { api, messageOf } from "../api";
 import { readAppLocation, updateAppSearch } from "../extension-context";
 import type { AppSection } from "../sections";
 import { EmptyBody } from "../shell/EmptyBody";
@@ -150,47 +149,6 @@ function priorFromJob(job: JobRecord | null): Record<string, unknown> {
     if (step.status === "done") prior[step.id] = step.output;
   }
   return prior;
-}
-
-function chatTestNote(
-  job: JobRecord | null,
-  previews: Record<string, StepRun>,
-  testInput: string,
-): unknown | undefined {
-  const steps: Record<string, unknown>[] = [];
-  const seen = new Set<string>();
-  if (job) {
-    for (const step of job.steps) {
-      seen.add(step.id);
-      const preview = previews[step.id];
-      steps.push({
-        id: step.id,
-        name: step.name,
-        status: preview?.status ?? step.status,
-        input: step.input,
-        output: preview ? preview.output : step.output,
-        error: preview ? preview.error : step.error,
-      });
-    }
-  }
-  for (const [id, preview] of Object.entries(previews)) {
-    if (seen.has(id)) continue;
-    steps.push({ id, status: preview.status, output: preview.output, error: preview.error });
-  }
-  if (!job && steps.length === 0) return undefined;
-  let input: unknown = job?.input;
-  if (!job) {
-    try {
-      input = JSON.parse(testInput || "{}") as unknown;
-    } catch {
-      input = undefined;
-    }
-  }
-  return {
-    ...(input !== undefined ? { input } : {}),
-    ...(job ? { status: job.status, error: job.error, output: job.output } : {}),
-    ...(steps.length > 0 ? { steps } : {}),
-  };
 }
 
 function runForStep(job: JobRecord | null, stepId: string): StepRun | null {
@@ -480,16 +438,6 @@ export function WorkflowsPage({
   const [previews, setPreviews] = useState<Record<string, StepRun>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [freshId, setFreshId] = useState<string | null>(null);
-  const [messagesById, setMessagesById] = useState<Record<string, ChatMessage[]>>({});
-  const [loadingChat, setLoadingChat] = useState(false);
-  const [runningById, setRunningById] = useState<Record<string, boolean>>({});
-  const selectedIdRef = useRef(selectedId);
-  const messagesRef = useRef(messagesById);
-  const runningRef = useRef<Record<string, boolean>>({});
-  const submitAbort = useRef<AbortController | null>(null);
-  selectedIdRef.current = selectedId;
-  messagesRef.current = messagesById;
-
   const selected = workflows.find((workflow) => workflow.id === selectedId) ?? null;
 
   useEffect(() => {
@@ -575,34 +523,6 @@ export function WorkflowsPage({
     };
   }, [job?.id, job?.status, selected?.id]);
 
-  useEffect(() => {
-    if (!selectedId || !editing) {
-      setLoadingChat(false);
-      return;
-    }
-    const id = selectedId;
-    if (runningRef.current[id]) {
-      setLoadingChat(false);
-      return;
-    }
-    let cancelled = false;
-    setLoadingChat(!messagesRef.current[id]);
-    api<{ messages: ChatMessage[] }>(`/api/workflows/${id}/messages`)
-      .then((body) => {
-        if (cancelled || runningRef.current[id]) return;
-        setMessagesById((current) => ({ ...current, [id]: body.messages }));
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(messageOf(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingChat(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedId, editing]);
-
   function select(id: string) {
     setSelectedId(id);
     setError(null);
@@ -674,11 +594,6 @@ export function WorkflowsPage({
     if (!selected || !editing) return;
     if (!window.confirm(`Delete ${selected.name}?`)) return;
     await api(`/api/workflows/${selected.id}`, { method: "DELETE" });
-    setMessagesById((current) => {
-      const next = { ...current };
-      delete next[selected.id];
-      return next;
-    });
     const next = workflows.filter((workflow) => workflow.id !== selected.id);
     setWorkflows(next);
     setSelectedId(next[0]?.id ?? null);
@@ -762,149 +677,6 @@ export function WorkflowsPage({
     return previews[id] ?? runForStep(job, id);
   }
 
-  function setChatRunning(id: string, running: boolean) {
-    runningRef.current[id] = running;
-    setRunningById((current) => ({ ...current, [id]: running }));
-  }
-
-  function applyTurn(id: string, body: { workflow: WorkflowRecord; messages: ChatMessage[]; stepsChanged: boolean }) {
-    setMessagesById((current) => ({ ...current, [id]: body.messages }));
-    setWorkflows((current) => current.map((workflow) => (workflow.id === body.workflow.id ? body.workflow : workflow)));
-    if (body.stepsChanged && selectedIdRef.current === id) setSteps(draftsFrom(body.workflow));
-  }
-
-  async function onEdit(messageId: string, content: string) {
-    const id = selectedIdRef.current;
-    const trimmed = content.trim();
-    if (!id || !trimmed) {
-      const message = "The message could not be sent.";
-      setError(message);
-      throw new Error(message);
-    }
-    if (runningRef.current[id]) {
-      const message = "This workflow is already running.";
-      setError(message);
-      throw new Error(message);
-    }
-    setChatRunning(id, true);
-    setError(null);
-    const previous = messagesRef.current[id] ?? [];
-    const index = previous.findIndex((message) => message.id === messageId);
-    const optimistic: ChatMessage = {
-      id: `pending-${Date.now()}`,
-      role: "user",
-      content: trimmed,
-      createdAt: new Date().toISOString(),
-    };
-    setMessagesById((current) => ({
-      ...current,
-      [id]: [...(index < 0 ? previous : previous.slice(0, index)), optimistic],
-    }));
-    const controller = new AbortController();
-    submitAbort.current = controller;
-    try {
-      const problem = await saveSteps();
-      if (controller.signal.aborted) {
-        setMessagesById((current) => ({ ...current, [id]: previous }));
-        return;
-      }
-      if (problem) throw new Error(problem);
-      const body = await api<{ workflow: WorkflowRecord; messages: ChatMessage[]; stepsChanged: boolean }>(
-        `/api/workflows/${id}/messages`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            content: trimmed,
-            messageId,
-            test: chatTestNote(job, previews, testInput),
-          }),
-          signal: controller.signal,
-        },
-      );
-      applyTurn(id, body);
-    } catch (err) {
-      if (wasAborted(err)) {
-        try {
-          const body = await api<{ messages: ChatMessage[] }>(`/api/workflows/${id}/messages`);
-          setMessagesById((current) => ({ ...current, [id]: body.messages }));
-        } catch {
-          setMessagesById((current) => ({ ...current, [id]: previous }));
-        }
-        return;
-      }
-      try {
-        const body = await api<{ messages: ChatMessage[] }>(`/api/workflows/${id}/messages`);
-        setMessagesById((current) => ({ ...current, [id]: body.messages }));
-      } catch {
-        setMessagesById((current) => ({ ...current, [id]: previous }));
-      }
-      if (selectedIdRef.current === id) setError(messageOf(err));
-      throw err;
-    } finally {
-      setChatRunning(id, false);
-    }
-  }
-
-  async function onSend(content: string) {
-    const id = selectedIdRef.current;
-    if (!id || runningRef.current[id]) return;
-    setChatRunning(id, true);
-    setError(null);
-    const optimistic: ChatMessage = {
-      id: `pending-${Date.now()}`,
-      role: "user",
-      content,
-      createdAt: new Date().toISOString(),
-    };
-    setMessagesById((current) => ({
-      ...current,
-      [id]: [...(current[id] ?? []), optimistic],
-    }));
-    const controller = new AbortController();
-    submitAbort.current = controller;
-    try {
-      const problem = await saveSteps();
-      if (controller.signal.aborted) {
-        setMessagesById((current) => ({
-          ...current,
-          [id]: (current[id] ?? []).filter((message) => message.id !== optimistic.id),
-        }));
-        return;
-      }
-      if (problem) throw new Error(problem);
-      const body = await api<{ workflow: WorkflowRecord; messages: ChatMessage[]; stepsChanged: boolean }>(
-        `/api/workflows/${id}/messages`,
-        {
-          method: "POST",
-          body: JSON.stringify({ content, test: chatTestNote(job, previews, testInput) }),
-          signal: controller.signal,
-        },
-      );
-      applyTurn(id, body);
-    } catch (err) {
-      if (wasAborted(err)) {
-        try {
-          const body = await api<{ messages: ChatMessage[] }>(`/api/workflows/${id}/messages`);
-          setMessagesById((current) => ({ ...current, [id]: body.messages }));
-        } catch {
-          setMessagesById((current) => ({
-            ...current,
-            [id]: (current[id] ?? []).filter((message) => message.id !== optimistic.id),
-          }));
-        }
-        return;
-      }
-      setMessagesById((current) => ({
-        ...current,
-        [id]: (current[id] ?? []).filter((message) => message.id !== optimistic.id),
-      }));
-      if (selectedIdRef.current === id) setError(messageOf(err));
-      throw err;
-    } finally {
-      setChatRunning(id, false);
-    }
-  }
-
   const folders = sidebarFolderNames(workflows);
 
   return (
@@ -955,14 +727,13 @@ export function WorkflowsPage({
           aside={
             <Tabs
               key={`${selected.id}:${editing ? "edit" : "open"}`}
-              defaultValue={editing ? "build" : "triggers"}
+              defaultValue="triggers"
               keepMounted
               keepMountedMode="display-none"
               className="intx-interface-tabs"
             >
               <div className="intx-interface-aside-bar">
                 <Tabs.List>
-                  {editing ? <Tabs.Tab value="build">Build</Tabs.Tab> : null}
                   <Tabs.Tab value="triggers">Triggers</Tabs.Tab>
                   <Tabs.Tab value="settings">Settings</Tabs.Tab>
                 </Tabs.List>
@@ -976,24 +747,6 @@ export function WorkflowsPage({
                   {asideOpen ? <IconChevronRight size={16} stroke={1.5} /> : <IconChevronLeft size={16} stroke={1.5} />}
                 </ActionIcon>
               </div>
-              {editing ? (
-                <Tabs.Panel value="build" className="intx-interface-tab">
-                  <ChatPanel
-                    key={selected.id}
-                    messages={messagesById[selected.id] ?? []}
-                    loading={loadingChat}
-                    busy={runningById[selected.id] === true}
-                    onSend={onSend}
-                    onEdit={onEdit}
-                    onStop={async () => {
-                      submitAbort.current?.abort();
-                    }}
-                    onError={setError}
-                    placeholder="Describe the workflow, or ask for a change…"
-                    emptyLabel="Describe the workflow. Later messages revise it. A test result is included when one is available."
-                  />
-                </Tabs.Panel>
-              ) : null}
               <Tabs.Panel value="triggers" className="intx-interface-tab">
                 <WorkflowTriggers
                   workflowId={selected.id}

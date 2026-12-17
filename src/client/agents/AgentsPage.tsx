@@ -1,6 +1,6 @@
-import { ActionIcon, Alert, Box, Center, Loader, Tabs } from "@mantine/core";
+import { ActionIcon, Alert, Box, Center, Group, Loader, SegmentedControl, Tabs } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, messageOf, wasAborted } from "../api";
 import { readAppLocation, updateAppSearch } from "../extension-context";
 import {
@@ -33,6 +33,7 @@ import { AgentDatabase } from "./AgentDatabase";
 import { AgentFiles } from "./AgentFiles";
 import { ImportModal } from "../transfer/ImportModal";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
+import { AgentInterface } from "./AgentInterface";
 import { NewAgentModal } from "./NewAgentModal";
 
 type User = { email: string; name: string };
@@ -49,6 +50,7 @@ type Agent = {
   sharing?: "shared" | "personal";
   role: "owner" | "member";
   triggers?: AgentTriggerFlags;
+  interfaceId?: string | null;
 };
 
 type AgentTool = {
@@ -260,6 +262,45 @@ function useAgents() {
   };
 }
 
+function AgentSurface({
+  agent,
+  chat,
+  onError,
+}: {
+  agent: Agent;
+  chat: ReactNode;
+  onError: (message: string) => void;
+}) {
+  const [view, setView] = useState<"interface" | "chat">(agent.interfaceId ? "interface" : "chat");
+  useEffect(() => {
+    setView(agent.interfaceId ? "interface" : "chat");
+  }, [agent.id, agent.interfaceId]);
+  if (!agent.interfaceId) return chat;
+  return (
+    <div className="intx-agent-surface">
+      <Group gap="sm" px="sm" py={6}>
+        <SegmentedControl
+          size="xs"
+          value={view}
+          onChange={(value) => setView(value === "chat" ? "chat" : "interface")}
+          data={[
+            { value: "interface", label: "Interface" },
+            { value: "chat", label: "Chat" },
+          ]}
+          aria-label="Agent view"
+        />
+      </Group>
+      <div className="intx-agent-surface-body">
+        {view === "chat" ? (
+          chat
+        ) : (
+          <AgentInterface agentId={agent.id} title={agent.name} owner={agent.role === "owner"} onError={onError} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AgentWorkspace({
   agent,
   asideOpen,
@@ -348,7 +389,10 @@ function AgentWorkspace({
       useApps
     />
   );
-  if (agent.role === "member" || !editing) return chat;
+  const surface = (
+    <AgentSurface agent={agent} chat={chat} onError={onError} />
+  );
+  if (agent.role === "member" || !editing) return surface;
   return (
     <InterfaceWorkspace
       asideOpen={asideOpen}
@@ -437,7 +481,7 @@ function AgentWorkspace({
         </Tabs>
       }
     >
-      <Box className="intx-interface-stage intx-interface-stage--chat">{chat}</Box>
+      <Box className="intx-interface-stage intx-interface-stage--chat">{surface}</Box>
     </InterfaceWorkspace>
   );
 }

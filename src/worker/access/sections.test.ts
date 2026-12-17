@@ -76,6 +76,8 @@ test("group editing skips Activities and keeps Models", () => {
 
 test("editing is the change to an item in one section", () => {
   assert.equal(editSection("PATCH", "/api/agents/abc"), "agents");
+  assert.equal(editSection("PATCH", "/api/agents/abc/interface"), "agents");
+  assert.equal(editSection("POST", "/api/agents/abc/interface/versions/v1/restore"), "agents");
   assert.equal(editSection("DELETE", "/api/agents/abc"), "agents");
   assert.equal(editSection("PUT", "/api/agents/abc/tools"), "agents");
   assert.equal(editSection("PUT", "/api/agents/abc/agents"), "agents");
@@ -84,14 +86,12 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("POST", "/api/agents/abc/api-token"), "agents");
   assert.equal(editSection("GET", "/api/agents/abc/export"), "agents");
   assert.equal(editSection("POST", "/api/agents"), null);
-  assert.equal(editSection("POST", "/api/agents/prompt-assist"), null);
   assert.equal(editSection("POST", "/api/agents/abc/messages"), null);
   assert.equal(editSection("DELETE", "/api/agents/abc/messages"), null);
   assert.equal(editSection("POST", "/api/agents/abc/fork"), null);
   assert.equal(editSection("POST", "/api/agents/abc/run"), null);
   assert.equal(editSection("POST", "/api/agents/abc/schedule/test"), null);
   assert.equal(editSection("POST", "/api/agents/abc/stop"), null);
-  assert.equal(editSection("POST", "/api/apps/abc/messages"), "apps");
   assert.equal(editSection("POST", "/api/apps/abc/versions/v1/restore"), "apps");
   assert.equal(editSection("GET", "/api/apps/abc/export"), "apps");
   assert.equal(editSection("PUT", "/api/apps/abc/tools"), "apps");
@@ -119,7 +119,6 @@ test("editing is the change to an item in one section", () => {
   assert.equal(editSection("DELETE", "/api/workflows/abc"), "workflows");
   assert.equal(editSection("PUT", "/api/workflows/abc/triggers"), "workflows");
   assert.equal(editSection("POST", "/api/workflows/abc/api-token"), "workflows");
-  assert.equal(editSection("POST", "/api/workflows/abc/messages"), "workflows");
   assert.equal(editSection("GET", "/api/workflows/abc/export"), "workflows");
   assert.equal(editSection("GET", "/api/workflows/abc/messages"), null);
   assert.equal(editSection("POST", "/api/workflows"), null);

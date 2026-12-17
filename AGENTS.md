@@ -112,7 +112,7 @@ A tool is instantiable or private. **New tool** offers fourteen instantiable kin
 - Test stays at the top, including when Editing is closed for Tools. Each input starts as one line and grows. Code Test shows the source result; others show the follow-up.
 - Settings: name, description, preferred or folder, Worker secrets, enable, delete.
 
-**Presets.** At most 16 per preset-capable instance. Name matches `^[a-z][a-z0-9_]{0,39}$`. Callable key `${toolKey}_${presetName}`. A locked `fixedPayload` JSON object (`{{field}}` placeholders: an exact `"{{field}}"` keeps type; an embedded placeholder interpolates text), optional `inputSchema` for caller fields only (string, number, boolean), a short description, and an enabled flag. Runtime: validate caller input against `inputSchema`, locked keys cannot be overridden, resolved payload is validated against the instance parameters and logged under the base instance. Agents and apps grant Full tool and/or individual enabled presets; preset-only Gmail grants still allow personal OAuth connections; workflows can pick enabled presets as steps; Tools Test can target Full tool or any saved preset; MCP `agent_save` and `app_bind` accept `{ key, full?, presets? }` alongside legacy bare tool key strings; Schedule, API, and external MCP triggers remain full-tool only.
+**Presets.** At most 16 per preset-capable instance. Name matches `^[a-z][a-z0-9_]{0,39}$`. Callable key `${toolKey}_${presetName}`. A locked `fixedPayload` JSON object (`{{field}}` placeholders: an exact `"{{field}}"` keeps type; an embedded placeholder interpolates text), optional `inputSchema` for caller fields only (string, number, boolean), a short description, and an enabled flag. Runtime: validate caller input against `inputSchema`, locked keys cannot be overridden, resolved payload is validated against the instance parameters and logged under the base instance. Agents and apps grant Full tool and/or individual enabled presets; preset-only Gmail grants still allow personal OAuth connections; workflows can pick enabled presets as steps; Tools Test can target Full tool or any saved preset; MCP `agent_save` accepts `{ key, full?, presets? }` alongside legacy bare tool key strings; Schedule, API, and external MCP triggers remain full-tool only.
 
 **Triggers.** The tool starts on. Schedule, API, webhook, and MCP stay off until turned on.
 
@@ -143,7 +143,7 @@ A workflow is its own section: a linear list of steps over enabled tools, enable
 - A workflow step starts another enabled workflow this person owns and waits inside the step (30 minutes; a retry starts a new job). Output: `jobId`, `status`, `output`, `error`. A workflow cannot call itself, including through another workflow. A call chain is at most 3 workflows.
 - Job binding: `WORKFLOW_JOB` (`JobWorkflow`). Each tool, database call, file call, workflow call, or sleep is its own workflow step (including each for-each iteration), so a failed step keeps earlier results. Sleep uses the platform sleep between begin and finish records. Permanent tool and database failures are recorded and not retried. Transient errors retry up to the step's retry count. A database step runs `runAgentDbContract` with no chat message: the launcher person, else the workflow owner (schedule and API). A file step runs `runAgentFileContract` the same way.
 - Test, Schedule, API, Webhook, and MCP start a job. `POST /api/workflows/<id>/run` returns 202 with the job id. The bearer token can read that job. An agent or app that checks the workflow waits up to 20 seconds, then returns the job id. `intx.callWorkflow(id, input)` is the app call.
-- Editing on Workflows creates and changes them. Steps fold open for name, tool, database call, file call, workflow, sleep duration, or for-each items, plus arguments and retries where they apply. Testing a step runs that saved step. The test input is saved on the workflow. Running shows each step's status and output. Settings and Triggers stay in the sidebar.
+- Editing on Workflows creates and changes them on the step list. Steps fold open for name, tool, database call, file call, workflow, sleep duration, or for-each items, plus arguments and retries where they apply. Testing a step runs that saved step. The test input is saved on the workflow. Running shows each step's status and output. The sidebar opens on Triggers, and Settings stays beside it. MCP `workflow_save` uses the same step rules.
 - D1: `workflows`, `workflow_messages`, `workflow_triggers`, `workflow_jobs`, `agent_workflows`, `app_workflows`.
 
 ### Groups and access
@@ -160,7 +160,7 @@ The owner can open the agent, and so can a member of a group that includes it. T
 Owner sidebar: Settings (name, preferred or folder, archived, instructions, model, sharing, delete), Tools, Agents, Workflows, Triggers, Database, and Files when Artifacts is bound.
 
 - Schedule: five-field cron in UTC and optional input. Test starts a run the same way. Empty input is sent as "Scheduled run." Input and reply are added to the chat.
-- New agent: modal for name and instructions. Dictate appends speech. Assist uses the app/tools model in a short chat; when it returns instructions, they replace the draft. `POST /api/agents` accepts name and instructions. `POST /api/agents/prompt-assist` returns reply and optional instructions. Settings instructions use the same dictation and Assist panel.
+- New agent: modal for name and instructions. Dictate appends speech. `POST /api/agents` accepts name and instructions. Settings instructions use the same field and the same dictation.
 - A group member opens the chat. While a chat or schedule is running, reasoning and tool calls received so far are shown; the finished reply replaces them.
 - An assistant chat reply is one widget object. Text: `{"type":"text","content":"..."}` (`content` is markdown).
 - `@` lists apps that person can open. `@name` tells the turn that app's id, name, and input model. Showing the page: `{"type":"app","content":"<id>"}` plus optional `input`. Chat renders the app in a sandboxed frame as `intx.input`. Opening the frame still requires that this person can open that app. Schedule, API, function, and MCP calls do not name an app.
@@ -172,10 +172,7 @@ Owner sidebar: Settings (name, preferred or folder, archived, instructions, mode
 
 ### Build chats
 
-Build is a chat for the app page, a code tool, follow-up code, and a workflow. Those chats use the app/tools model, keep every message, treat an edit as truncate-and-resend, and treat Stop as end-the-turn (message stays, reply not saved). A reply that changes the saved definition writes it.
-
-- Workflow Build is in the sidebar while Editing is on. It sees the saved workflow and the latest test (job input, each step's status and output, job output or error) plus a step test still on the page.
-- Agent Assist is a short app/tools-model chat on new-agent and Settings instructions. When it returns instructions, they replace the draft. Assist is ledgered as build.
+Build is a chat for a code tool and for follow-up code. Those chats use the app/tools model, keep every message, treat an edit as truncate-and-resend, and treat Stop as end-the-turn (message stays, reply not saved). A reply that changes the saved definition writes it. An app page is written in Source or saved over MCP. A workflow is edited on its step list or saved over MCP.
 
 ### Activities and cost
 
@@ -189,7 +186,7 @@ Activities lists agent runs, app opens, tool calls, and workflow jobs. Tabs: Age
 - Selecting an agent lists its runs and the agent summary. Selecting a run shows status, trigger, timing, tools, model-call count while tools were available, model, tokens, cost, input, and output or error. Selecting it again clears it. Turns show reasoning, model text or final reply, tokens and cost when recorded, and each tool call's input and output. Output renders as the widget, with Raw for JSON. A run that did not save tools or turns says they were not recorded.
 - Pricing: input USD / 1M tokens, output USD / 1M tokens, and tokens-per-call added to input. Each priced model completion or tool call appends one `cost_events` row.
 - Group optional monthly USD limit per member for agents, apps, and workflows; several groups → the lowest set limit; covers every item in that category including ones they create. Settings → Cost: organization monthly caps on a model, a tool, or the whole deployment (block or notify, optional warn percent). Not edited on the model or tool page. A blocking cap refuses the call when the month total would meet it, and when the call cannot be priced.
-- Build (app, tool, follow-up, workflow, agent Assist) is ledgered as build and checked only against the model cap. Tool Test, Schedule, and API are checked only against the tool cap. A public app is spent by the app owner. Schedule and API with no person are spent by the owner. Nested workflow steps count as workflow spend.
+- Build (tool, follow-up) is ledgered as build and checked only against the model cap. Tool Test, Schedule, and API are checked only against the tool cap. A public app is spent by the app owner. Schedule and API with no person are spent by the owner. Nested workflow steps count as workflow spend.
 
 ### Settings, models, and admins
 
@@ -200,23 +197,20 @@ Settings → Users is the allowlist. An admin adds a name, a Google email, and o
 - Chat uses the model saved on the agent. Models lists the models each ready provider offers. Settings → Agents saves the prompt a new agent starts with, the builder model, and the model a new agent starts with. Until a prompt is saved: "You are a helpful assistant. Answer clearly and concisely." Until a model is saved there: the builder model, then the first Cloudflare model. An empty Cloudflare list uses `AI_MODEL`.
 - Cloudflare Workers AI needs no API key. OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Moonshot, and xAI need `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, and `XAI_API_KEY`, and at least one listed model. Those keys stay out of D1, Settings, the client, and the model.
 
-### Apps
+### Agent interface
 
-An app is a page generated for its owner. New app: default name, empty page, and the chat. The model returns a React component; the Worker compiles it. Settings chooses that model from the deployment's models; until saved, apps and new tools use the first Cloudflare model. Stored: source, compiled component, chat, input model.
+An agent is created as a chat. It may have one interface: a compiled React page, an input model, versions, a public id, and Editing locked. A second page is a second agent. There is no Apps section. A group grant of the agent covers the interface. Opening the agent shows the interface when one is saved. Chat stays a switch for anyone who can open the agent. Schedule, API, MCP, and function turns still run the agent and do not render the page.
 
-- Source editor: Save writes, compiles, and commits a version. Build revises the same way.
-- Input model stays empty until asked for. Up to 16 fields: name, type (text, number, or yes or no), description. The page reads `intx.input` (those fields, or null). On the Apps page those fields also ride on the parent URL query. `intx.setInput(values)` asks the parent to keep matching field names; the frame cannot change the parent URL.
-- Opening the page is recorded. Build can call `intx.activity(name)`.
-- When Build needs a choice: selection widget (at most 5 options; checkbox if `multiple`, else radio) or select widget (more than 5; dropdown). The chosen label is the next message. The page can render `intx.Selection` or `intx.Select` with that same model; `onChange` receives the chosen values.
-- A turn that changes the page or input model commits a version (same as Save from Source). The compiled page stays on the current version and is rebuilt when an older version is opened. History lists versions; opening one shows that page and the chat up to the next change. A new message or Save from an older version removes later versions. An edit also removes later versions.
-- Sandboxed frame: no parent origin. Preview shows it. Select on preview includes that part's source in the next Build message. The same frame can appear in agent chat. Runtime is a separate asset of React, Mantine, Mantine dates, and ECharts, not the app bundle. No network from the frame. External https links open with `intx.openExternal(url)` from a click handler; the parent opens a new tab.
-- Sidebar: Build, Tools, Agents, Workflows, Settings. History is a link at the bottom of Build. Settings: rename, preferred or folder, archived, input model, publish, delete.
-- Editing locked starts off. When on: Build hidden, Tools and Agents frozen, Source cannot be saved, MCP `app_save` / `app_bind` / `app_data` refuse that app.
-- Public starts off. On: a `/pub/` page with an id that is not the app id; anyone with the link, no sign-in, no input. Tools and agents on that page run for the visit; a save that needs the signed-in person does not. Off removes the id. On again creates a new id.
-- Tools and Agents list every enabled tool and every agent this person can open. Tools start unchecked. Each agent folds to Plain language (`intx.callAgent`), each enabled database call (`intx.callAgentDb`), and each enabled file call (`intx.callAgentFiles`). A call from the frame is a message to the page; INTx runs one checked tool, one turn of one checked agent, one granted database call, or one granted file call with the signed-in session. Opening those sections, or a group grant of that tool or agent, is not required. An agent turn still uses the tools selected on that agent. `intx.callAgent` sends a string. `intx.callAgentDb` and `intx.callAgentFiles` send agent id, call name, and input, and return the output, with no model turn. A public page cannot call a database or a file.
-- Collection of records: Build replies with a proposal and no page. Confirm creates an agent the app owner owns, writes instructions, creates the table, saves the calls, and grants those database calls on the app without granting a plain-language turn, then the next message writes the page. If the app already has such an agent, Build first offers update or create new. An update proposal includes that agent id; Confirm applies the schema change and merges the calls.
-- Until a tool choice is saved, no tool is included. A new app includes no agents. Until an agent choice is saved, the page calls no agents. INTx returns only the result. The frame does not receive the session, a token, or a tool secret. That agent call does not add a message to the agent's chat. Apps persist state with granted agent database calls.
-- A member of a group that includes an app can open it. Editing stays with the owner. The right sidebar stays hidden for a member.
+The page is written in Source on that agent, or over MCP with `agent_interface_read` and `agent_interface_save`. The Worker compiles it. `app_read` and `app_save` still compile an existing page. There is no `app_bind` and no `app_data`. Database calls and tables stay on the agent (`agent_calls` and the agent's schema). Tool, agent, and workflow checks stay the agent checklist.
+
+- Enabled database calls and file calls on this agent are available in the page with no second grant. `intx.callAgentDb` and `intx.callAgentFiles` take this agent's id. Tools, other agents, and workflows are the ones checked on this agent. A checked other agent's database and file calls are the ones checked on this agent.
+- Input model stays empty until set. Up to 16 fields: name, type (text, number, or yes or no), description. The page reads `intx.input`. `intx.setInput(values)` asks the parent to keep matching field names; the frame cannot change the parent URL.
+- Opening the page is recorded. The page can call `intx.activity(name)`.
+- Source save and MCP save each commit a version. History sits beside Preview and Source. Saving the source removes later versions.
+- Sandboxed frame: no parent origin. The same frame can appear in agent chat. `@` names an agent that has an interface, and the reply can show that interface. Runtime is a separate asset of React, Mantine, Mantine dates, and ECharts, not the page bundle. No network from the frame. External https links open with `intx.openExternal(url)` from a click handler; the parent opens a new tab.
+- Editing locked starts off. When on, Source cannot be saved, History cannot restore, and `app_save` and `agent_interface_save` refuse the write.
+- Public starts off. On: a `/pub/` page with an id that is not the agent id; anyone with the link, no sign-in, no input. A public visit cannot call a database call or a file call. Off removes the id. On again creates a new id.
+- The frame does not receive the session, a token, or a tool secret. A call does not add a message to the agent's chat. The page keeps state with this agent's database calls.
 
 ### MCP
 
@@ -225,9 +219,9 @@ External clients connect to `/mcp`. INTx is the OAuth 2.1 authorization server. 
 - A tool is callable when it is enabled and its MCP trigger is on. INTx Agents is never exposed. An agent is callable when its MCP trigger is on and this person can open it. Both switches start off. The call checks that account again. A group's recorded tools are still not consulted.
 - Client lists a tool or agent under a lowercase name taken from the written name (title stays; id stays on the call).
 - App Builder (group switch on, or admin):
-  - Apps: `apps_guide`, `apps_list`, `app_read`, `app_save`, `app_bind`, `app_data`. The client writes React source and the data proposal. INTx compiles and saves them and does not call the app builder model.
+  - Agents: `agents_guide`, `agents_list`, `agent_read`, `agent_save`, `agent_calls`, `agent_interface_read`, `agent_interface_save`. List/read need the Agents section; create/edit/save calls and the interface need Editing on Agents. Same name, instructions, model, sharing, tool, and database-call rules as the agent page. The interface save compiles the page and commits a version.
+  - Apps still listed for an existing page: `apps_guide`, `apps_list`, `app_read`, `app_save`. Prefer the agent interface tools. There is no `app_bind` and no `app_data`.
   - Workflows: `workflows_guide`, `workflows_list`, `workflow_read`, `workflow_save`. List needs the Workflows section; create/edit need Editing on Workflows. Save uses the same step rules as the page.
-  - Agents: `agents_guide`, `agents_list`, `agent_read`, `agent_save`, `agent_calls`. List/read need the Agents section; create/edit/save calls need Editing on Agents. Same name, instructions, model, sharing, tool, and database-call rules as the agent page.
 - App, workflow, and agent builder names stay reserved on the catalog. `@modelcontextprotocol/server` speaks streamable HTTP. `zod` describes each tool's arguments.
 
 ### Sidebars and home
@@ -256,7 +250,7 @@ src/client/      React UI
   activities/    Agent runs, app opens, tool calls, and workflow jobs
   apps/          App pages
   tools/         Tool list, definition, and settings
-  workflows/     Workflow list, steps, jobs, and build chat
+  workflows/     Workflow list, steps, and jobs
   settings/      Admin settings
   shell/         App shell
   theme/         Accent and Mantine theme
@@ -274,7 +268,7 @@ src/worker/      Hono API, Google OAuth, PlatformAgent, TurnWorkflow
   mcp/           MCP server
   apps/          App pages
   activities/    Agent runs
-  workflows/     Workflow jobs and the build chat
+  workflows/     Workflow jobs
   import/        Export and import of apps, agents, and workflows
   promote/       Promotion of configuration between deployments
   triggers/      Schedule, API, and MCP triggers

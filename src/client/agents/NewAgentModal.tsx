@@ -73,7 +73,6 @@ export function NewAgentModal({
           </Text>
         ) : (
           <AgentPromptComposer
-            name={name}
             instructions={instructions}
             onInstructionsChange={setInstructions}
             disabled={busy}

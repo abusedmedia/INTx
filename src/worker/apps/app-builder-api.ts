@@ -4,7 +4,7 @@ import { toolPickerKeysForUser } from "../access/groups-db.ts";
 import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
 import { readAgentDbCalls } from "../agents/agent-db-call-db.ts";
 import { readAgentStoreTables } from "../agents/agent-stub.ts";
-import { listAgentsForUser } from "../agents/agents-db.ts";
+import { getAgentForOwner, listAgentsForUser } from "../agents/agents-db.ts";
 import { loadToolCatalog } from "../tools/tools.ts";
 import {
   listAllToolPresets,
@@ -38,6 +38,7 @@ import {
   listApps,
   listAppVersions,
   readApp,
+  readAppByAgentId,
   readAppFocus,
   renameApp,
 } from "./apps-db.ts";
@@ -400,4 +401,63 @@ export async function applyOwnedAppData(
   return applyAppDatabaseProposal(env, ownerId, appId, proposal, {
     confirmNew: args.confirmNew === true,
   });
+}
+
+export async function readAgentInterface(
+  env: Env,
+  ownerId: string,
+  agentId: string,
+): Promise<
+  | {
+      agentId: string;
+      interface: null | {
+        appId: string;
+        name: string;
+        source: string;
+        inputSchema: string;
+        editingLocked: boolean;
+        publicId: string | null;
+      };
+    }
+  | { error: string }
+> {
+  const agent = await getAgentForOwner(env, ownerId, agentId);
+  if (!agent) return { error: "Agent not found." };
+  const app = await readAppByAgentId(env, agentId);
+  if (!app) return { agentId, interface: null };
+  return {
+    agentId,
+    interface: {
+      appId: app.id,
+      name: app.name,
+      source: app.source,
+      inputSchema: app.inputSchema,
+      editingLocked: app.editingLocked,
+      publicId: app.publicId,
+    },
+  };
+}
+
+/** Save the React page on an agent this account owns. One interface per agent. */
+export async function saveAgentInterface(
+  env: Env,
+  ownerId: string,
+  input: { agentId: string; name?: string; source?: string; inputFields?: unknown },
+): Promise<{ agentId: string; appId: string; name: string } | { error: string }> {
+  const agent = await getAgentForOwner(env, ownerId, input.agentId);
+  if (!agent) return { error: "Agent not found." };
+  const existing = await readAppByAgentId(env, input.agentId);
+  const saved = await saveOwnedApp(env, ownerId, {
+    appId: existing?.id,
+    name: input.name ?? (existing ? undefined : agent.name),
+    source: input.source,
+    inputFields: input.inputFields,
+  });
+  if ("error" in saved) return saved;
+  if (!existing) {
+    await env.DB.prepare("UPDATE apps SET agent_id = ? WHERE id = ? AND owner_id = ?")
+      .bind(input.agentId, saved.appId, ownerId)
+      .run();
+  }
+  return { agentId: input.agentId, appId: saved.appId, name: saved.name };
 }
