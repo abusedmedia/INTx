@@ -10,11 +10,12 @@ import {
   SegmentedControl,
   Stack,
   Checkbox,
+  Tabs,
   Text,
   Textarea,
   TextInput,
 } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   LLM_PROVIDER_IDS,
   findOffer,
@@ -32,7 +33,9 @@ import { api } from "../api";
 import { SidebarPlacementFields, type SidebarPlacementValue } from "../shell/SidebarPlacement";
 import { downloadExport, exportFileName } from "../transfer/download";
 import { CronField } from "../triggers/CronField";
+import { TriggerSections } from "../triggers/TriggerSections";
 import { AgentPromptComposer } from "./AgentPromptComposer";
+import { AgentInterfaceStageControl, type AgentInterfaceStage } from "./AgentInterface";
 
 type Triggers = {
   scheduleEnabled: boolean;
@@ -77,6 +80,12 @@ type AgentSettingsProps = {
   onPlacement: (placement: SidebarPlacementValue) => Promise<void>;
   onArchived: (archived: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
+  hasInterface: boolean;
+  interfaceStage: AgentInterfaceStage;
+  interfaceReady: boolean;
+  interfaceLocked: boolean;
+  interfaceFailed: boolean;
+  onInterfaceStage: (stage: AgentInterfaceStage) => void;
 };
 
 const SCHEMA_PLACEHOLDER = `{
@@ -119,7 +128,21 @@ function savedSharing(agent: { sharing?: AgentSharing }): AgentSharing {
   return agent.sharing === "personal" ? "personal" : "shared";
 }
 
-export function AgentSettings({ agent, folders, onSave, onPlacement, onArchived, onDelete }: AgentSettingsProps) {
+export function AgentSettings({
+  agent,
+  folders,
+  onSave,
+  onPlacement,
+  onArchived,
+  onDelete,
+  hasInterface,
+  interfaceStage,
+  interfaceReady,
+  interfaceLocked,
+  interfaceFailed,
+  onInterfaceStage,
+}: AgentSettingsProps) {
+  const [section, setSection] = useState<string | null>("general");
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [archivePrompt, setArchivePrompt] = useState("");
@@ -153,6 +176,10 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onArchived,
   }, [agent.name, agent.instructions, agent.provider, agent.model, agent.sharing]);
 
   useEffect(() => {
+    setSection("general");
+  }, [agent.id]);
+
+  useEffect(() => {
     let cancelled = false;
     fetch("/api/llm")
       .then(async (response) => {
@@ -180,10 +207,12 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onArchived,
     if (busy) return;
     if (trimmedName.length < 1) {
       setError("Name the agent.");
+      setSection("general");
       return;
     }
     if (trimmedInstructions.length < 1) {
       setError("Write instructions for the agent.");
+      setSection("chat");
       return;
     }
     setSaving(true);
@@ -286,111 +315,158 @@ export function AgentSettings({ agent, folders, onSave, onPlacement, onArchived,
     }
   }
 
+  const allowSource = hasInterface && interfaceReady && !interfaceLocked;
+  const saveFields = (
+    <>
+      {error ? (
+        <Text size="sm" c="red">
+          {error}
+        </Text>
+      ) : null}
+      <Group justify="flex-end">
+        <Button loading={saving} disabled={busy || !dirty || trimmedName.length < 1} onClick={() => void save()}>
+          Save
+        </Button>
+      </Group>
+    </>
+  );
   return (
     <Stack gap={0} className="intx-aside-settings">
-      <ScrollArea className="intx-interface-picks" type="auto" offsetScrollbars>
-        <Stack gap="md" p="sm">
-          <TextInput
-            label="Name"
-            value={name}
-            onChange={(event) => setName(event.currentTarget.value)}
-            disabled={busy}
-            maxLength={80}
-          />
-          <SidebarPlacementFields
-            value={{ folder: agent.folder ?? "", starred: agent.starred === true }}
-            folders={folders}
-            disabled={busy}
-            onChange={onPlacement}
-          />
-          <Stack gap={6}>
-            <Text size="sm" fw={500}>
-              Sharing
-            </Text>
-            <SegmentedControl
-              fullWidth
-              value={sharing}
-              disabled={busy}
-              onChange={(value) => setSharing(value === "personal" ? "personal" : "shared")}
-              data={[
-                { label: "Shared", value: "shared" },
-                { label: "Personal", value: "personal" },
-              ]}
-            />
-            <Text size="xs" c="dimmed">
-              {sharing === "personal"
-                ? "Each person who can open this agent has their own chat and database. Settings here still apply to all of them. A schedule and an API call use yours."
-                : "Everyone who can open this agent uses the same chat and database."}
-            </Text>
-          </Stack>
-          <AgentPromptComposer
-            instructions={instructions}
-            onInstructionsChange={setInstructions}
-            disabled={busy}
-          />
-
-          {catalog ? (
-            catalog.length > 0 ? (
-              <Select
-                label="Model"
-                description="Saved on this agent. The list includes every model from every ready provider."
-                data={LLM_PROVIDER_IDS.flatMap((id) => {
-                  const items = catalog
-                    .filter((item) => item.provider === id)
-                    .map((item) => ({ value: modelRefKey(item), label: item.model }));
-                  return items.length > 0 ? [{ group: llmProvider(id).label, items }] : [];
-                })}
-                value={catalog.some((item) => modelRefKey(item) === selection) ? selection : null}
-                allowDeselect={false}
+      <Tabs
+        value={section}
+        onChange={setSection}
+        keepMounted
+        keepMountedMode="display-none"
+        className="intx-interface-subtabs"
+      >
+        <Tabs.List>
+          <Tabs.Tab value="general">General</Tabs.Tab>
+          <Tabs.Tab value="chat">Chat</Tabs.Tab>
+          <Tabs.Tab value="interface">Interface</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="general" className="intx-interface-tab">
+          <ScrollArea className="intx-interface-picks" type="auto" offsetScrollbars>
+            <Stack gap="md" p="sm">
+              <TextInput
+                label="Name"
+                value={name}
+                onChange={(event) => setName(event.currentTarget.value)}
                 disabled={busy}
-                searchable={catalog.length > 8}
-                onChange={(value) => setSelection(value ?? "")}
+                maxLength={80}
               />
-            ) : (
-              <Text size="sm" c="dimmed">
-                No models are available yet.
-              </Text>
-            )
-          ) : catalogError ? (
-            <Text size="sm" c="dimmed">
-              The model list could not be loaded. Saving keeps the current model.
-            </Text>
-          ) : (
-            <Loader size="sm" />
-          )}
-          {catalog && agent.model.trim() && !findOffer(catalog, agent.provider, agent.model) ? (
-            <Text size="xs" c="dimmed">
-              The saved model is no longer available. Choose another one to replace it.
-            </Text>
-          ) : null}
-
-          {error ? (
-            <Text size="sm" c="red">
-              {error}
-            </Text>
-          ) : null}
-          <Checkbox
-            label="Archived"
-            description="Hides this agent in the sidebar until you choose Show archived."
-            checked={agent.archived === true}
-            disabled={busy || archiving}
-            onChange={(event) => void requestArchive(event.currentTarget.checked)}
-          />
-          <Group justify="flex-end">
-            <Button loading={saving} disabled={busy || !dirty || trimmedName.length < 1} onClick={() => void save()}>
-              Save
+              <SidebarPlacementFields
+                value={{ folder: agent.folder ?? "", starred: agent.starred === true }}
+                folders={folders}
+                disabled={busy}
+                onChange={onPlacement}
+              />
+              <Stack gap={6}>
+                <Text size="sm" fw={500}>
+                  Sharing
+                </Text>
+                <SegmentedControl
+                  fullWidth
+                  value={sharing}
+                  disabled={busy}
+                  onChange={(value) => setSharing(value === "personal" ? "personal" : "shared")}
+                  data={[
+                    { label: "Shared", value: "shared" },
+                    { label: "Personal", value: "personal" },
+                  ]}
+                />
+                <Text size="xs" c="dimmed">
+                  {sharing === "personal"
+                    ? "Each person who can open this agent has their own chat and database. Settings here still apply to all of them. A schedule and an API call use yours."
+                    : "Everyone who can open this agent uses the same chat and database."}
+                </Text>
+              </Stack>
+              <Checkbox
+                label="Archived"
+                description="Hides this agent in the sidebar until you choose Show archived."
+                checked={agent.archived === true}
+                disabled={busy || archiving}
+                onChange={(event) => void requestArchive(event.currentTarget.checked)}
+              />
+              {saveFields}
+            </Stack>
+          </ScrollArea>
+          <Stack gap="xs" className="intx-aside-footer">
+            <Button fullWidth variant="default" loading={exporting} disabled={busy} onClick={() => void exportBundle()}>
+              Export
             </Button>
-          </Group>
-        </Stack>
-      </ScrollArea>
-      <Stack gap="xs" className="intx-aside-footer">
-        <Button fullWidth variant="default" loading={exporting} disabled={busy} onClick={() => void exportBundle()}>
-          Export
-        </Button>
-        <Button fullWidth color="red" variant="light" disabled={busy || exporting} onClick={() => setConfirming(true)}>
-          Delete
-        </Button>
-      </Stack>
+            <Button fullWidth color="red" variant="light" disabled={busy || exporting} onClick={() => setConfirming(true)}>
+              Delete
+            </Button>
+          </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="chat" className="intx-interface-tab">
+          <ScrollArea className="intx-interface-picks" type="auto" offsetScrollbars>
+            <Stack gap="md" p="sm">
+              <AgentPromptComposer
+                instructions={instructions}
+                onInstructionsChange={setInstructions}
+                disabled={busy}
+              />
+              {catalog ? (
+                catalog.length > 0 ? (
+                  <Select
+                    label="Model"
+                    description="Saved on this agent. The list includes every model from every ready provider."
+                    data={LLM_PROVIDER_IDS.flatMap((id) => {
+                      const items = catalog
+                        .filter((item) => item.provider === id)
+                        .map((item) => ({ value: modelRefKey(item), label: item.model }));
+                      return items.length > 0 ? [{ group: llmProvider(id).label, items }] : [];
+                    })}
+                    value={catalog.some((item) => modelRefKey(item) === selection) ? selection : null}
+                    allowDeselect={false}
+                    disabled={busy}
+                    searchable={catalog.length > 8}
+                    onChange={(value) => setSelection(value ?? "")}
+                  />
+                ) : (
+                  <Text size="sm" c="dimmed">
+                    No models are available yet.
+                  </Text>
+                )
+              ) : catalogError ? (
+                <Text size="sm" c="dimmed">
+                  The model list could not be loaded. Saving keeps the current model.
+                </Text>
+              ) : (
+                <Loader size="sm" />
+              )}
+              {catalog && agent.model.trim() && !findOffer(catalog, agent.provider, agent.model) ? (
+                <Text size="xs" c="dimmed">
+                  The saved model is no longer available. Choose another one to replace it.
+                </Text>
+              ) : null}
+              {saveFields}
+            </Stack>
+          </ScrollArea>
+        </Tabs.Panel>
+        <Tabs.Panel value="interface" className="intx-interface-tab">
+          <Stack gap="sm" p="sm">
+            {!hasInterface ? (
+              <Text size="sm" c="dimmed">
+                This agent has no interface.
+              </Text>
+            ) : interfaceFailed ? (
+              <Text size="sm" c="dimmed">
+                The interface could not be loaded.
+              </Text>
+            ) : (
+              <AgentInterfaceStageControl
+                fullWidth
+                size="sm"
+                stage={interfaceStage}
+                allowSource={allowSource}
+                onChange={onInterfaceStage}
+              />
+            )}
+          </Stack>
+        </Tabs.Panel>
+      </Tabs>
       <ArchiveTriggersModal
         opened={archiveOpen}
         entityLabel={agent.name}
@@ -569,15 +645,16 @@ export function AgentTriggers({
     }
   }
 
+  function shown(fields: ReactNode) {
+    if (ready) return fields;
+    return error ? null : <Loader size="sm" />;
+  }
   return (
-    <ScrollArea className="intx-interface-picks" type="auto" offsetScrollbars>
-      <Stack gap="sm" p="sm">
-        <Text size="sm" c="dimmed">
-          Chat stays available. Turn on more ways to run this agent.
-        </Text>
-        {!ready && !error ? <Loader size="sm" /> : null}
-        {ready ? (
-          <>
+    <TriggerSections
+      resetKey={agentId}
+      hint="Chat stays available. Turn on more ways to run this agent."
+      schedule={shown(
+        <>
             <Checkbox
               label="Schedule"
               description="Runs on a UTC cron. The input and the reply are added to this chat."
@@ -586,7 +663,7 @@ export function AgentTriggers({
               onChange={(event) => patchTriggers({ scheduleEnabled: event.currentTarget.checked })}
             />
             {triggers.scheduleEnabled ? (
-              <Stack gap="xs" pl="sm">
+              <Stack gap="xs">
                 <CronField
                   value={triggers.scheduleCron}
                   disabled={saving}
@@ -617,7 +694,10 @@ export function AgentTriggers({
                 ) : null}
               </Stack>
             ) : null}
-
+          </>,
+      )}
+      api={shown(
+        <>
             <Checkbox
               label="API"
               description="External callers use a bearer token. When this is on, an app that calls the agent also gets JSON matching the reply schema, without a token. With it off, a plain-language app call still runs and returns plain text."
@@ -630,7 +710,7 @@ export function AgentTriggers({
               }}
             />
             {triggers.apiEnabled ? (
-              <Stack gap="xs" pl="sm">
+              <Stack gap="xs">
                 <Text size="sm">
                   <Code>POST /api/agents/{agentId}/run</Code>
                 </Text>
@@ -678,7 +758,10 @@ export function AgentTriggers({
                 ) : null}
               </Stack>
             ) : null}
-
+          </>,
+      )}
+      webhook={shown(
+        <>
             <Checkbox
               label="Webhook"
               description="After chat, a schedule, an API call, an app call, or an MCP call finishes, INTx POSTs the input and output here."
@@ -693,30 +776,33 @@ export function AgentTriggers({
                 value={triggers.webhookUrl}
                 disabled={saving}
                 onChange={(event) => patchTriggers({ webhookUrl: event.currentTarget.value })}
-                ml="sm"
               />
             ) : null}
-
-            <Checkbox
-              label="MCP"
-              description="An external client can call this agent. The reply is plain text, not a chat widget. Off until you turn it on."
-              checked={triggers.mcpEnabled}
-              disabled={saving}
-              onChange={(event) => patchTriggers({ mcpEnabled: event.currentTarget.checked })}
-            />
-          </>
-        ) : null}
-        {error ? (
-          <Text size="sm" c="red">
-            {error}
-          </Text>
-        ) : null}
-        <Group justify="flex-end">
-          <Button loading={saving} disabled={!ready || testing} onClick={() => void save()}>
-            Save
-          </Button>
-        </Group>
-      </Stack>
-    </ScrollArea>
+          </>,
+      )}
+      mcp={shown(
+        <Checkbox
+            label="MCP"
+            description="An external client can call this agent. The reply is plain text, not a chat widget. Off until you turn it on."
+            checked={triggers.mcpEnabled}
+            disabled={saving}
+            onChange={(event) => patchTriggers({ mcpEnabled: event.currentTarget.checked })}
+          />,
+      )}
+      footer={
+        <>
+          {error ? (
+            <Text size="sm" c="red">
+              {error}
+            </Text>
+          ) : null}
+          <Group justify="flex-end">
+            <Button loading={saving} disabled={!ready || testing} onClick={() => void save()}>
+              Save
+            </Button>
+          </Group>
+        </>
+      }
+    />
   );
 }

@@ -724,6 +724,7 @@ export function WorkflowsPage({
       ) : (
         <InterfaceWorkspace
           asideOpen={asideOpen}
+          onToggleAside={() => setAsideOpen((open) => !open)}
           aside={
             <Tabs
               key={`${selected.id}:${editing ? "edit" : "open"}`}

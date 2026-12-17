@@ -1,5 +1,6 @@
-import { Box } from "@mantine/core";
+import { ActionIcon, Box } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
+import { IconChevronLeft } from "@tabler/icons-react";
 import {
   useEffect,
   useRef,
@@ -26,10 +27,12 @@ export function InterfaceWorkspace({
   children,
   aside,
   asideOpen = true,
+  onToggleAside,
 }: {
   children: ReactNode;
   aside?: ReactNode;
   asideOpen?: boolean;
+  onToggleAside?: () => void;
 }) {
   const preferred = useSyncExternalStore(subscribeAsideWidth, getAsideWidth, getAsideWidth);
   const isMobile = useMediaQuery("(max-width: 48em)") ?? false;
@@ -121,26 +124,43 @@ export function InterfaceWorkspace({
         } as CSSProperties
       }
     >
-      {children}
-      {resizable ? (
-        <div
-          className="intx-interface-resize"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          aria-valuemin={Math.min(MIN_ASIDE_WIDTH, maxAside)}
-          aria-valuemax={maxAside}
-          aria-valuenow={asideWidth}
-          tabIndex={0}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onKeyDown={onKeyDown}
-        />
-      ) : (
-        <div className="intx-interface-gap" aria-hidden />
-      )}
+      <div className="intx-interface-body">
+        {children}
+        {!asideOpen && onToggleAside ? (
+          <ActionIcon
+            className="intx-interface-aside-expand"
+            variant="subtle"
+            color="gray"
+            size="sm"
+            aria-label="Open sidebar"
+            aria-expanded={false}
+            onClick={onToggleAside}
+          >
+            <IconChevronLeft size={16} stroke={1.5} />
+          </ActionIcon>
+        ) : null}
+      </div>
+      {asideOpen ? (
+        resizable ? (
+          <div
+            className="intx-interface-resize"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            aria-valuemin={Math.min(MIN_ASIDE_WIDTH, maxAside)}
+            aria-valuemax={maxAside}
+            aria-valuenow={asideWidth}
+            tabIndex={0}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onKeyDown={onKeyDown}
+          />
+        ) : (
+          <div className="intx-interface-gap" aria-hidden />
+        )
+      ) : null}
       <Box className={`intx-interface-aside${asideOpen ? "" : " intx-interface-aside--collapsed"}`}>{aside}</Box>
     </Box>
   );

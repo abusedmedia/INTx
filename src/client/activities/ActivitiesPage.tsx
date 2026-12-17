@@ -299,6 +299,7 @@ function ToolActivity({
       ) : (
         <InterfaceWorkspace
           asideOpen={asideOpen}
+          onToggleAside={() => onAsideOpen(!asideOpen)}
           aside={
             <Tabs value="details" className="intx-interface-tabs">
               <div className="intx-interface-aside-bar">
@@ -738,6 +739,7 @@ function WorkflowActivity({
       ) : (
         <InterfaceWorkspace
           asideOpen={asideOpen}
+          onToggleAside={() => onAsideOpen(!asideOpen)}
           aside={
             <Tabs value="details" className="intx-interface-tabs">
               <div className="intx-interface-aside-bar">
@@ -1677,6 +1679,7 @@ export function ActivitiesPage({
         ) : (
           <InterfaceWorkspace
             asideOpen={asideOpen}
+            onToggleAside={() => setAsideOpen((open) => !open)}
             aside={
               <Tabs value={activeAsideTab} onChange={setAsideTab} className="intx-interface-tabs">
                 <div className="intx-interface-aside-bar">

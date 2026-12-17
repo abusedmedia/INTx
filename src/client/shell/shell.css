@@ -399,6 +399,22 @@
   min-width: 0;
 }
 
+.intx-interface-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.intx-interface-aside-expand {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 8px;
+}
+
 .intx-interface-workspace--resizing {
   cursor: col-resize;
   user-select: none;
@@ -481,6 +497,14 @@
 .intx-agent-interface {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.intx-agent-interface > .intx-code-editor,
+.intx-agent-interface > .intx-code-editor-frame,
+.intx-agent-interface > .intx-interface-frame,
+.intx-agent-interface > .intx-interface-history {
   flex: 1;
   min-height: 0;
 }
@@ -572,6 +596,32 @@
 
 .intx-interface-aside-bar .mantine-Tabs-tab {
   padding-inline: var(--mantine-spacing-xs);
+}
+
+.intx-interface-subtabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--mantine-spacing-sm);
+}
+
+.intx-interface-subtabs > .mantine-Tabs-list {
+  flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.intx-interface-subtabs > .mantine-Tabs-list .mantine-Tabs-tab {
+  padding: 4px var(--mantine-spacing-xs);
+  font-size: var(--mantine-font-size-xs);
+}
+
+.intx-interface-subtabs > .mantine-Tabs-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .intx-interface-picks,
@@ -780,13 +830,11 @@
 }
 
 .intx-interface-aside--collapsed {
-  width: 44px;
-}
-
-.intx-interface-aside--collapsed .intx-interface-aside-bar {
-  border-bottom: 0;
-  justify-content: center;
-  padding-top: 6px;
+  width: 0;
+  min-width: 0;
+  border-width: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .intx-interface-aside--collapsed .mantine-Tabs-list,
@@ -1192,9 +1240,13 @@
   }
 
   .intx-interface-aside--collapsed {
-    width: 100%;
+    width: 0;
+    height: 0;
     min-height: 0;
     flex: none;
+    border-width: 0;
+    overflow: hidden;
+    visibility: hidden;
   }
 
   .intx-page--interface .intx-interface-stage {

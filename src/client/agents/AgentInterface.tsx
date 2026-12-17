@@ -1,5 +1,5 @@
 import { Center, Loader, SegmentedControl, Text } from "@mantine/core";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { AppFrame, interfaceFrameDoc } from "../apps/AppFrame";
 import { AppVersions, type AppVersionPick } from "../apps/AppVersions";
 import { api, messageOf } from "../api";
@@ -27,33 +27,84 @@ type InterfaceBody = {
   versions: AppVersionPick[];
 };
 
+export type AgentInterfaceStage = "preview" | "source" | "history";
+
+export type AgentInterfaceStatus = {
+  present: boolean;
+  locked: boolean;
+  failed: boolean;
+};
+
+export function AgentInterfaceStageControl({
+  stage,
+  allowSource,
+  onChange,
+  fullWidth = false,
+  size = "xs",
+}: {
+  stage: AgentInterfaceStage;
+  allowSource: boolean;
+  onChange: (stage: AgentInterfaceStage) => void;
+  fullWidth?: boolean;
+  size?: "xs" | "sm";
+}) {
+  return (
+    <SegmentedControl
+      fullWidth={fullWidth}
+      size={size}
+      value={stage === "source" && !allowSource ? "preview" : stage}
+      onChange={(value) => onChange(value === "source" || value === "history" ? value : "preview")}
+      aria-label="Interface view"
+      data={[
+        { value: "preview", label: "Preview" },
+        ...(allowSource ? [{ value: "source", label: "Source" }] : []),
+        { value: "history", label: "History" },
+      ]}
+    />
+  );
+}
+
 export function AgentInterface({
   agentId,
   title,
   owner,
+  stage,
+  onStage,
+  showToggle = false,
+  onStatus,
   onError,
 }: {
   agentId: string;
   title: string;
   owner: boolean;
+  stage: AgentInterfaceStage;
+  onStage?: (stage: AgentInterfaceStage) => void;
+  showToggle?: boolean;
+  onStatus?: (status: AgentInterfaceStatus) => void;
   onError: (message: string) => void;
 }) {
   const { accent } = useAccent();
   const extension = useExtension();
   const [body, setBody] = useState<InterfaceBody | null>(null);
-  const [stage, setStage] = useState<"preview" | "source" | "history">("preview");
+  const onStatusRef = useRef(onStatus);
+  onStatusRef.current = onStatus;
 
   const load = useCallback(async () => {
     try {
       const result = await api<{ interface: InterfaceBody | null }>(`/api/agents/${agentId}/interface`);
       setBody(result.interface);
+      onStatusRef.current?.({
+        present: result.interface != null,
+        locked: result.interface?.app.editingLocked === true,
+        failed: false,
+      });
     } catch (error) {
+      onStatusRef.current?.({ present: false, locked: true, failed: true });
       onError(messageOf(error));
     }
   }, [agentId, onError]);
 
   useEffect(() => {
-    setStage("preview");
     void load();
   }, [load]);
 
@@ -63,7 +114,7 @@ export function AgentInterface({
       method: "PATCH",
       body: JSON.stringify({ source }),
     });
-    setStage("preview");
+    onStage?.("preview");
     await load();
   }
 
@@ -75,7 +126,7 @@ export function AgentInterface({
         { method: "POST", body: JSON.stringify({}) },
       );
       setBody(next.interface);
-      setStage("preview");
+      onStage?.("preview");
     } catch (error) {
       onError(messageOf(error));
     }
@@ -90,25 +141,17 @@ export function AgentInterface({
   }
 
   const locked = body.app.editingLocked;
+  const shown: AgentInterfaceStage = owner && !(locked && stage === "source") ? stage : "preview";
   const origin = extension.origin ?? window.location.origin;
   const frame = interfaceFrameDoc(body.app, origin, accent);
   return (
     <div className="intx-agent-interface">
-      {owner ? (
+      {showToggle && owner ? (
         <div className="intx-interface-stage-bar">
-          <SegmentedControl
-            size="xs"
-            value={stage === "source" && locked ? "preview" : stage}
-            onChange={(value) => setStage(value === "source" || value === "history" ? value : "preview")}
-            data={[
-              { value: "preview", label: "Preview" },
-              ...(locked ? [] : [{ value: "source", label: "Source" }]),
-              { value: "history", label: "History" },
-            ]}
-          />
+          <AgentInterfaceStageControl stage={shown} allowSource={!locked} onChange={(next) => onStage?.(next)} />
         </div>
       ) : null}
-      {stage === "source" && owner && !locked ? (
+      {shown === "source" && owner && !locked ? (
         <Suspense
           fallback={
             <Center className="intx-code-editor-frame">
@@ -126,7 +169,7 @@ export function AgentInterface({
             onSave={saveSource}
           />
         </Suspense>
-      ) : stage === "history" && owner ? (
+      ) : shown === "history" && owner ? (
         <div className="intx-interface-history">
           <AppVersions
             versions={body.versions}

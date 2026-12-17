@@ -114,7 +114,7 @@ A tool is instantiable or private. **New tool** offers fourteen instantiable kin
 
 **Presets.** At most 16 per preset-capable instance. Name matches `^[a-z][a-z0-9_]{0,39}$`. Callable key `${toolKey}_${presetName}`. A locked `fixedPayload` JSON object (`{{field}}` placeholders: an exact `"{{field}}"` keeps type; an embedded placeholder interpolates text), optional `inputSchema` for caller fields only (string, number, boolean), a short description, and an enabled flag. Runtime: validate caller input against `inputSchema`, locked keys cannot be overridden, resolved payload is validated against the instance parameters and logged under the base instance. Agents and apps grant Full tool and/or individual enabled presets; preset-only Gmail grants still allow personal OAuth connections; workflows can pick enabled presets as steps; Tools Test can target Full tool or any saved preset; MCP `agent_save` accepts `{ key, full?, presets? }` alongside legacy bare tool key strings; Schedule, API, and external MCP triggers remain full-tool only.
 
-**Triggers.** The tool starts on. Schedule, API, webhook, and MCP stay off until turned on.
+**Triggers.** The tool starts on. Schedule, API, webhook, and MCP stay off until turned on. On an agent, a tool, and a workflow, each of those four is its own tab.
 
 - Schedule: five-field cron in UTC and an optional JSON arguments object. A select fills every hour, every day at 3:00, every day at 8:00, weekdays at 8:00, every Monday at 8:00, or the first day of the month at 3:00. The field stays editable. Same select on an agent schedule. An MCP server names the remote tool in that object.
 - API: `POST /api/tools/<id>/run` with `Authorization: Bearer <token>` and that arguments object. Optional `X-Intx-Caller` (at most 64 characters) names the caller in Activities when no person ran the call. An MCP server accepts `{"name":"<tool>","arguments":{}}`. Response is the JSON Test shows. The token is shown once (create or rotate) and stored as a hash.
@@ -157,7 +157,7 @@ The owner can open the agent, and so can a member of a group that includes it. T
 
 ### Agent owner UI and chat
 
-Owner sidebar: Settings (name, preferred or folder, archived, instructions, model, sharing, delete), Tools, Agents, Workflows, Triggers, Database, and Files when Artifacts is bound.
+Owner sidebar: Settings, Connections, Triggers, and Storage. Settings has General (name, preferred or folder, archived, sharing, export, delete), Chat (instructions and model), and Interface (Preview, Source, and History for the page). Connections has Tools, Workflows, and Agents. Tools with presets sit above the others. Triggers has Schedule, API, Webhook, and MCP. Storage has Database, and Files when Artifacts is bound.
 
 - Schedule: five-field cron in UTC and optional input. Test starts a run the same way. Empty input is sent as "Scheduled run." Input and reply are added to the chat.
 - New agent: modal for name and instructions. Dictate appends speech. `POST /api/agents` accepts name and instructions. Settings instructions use the same field and the same dictation.
@@ -206,7 +206,7 @@ The page is written in Source on that agent, or over MCP with `agent_interface_r
 - Enabled database calls and file calls on this agent are available in the page with no second grant. `intx.callAgentDb` and `intx.callAgentFiles` take this agent's id. Tools, other agents, and workflows are the ones checked on this agent. A checked other agent's database and file calls are the ones checked on this agent.
 - Input model stays empty until set. Up to 16 fields: name, type (text, number, or yes or no), description. The page reads `intx.input`. `intx.setInput(values)` asks the parent to keep matching field names; the frame cannot change the parent URL.
 - Opening the page is recorded. The page can call `intx.activity(name)`.
-- Source save and MCP save each commit a version. History sits beside Preview and Source. Saving the source removes later versions.
+- Source save and MCP save each commit a version. Settings → Interface switches Preview, Source, and History. Saving the source removes later versions.
 - Sandboxed frame: no parent origin. The same frame can appear in agent chat. `@` names an agent that has an interface, and the reply can show that interface. Runtime is a separate asset of React, Mantine, Mantine dates, and ECharts, not the page bundle. No network from the frame. External https links open with `intx.openExternal(url)` from a click handler; the parent opens a new tab.
 - Editing locked starts off. When on, Source cannot be saved, History cannot restore, and `app_save` and `agent_interface_save` refuse the write.
 - Public starts off. On: a `/pub/` page with an id that is not the agent id; anyone with the link, no sign-in, no input. A public visit cannot call a database call or a file call. Off removes the id. On again creates a new id.

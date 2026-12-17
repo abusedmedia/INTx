@@ -437,6 +437,7 @@ export function AppsPage({
         {selectedId ? (
         <InterfaceWorkspace
           asideOpen={asideOpen}
+          onToggleAside={() => setAsideOpen((open) => !open)}
           aside={
             showAside ? (
             <Tabs

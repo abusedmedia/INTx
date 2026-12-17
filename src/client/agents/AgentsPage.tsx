@@ -33,7 +33,7 @@ import { AgentDatabase } from "./AgentDatabase";
 import { AgentFiles } from "./AgentFiles";
 import { ImportModal } from "../transfer/ImportModal";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
-import { AgentInterface } from "./AgentInterface";
+import { AgentInterface, type AgentInterfaceStage, type AgentInterfaceStatus } from "./AgentInterface";
 import { NewAgentModal } from "./NewAgentModal";
 
 type User = { email: string; name: string };
@@ -266,15 +266,39 @@ function AgentSurface({
   agent,
   chat,
   onError,
+  view: viewProp,
+  onViewChange,
+  interfaceStage = "preview",
+  onInterfaceStage,
+  onInterfaceStatus,
 }: {
   agent: Agent;
   chat: ReactNode;
   onError: (message: string) => void;
+  view?: "interface" | "chat";
+  onViewChange?: (view: "interface" | "chat") => void;
+  interfaceStage?: AgentInterfaceStage;
+  onInterfaceStage?: (stage: AgentInterfaceStage) => void;
+  onInterfaceStatus?: (status: AgentInterfaceStatus) => void;
 }) {
-  const [view, setView] = useState<"interface" | "chat">(agent.interfaceId ? "interface" : "chat");
+  const [internalView, setInternalView] = useState<"interface" | "chat">(agent.interfaceId ? "interface" : "chat");
+  const [localStage, setLocalStage] = useState<AgentInterfaceStage>("preview");
+  const controlled = viewProp !== undefined && onViewChange !== undefined;
+  const view = controlled ? viewProp : internalView;
+  const stageControlled = onInterfaceStage !== undefined;
+  const stage = stageControlled ? interfaceStage : localStage;
+  function setView(next: "interface" | "chat") {
+    if (controlled) onViewChange(next);
+    else setInternalView(next);
+  }
+  function changeStage(next: AgentInterfaceStage) {
+    if (onInterfaceStage) onInterfaceStage(next);
+    else setLocalStage(next);
+  }
   useEffect(() => {
-    setView(agent.interfaceId ? "interface" : "chat");
-  }, [agent.id, agent.interfaceId]);
+    if (!controlled) setInternalView(agent.interfaceId ? "interface" : "chat");
+    if (!stageControlled) setLocalStage("preview");
+  }, [agent.id, agent.interfaceId, controlled, stageControlled]);
   if (!agent.interfaceId) return chat;
   return (
     <div className="intx-agent-surface">
@@ -294,10 +318,44 @@ function AgentSurface({
         {view === "chat" ? (
           chat
         ) : (
-          <AgentInterface agentId={agent.id} title={agent.name} owner={agent.role === "owner"} onError={onError} />
+          <AgentInterface
+            agentId={agent.id}
+            title={agent.name}
+            owner={agent.role === "owner"}
+            stage={stage}
+            onStage={changeStage}
+            showToggle={agent.role === "owner" && !stageControlled}
+            onStatus={onInterfaceStatus}
+            onError={onError}
+          />
         )}
       </div>
     </div>
+  );
+}
+
+function AsideSubTabs({
+  value,
+  onChange,
+  tabs,
+  children,
+}: {
+  value: string | null;
+  onChange: (value: string | null) => void;
+  tabs: readonly { value: string; label: string }[];
+  children: ReactNode;
+}) {
+  return (
+    <Tabs value={value} onChange={onChange} keepMounted keepMountedMode="display-none" className="intx-interface-subtabs">
+      <Tabs.List>
+        {tabs.map((tab) => (
+          <Tabs.Tab key={tab.value} value={tab.value}>
+            {tab.label}
+          </Tabs.Tab>
+        ))}
+      </Tabs.List>
+      {children}
+    </Tabs>
   );
 }
 
@@ -362,9 +420,52 @@ function AgentWorkspace({
   artifactsEnabled: boolean;
 }) {
   const [asideTab, setAsideTab] = useState<string | null>("settings");
-  useEffect(() => {
+  const [connectionsTab, setConnectionsTab] = useState<string | null>("tools");
+  const [storageTab, setStorageTab] = useState<string | null>("database");
+  const [view, setView] = useState<"interface" | "chat">(agent.interfaceId ? "interface" : "chat");
+  const [interfaceStage, setInterfaceStage] = useState<AgentInterfaceStage>("preview");
+  const [interfaceStatus, setInterfaceStatus] = useState<AgentInterfaceStatus | null>(null);
+  const [trackedId, setTrackedId] = useState(agent.id);
+  const [trackedInterfaceId, setTrackedInterfaceId] = useState(agent.interfaceId ?? null);
+  if (trackedId !== agent.id) {
+    setTrackedId(agent.id);
+    setTrackedInterfaceId(agent.interfaceId ?? null);
     setAsideTab("settings");
-  }, [agent.id]);
+    setConnectionsTab("tools");
+    setStorageTab("database");
+    setView(agent.interfaceId ? "interface" : "chat");
+    setInterfaceStage("preview");
+    setInterfaceStatus(null);
+  } else if ((agent.interfaceId ?? null) !== trackedInterfaceId) {
+    setTrackedInterfaceId(agent.interfaceId ?? null);
+    setView(agent.interfaceId ? "interface" : "chat");
+    setInterfaceStatus(null);
+  }
+  const ownerAside = editing && agent.role === "owner";
+  function openInterfaceStage(next: AgentInterfaceStage) {
+    setInterfaceStage(next);
+    setView("interface");
+  }
+  const storageValue = storageTab === "files" && !artifactsEnabled ? "database" : storageTab;
+  useEffect(() => {
+    if (!ownerAside || !agent.interfaceId) return;
+    let cancelled = false;
+    void api<{ interface: { app: { editingLocked: boolean } } | null }>(`/api/agents/${agent.id}/interface`)
+      .then((result) => {
+        if (cancelled) return;
+        setInterfaceStatus({
+          present: result.interface != null,
+          locked: result.interface?.app.editingLocked === true,
+          failed: false,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setInterfaceStatus({ present: false, locked: true, failed: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ownerAside, agent.id, agent.interfaceId]);
   const chat = (
     <ChatPanel
       key={agent.id}
@@ -390,12 +491,22 @@ function AgentWorkspace({
     />
   );
   const surface = (
-    <AgentSurface agent={agent} chat={chat} onError={onError} />
+    <AgentSurface
+      agent={agent}
+      chat={chat}
+      onError={onError}
+      view={ownerAside ? view : undefined}
+      onViewChange={ownerAside ? setView : undefined}
+      interfaceStage={interfaceStage}
+      onInterfaceStage={ownerAside ? openInterfaceStage : undefined}
+      onInterfaceStatus={ownerAside ? setInterfaceStatus : undefined}
+    />
   );
   if (agent.role === "member" || !editing) return surface;
   return (
     <InterfaceWorkspace
       asideOpen={asideOpen}
+      onToggleAside={onToggleAside}
       aside={
         <Tabs
           key={agent.id}
@@ -408,12 +519,9 @@ function AgentWorkspace({
           <div className="intx-interface-aside-bar">
             <Tabs.List>
               <Tabs.Tab value="settings">Settings</Tabs.Tab>
-              <Tabs.Tab value="tools">Tools</Tabs.Tab>
-              <Tabs.Tab value="agents">Agents</Tabs.Tab>
-              <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
+              <Tabs.Tab value="connections">Connections</Tabs.Tab>
               <Tabs.Tab value="triggers">Triggers</Tabs.Tab>
-              <Tabs.Tab value="database">Database</Tabs.Tab>
-              {artifactsEnabled ? <Tabs.Tab value="files">Files</Tabs.Tab> : null}
+              <Tabs.Tab value="storage">Storage</Tabs.Tab>
             </Tabs.List>
             <ActionIcon
               variant="subtle"
@@ -434,50 +542,79 @@ function AgentWorkspace({
               onPlacement={onPlacement}
               onArchived={onArchived}
               onDelete={onDelete}
+              hasInterface={Boolean(agent.interfaceId)}
+              interfaceStage={interfaceStage}
+              interfaceReady={interfaceStatus != null && !interfaceStatus.failed}
+              interfaceLocked={interfaceStatus?.locked === true}
+              interfaceFailed={interfaceStatus?.failed === true}
+              onInterfaceStage={openInterfaceStage}
             />
           </Tabs.Panel>
-          <Tabs.Panel value="tools" className="intx-interface-tab">
-            <ToolGrantList
-              load={() => loadAgentTools(agent.id)}
-              save={(tools) => saveAgentTools(agent.id, tools)}
-              hint="Enable tools or presets that can be executed from the current agent."
-              empty="No tools are enabled."
-              onError={onError}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel value="agents" className="intx-interface-tab">
-            <AgentGrantList
-              load={() => loadAgentAgents(agent.id)}
-              save={(agents) => saveAgentAgents(agent.id, agents)}
-              hint="Enable agents that can be executed from the current agent."
-              empty="No other agents are open to you."
-              onError={onError}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel value="workflows" className="intx-interface-tab">
-            <AppPickList
-              load={() => loadAgentWorkflows(agent.id)}
-              save={(ids) => saveAgentWorkflows(agent.id, ids)}
-              hint="Enable workflows that can be executed from the current agent."
-              empty="No workflows are enabled."
-              onError={onError}
-            />
+          <Tabs.Panel value="connections" className="intx-interface-tab">
+            <AsideSubTabs
+              value={connectionsTab}
+              onChange={setConnectionsTab}
+              tabs={[
+                { value: "tools", label: "Tools" },
+                { value: "workflows", label: "Workflows" },
+                { value: "agents", label: "Agents" },
+              ]}
+            >
+              <Tabs.Panel value="tools" className="intx-interface-tab">
+                <ToolGrantList
+                  load={() => loadAgentTools(agent.id)}
+                  save={(tools) => saveAgentTools(agent.id, tools)}
+                  hint="Enable tools or presets that can be executed from the current agent."
+                  empty="No tools are enabled."
+                  onError={onError}
+                />
+              </Tabs.Panel>
+              <Tabs.Panel value="workflows" className="intx-interface-tab">
+                <AppPickList
+                  load={() => loadAgentWorkflows(agent.id)}
+                  save={(ids) => saveAgentWorkflows(agent.id, ids)}
+                  hint="Enable workflows that can be executed from the current agent."
+                  empty="No workflows are enabled."
+                  onError={onError}
+                />
+              </Tabs.Panel>
+              <Tabs.Panel value="agents" className="intx-interface-tab">
+                <AgentGrantList
+                  load={() => loadAgentAgents(agent.id)}
+                  save={(agents) => saveAgentAgents(agent.id, agents)}
+                  hint="Enable agents that can be executed from the current agent."
+                  empty="No other agents are open to you."
+                  onError={onError}
+                />
+              </Tabs.Panel>
+            </AsideSubTabs>
           </Tabs.Panel>
           <Tabs.Panel value="triggers" className="intx-interface-tab">
             <AgentTriggers agentId={agent.id} onSaved={onTriggers} />
           </Tabs.Panel>
-          <Tabs.Panel value="database" className="intx-interface-tab">
-            {asideTab === "database" ? (
-              <AgentDatabase agentId={agent.id} personal={agent.sharing === "personal"} />
-            ) : null}
-          </Tabs.Panel>
-          {artifactsEnabled ? (
-            <Tabs.Panel value="files" className="intx-interface-tab">
-              {asideTab === "files" ? (
-                <AgentFiles agentId={agent.id} personal={agent.sharing === "personal"} />
+          <Tabs.Panel value="storage" className="intx-interface-tab">
+            <AsideSubTabs
+              value={storageValue}
+              onChange={setStorageTab}
+              tabs={[
+                { value: "database", label: "Database" },
+                ...(artifactsEnabled ? [{ value: "files", label: "Files" }] : []),
+              ]}
+            >
+              <Tabs.Panel value="database" className="intx-interface-tab">
+                {asideTab === "storage" && storageValue === "database" ? (
+                  <AgentDatabase agentId={agent.id} personal={agent.sharing === "personal"} />
+                ) : null}
+              </Tabs.Panel>
+              {artifactsEnabled ? (
+                <Tabs.Panel value="files" className="intx-interface-tab">
+                  {asideTab === "storage" && storageValue === "files" ? (
+                    <AgentFiles agentId={agent.id} personal={agent.sharing === "personal"} />
+                  ) : null}
+                </Tabs.Panel>
               ) : null}
-            </Tabs.Panel>
-          ) : null}
+            </AsideSubTabs>
+          </Tabs.Panel>
         </Tabs>
       }
     >

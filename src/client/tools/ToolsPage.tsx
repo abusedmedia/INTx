@@ -477,6 +477,7 @@ export function ToolsPage({
         ) : selected ? (
           <InterfaceWorkspace
             asideOpen={asideOpen}
+            onToggleAside={() => setAsideOpen((open) => !open)}
             aside={
               <Tabs
                 key={`${selected.key}:${editing ? "edit" : "open"}:${selected.private ? "private" : "instance"}:${showBuild ? "build" : "nobuild"}`}

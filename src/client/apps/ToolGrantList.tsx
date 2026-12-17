@@ -144,8 +144,8 @@ export function ToolGrantList({
     );
   }
 
-  const enabled = rows.filter(hasGrant);
-  const rest = rows.filter((item) => !hasGrant(item));
+  const withCalls = rows.filter((item) => item.presets.length > 0);
+  const plain = rows.filter((item) => item.presets.length === 0);
 
   function renderGrant(item: ToolGrant) {
     if (item.presets.length === 0) {
@@ -221,9 +221,9 @@ export function ToolGrantList({
             {empty}
           </Text>
         ) : null}
-        {enabled.map(renderGrant)}
-        {enabled.length > 0 && rest.length > 0 ? <Divider /> : null}
-        {rest.map(renderGrant)}
+        {withCalls.map(renderGrant)}
+        {withCalls.length > 0 && plain.length > 0 ? <Divider /> : null}
+        {plain.map(renderGrant)}
       </Stack>
     </ScrollArea>
   );
