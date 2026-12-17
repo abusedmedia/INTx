@@ -91,6 +91,9 @@ test("a new Google Docs tool names the client secrets and starts shared with Wri
     clientSecret: "DOCS_CLIENT_SECRET",
     refreshToken: "",
     write: "off",
+    access: "full",
+    pickerApiKey: "",
+    projectNumber: "",
   });
   assert.equal(docsWriteEnabled(values), false);
   assert.deepEqual(tool.parametersFor?.(values).properties.operation.enum, DOCS_READ_OPERATIONS);

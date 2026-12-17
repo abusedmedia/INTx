@@ -1,13 +1,15 @@
 import { decryptSecret } from "../auth/crypto.ts";
-import { accountMode, connectionRequired, grantSubject, type AccountMode } from "../../tools/connection.ts";
+import { accountMode, connectionRequired, grantSubject, pickerRequired, type AccountMode, type PickerView } from "../../tools/connection.ts";
+import { googleAccessMode, type PickerRecord } from "../../tools/google-access.ts";
 import { docsGrantCovers, docsWriteEnabled, runDocs } from "../../tools/docs/api.ts";
 import { readDocsRefreshSecret, resolveDocsClient } from "../../tools/docs/tool.ts";
-import { driveGrantCovers, runDrive } from "../../tools/drive/api.ts";
+import { driveGrantCovers, driveWriteEnabled, runDrive } from "../../tools/drive/api.ts";
 import { readDriveRefreshSecret, resolveDriveClient } from "../../tools/drive/tool.ts";
 import { runSheets, sheetsGrantCovers, sheetsWriteEnabled } from "../../tools/sheets/api.ts";
 import { readSheetsRefreshSecret, resolveSheetsClient } from "../../tools/sheets/tool.ts";
 import type { ToolCallContext, ToolSettingValue } from "../../tools/types.ts";
-import { deleteStoredGrant, readStoredGrant } from "./tool-oauth-store.ts";
+import { bumpToolCacheGeneration } from "./tool-cache.ts";
+import { deleteStoredGrant, insertPickerItem, listPickerItems, readStoredGrant } from "./tool-oauth-store.ts";
 
 export type RefreshPick = "grant" | "secret" | "connection";
 
@@ -58,7 +60,12 @@ export async function runDriveTool(
   if ("error" in client) return JSON.stringify(client);
   const refresh = await fileRefresh(env, toolKey, name, values, context, "drive", driveGrantCovers, readDriveRefreshSecret);
   if ("result" in refresh) return refresh.result;
-  return runDrive(args, { ...client, refreshToken: refresh.refreshToken });
+  const picked = await loadPicker(env, toolKey, name, values, context, "drive");
+  if ("result" in picked) return picked.result;
+  return runDrive(args, { ...client, refreshToken: refresh.refreshToken }, fetch, {
+    write: driveWriteEnabled(values),
+    ...(picked.items ? { picker: { items: picked.items, remember: picked.remember } } : {}),
+  });
 }
 
 export async function runSheetsTool(
@@ -79,11 +86,13 @@ export async function runSheetsTool(
     values,
     context,
     "sheets",
-    (scope) => sheetsGrantCovers(scope, write),
+    (scope, mode) => sheetsGrantCovers(scope, write, mode),
     readSheetsRefreshSecret,
   );
   if ("result" in refresh) return refresh.result;
-  return runSheets(args, { ...client, refreshToken: refresh.refreshToken }, write);
+  const picked = await loadPicker(env, toolKey, name, values, context, "sheets");
+  if ("result" in picked) return picked.result;
+  return runSheets(args, { ...client, refreshToken: refresh.refreshToken }, write, fetch, picked.items ? { items: picked.items } : undefined);
 }
 
 export async function runDocsTool(
@@ -104,11 +113,13 @@ export async function runDocsTool(
     values,
     context,
     "docs",
-    (scope) => docsGrantCovers(scope, write),
+    (scope, mode) => docsGrantCovers(scope, write, mode),
     readDocsRefreshSecret,
   );
   if ("result" in refresh) return refresh.result;
-  return runDocs(args, { ...client, refreshToken: refresh.refreshToken }, write);
+  const picked = await loadPicker(env, toolKey, name, values, context, "docs");
+  if ("result" in picked) return picked.result;
+  return runDocs(args, { ...client, refreshToken: refresh.refreshToken }, write, fetch, picked.items ? { items: picked.items } : undefined);
 }
 
 async function fileRefresh(
@@ -118,25 +129,50 @@ async function fileRefresh(
   values: Record<string, ToolSettingValue>,
   context: ToolCallContext | undefined,
   provider: "drive" | "sheets" | "docs",
-  scopeCovers: (scope: string) => boolean,
+  scopeCovers: (scope: string, mode: "full" | "picker") => boolean,
   readSecret: (env: unknown, values: Record<string, ToolSettingValue> | undefined) => OptionalSecret,
 ): Promise<{ refreshToken: string } | { result: string }> {
   const mode = accountMode(values, "shared");
+  const access = googleAccessMode(values);
   const userId = context?.userId?.trim() ?? "";
   const ask = connectionRequired(toolKey, name, mode);
   if (mode === "personal" && !userId) return { result: ask };
   const subject = grantSubject(mode, userId);
   const grant = await readGoogleGrant(env, toolKey, subject, provider);
-  const secret = mode === "shared" ? readSecret(env, values) : { empty: true as const };
+  const secret = mode === "shared" && access !== "picker" ? readSecret(env, values) : { empty: true as const };
   const decision = pickRefreshSource({
     mode,
     userId,
     grant: grant ? { scope: grant.scope } : null,
-    scopeOk: grant ? scopeCovers(grant.scope) : false,
-    workerReady: "token" in secret,
+    scopeOk: grant ? scopeCovers(grant.scope, access) : false,
+    workerReady: access !== "picker" && "token" in secret,
   });
   if (decision === "grant" && grant) return { refreshToken: grant.refreshToken };
   if (decision === "secret" && "token" in secret) return { refreshToken: secret.token };
   if (mode === "shared" && !grant && "error" in secret) return { result: JSON.stringify(secret) };
   return { result: ask };
+}
+
+async function loadPicker(
+  env: Env,
+  toolKey: string,
+  name: string,
+  values: Record<string, ToolSettingValue>,
+  context: ToolCallContext | undefined,
+  view: PickerView,
+): Promise<{ items: PickerRecord[] | null; remember: (item: PickerRecord) => Promise<void> } | { result: string }> {
+  if (googleAccessMode(values) !== "picker") return { items: null, remember: async () => {} };
+  const mode = accountMode(values, "shared");
+  const userId = context?.userId?.trim() ?? "";
+  const subject = grantSubject(mode, userId);
+  const items = await listPickerItems(env, toolKey, subject);
+  if (items.length === 0) return { result: pickerRequired(toolKey, name, mode, view) };
+  return {
+    items,
+    remember: async (item) => {
+      const saved = await insertPickerItem(env, toolKey, subject, item, userId);
+      if ("error" in saved) throw new Error(saved.error);
+      await bumpToolCacheGeneration(env, toolKey);
+    },
+  };
 }

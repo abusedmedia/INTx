@@ -68,5 +68,18 @@ In **INTx**:
 1. Create or open the tool instance; confirm Settings name the right secrets.
 2. **Connect** on the Tools page (shared: someone who can edit Tools) or from an app / agent when Account is Personal.
 3. For Sheets or Docs, turn **Write** on in Settings, then **Connect again** so Google grants write scope.
+4. **Access** stays **Full** unless you want the narrower grant. **Picker** asks for `https://www.googleapis.com/auth/drive.file` (plus the Sheets or Docs scope when that tool uses it). Connect again after changing Access. Picker ignores the Worker refresh token. If Google still returns the full `https://www.googleapis.com/auth/drive` scope, remove the app under Google Account → Third-party access, then Connect again.
+
+## Picker
+
+Picker is optional on Drive, Sheets, and Docs. It does not replace Connect. Connect still stores the refresh token. **Choose files** then opens [Google Picker](https://developers.google.com/drive/picker/guides/overview) in the Tools page or agent chat, not inside an app frame.
+
+1. Enable **Google Picker API** on the same Cloud project as the OAuth client.
+2. Create an API key (APIs & Services → Credentials → API key). Restrict it by HTTP referrer to `http://localhost:5173/*` and `https://<your-host>/*`. Name that key on the tool as a Worker secret: `DRIVE_PICKER_API_KEY`, `SHEETS_PICKER_API_KEY`, or `DOCS_PICKER_API_KEY`. The same key value can be stored under each name you use. The browser receives the key when Choose files runs. The referrer restriction is what limits it.
+3. Settings → **Project number** is the Cloud project number, not the OAuth client id. Picker needs it so the chosen files are granted to this app.
+4. Choose files. Drive can choose files and folders. A folder is only a place to create files. It does not grant the files already inside it. Sheets accepts spreadsheets. Docs accepts documents. At most 64 chosen files per account.
+5. Drive **Write** starts on for Full. Turn it off for a read-only Picker. `drive.file` itself can edit chosen files; the Write switch is what stops upload, update, delete, and new folders in INTx.
+
+Chosen files stay in D1 with the grant. Disconnect removes them. Promotion and import do not copy them.
 
 The refresh token is created on the first successful Connect. You do not mint it in the console or Wrangler for the Connect path.

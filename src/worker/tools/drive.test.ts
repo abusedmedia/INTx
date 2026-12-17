@@ -34,6 +34,10 @@ test("a new Google Drive tool names the client secrets and starts shared", () =>
     clientId: "DRIVE_CLIENT_ID",
     clientSecret: "DRIVE_CLIENT_SECRET",
     refreshToken: "",
+    access: "full",
+    write: "on",
+    pickerApiKey: "",
+    projectNumber: "",
   });
   assert.deepEqual(tool.parameters.properties.operation.enum, DRIVE_OPERATIONS);
   const enabled = normalizeInstanceSettings(tool, values, "enable");
@@ -427,4 +431,34 @@ test("a missing Worker secret is named and not fetched", async () => {
   } finally {
     globalThis.fetch = previous;
   }
+});
+
+test("picker calls stay on the chosen files and refuse writes when Write is off", async () => {
+  clearDriveTokens();
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls += 1;
+    return jsonResponse({});
+  }) as typeof fetch;
+  const items = [{ id: folderId, name: "Docs", mimeType: "application/vnd.google-apps.folder", kind: "folder" as const }];
+  const missing = JSON.parse(
+    await runDrive({ operation: "get", fileId }, secrets, fetchImpl, {
+      picker: { items, remember: async () => {} },
+    }),
+  );
+  const unplaced = JSON.parse(
+    await runDrive({ operation: "upload", name: "a.txt", contents: "hi" }, secrets, fetchImpl, {
+      picker: { items, remember: async () => {} },
+    }),
+  );
+  const readOnly = JSON.parse(
+    await runDrive({ operation: "upload", name: "a.txt", folderId, contents: "hi" }, secrets, fetchImpl, {
+      write: false,
+      picker: { items, remember: async () => {} },
+    }),
+  );
+  assert.equal(missing.error, "That file is not among the chosen files.");
+  assert.equal(unplaced.error, "Choose a folder to create the file in.");
+  assert.equal(readOnly.error, "Turn on Write in Settings to change a file.");
+  assert.equal(calls, 0);
 });

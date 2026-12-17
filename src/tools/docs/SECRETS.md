@@ -17,7 +17,7 @@ The values stay on the Worker. They stay out of git, Settings, and the model. Th
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) and pick a project.
 2. Open **APIs & Services** → **Library**.
-3. Enable **Google Docs API**.
+3. Enable **Google Docs API**. For Picker, also enable **Google Picker API** and **Google Drive API**, and create a browser API key. The steps are in [../GOOGLE-OAUTH.md](../GOOGLE-OAUTH.md). Name the key `DOCS_PICKER_API_KEY` and enter the Cloud project number when Access is Picker.
 
 ## 2. Create the OAuth client for Connect
 
@@ -57,7 +57,7 @@ npx wrangler secret put DOCS_CLIENT_ID
 npx wrangler secret put DOCS_CLIENT_SECRET
 ```
 
-Open the tool and choose Connect. Write starts **off**. Connect then asks for `https://www.googleapis.com/auth/documents.readonly`. Turn Write on and connect again so Google grants `https://www.googleapis.com/auth/documents`. A grant that already has the write scope still covers reads. Shared is connected by someone who can edit Tools. Personal is connected by each person.
+Open the tool and choose Connect. Write starts **off**. Full access asks for `https://www.googleapis.com/auth/documents.readonly`. Turn Write on and connect again so Google grants `https://www.googleapis.com/auth/documents`. A grant that already has the write scope still covers reads. Picker also asks for `https://www.googleapis.com/auth/drive.file` and then Choose files. Picker does not use the Worker refresh token. Shared is connected by someone who can edit Tools. Personal is connected by each person.
 
 ## 4. Optional Worker refresh token
 

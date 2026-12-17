@@ -1,3 +1,5 @@
+import { PICKER_LIMIT, pickerKind, type PickerRecord } from "../../tools/google-access.ts";
+
 export type StoredGrant = {
   provider: string;
   resource: string;
@@ -89,6 +91,7 @@ export async function deleteStoredGrant(env: Env, toolKey: string, subject: stri
   await env.DB.batch([
     env.DB.prepare("DELETE FROM tool_oauth_grants WHERE tool_key = ? AND subject = ?").bind(toolKey, subject),
     env.DB.prepare("DELETE FROM tool_oauth_pending WHERE tool_key = ? AND subject = ?").bind(toolKey, subject),
+    env.DB.prepare("DELETE FROM tool_oauth_picker_items WHERE tool_key = ? AND subject = ?").bind(toolKey, subject),
   ]);
 }
 
@@ -96,7 +99,80 @@ export async function deleteToolOauth(env: Env, toolKey: string): Promise<void> 
   await env.DB.batch([
     env.DB.prepare("DELETE FROM tool_oauth_grants WHERE tool_key = ?").bind(toolKey),
     env.DB.prepare("DELETE FROM tool_oauth_pending WHERE tool_key = ?").bind(toolKey),
+    env.DB.prepare("DELETE FROM tool_oauth_picker_items WHERE tool_key = ?").bind(toolKey),
   ]);
+}
+
+type PickerRow = { file_id: string; name: string; mime_type: string; kind: string };
+
+export async function listPickerItems(env: Env, toolKey: string, subject: string): Promise<PickerRecord[]> {
+  const listed = await env.DB.prepare(
+    `SELECT file_id, name, mime_type, kind
+     FROM tool_oauth_picker_items
+     WHERE tool_key = ? AND subject = ?
+     ORDER BY added_at
+     LIMIT 64`,
+  )
+    .bind(toolKey, subject)
+    .all<PickerRow>();
+  return (listed.results ?? []).map((row) => ({
+    id: row.file_id,
+    name: row.name,
+    mimeType: row.mime_type,
+    kind: row.kind === "folder" ? "folder" : "file",
+  }));
+}
+
+export async function insertPickerItem(
+  env: Env,
+  toolKey: string,
+  subject: string,
+  item: PickerRecord,
+  userId: string,
+): Promise<{ ok: true } | { error: string }> {
+  const existing = await env.DB.prepare(
+    "SELECT file_id FROM tool_oauth_picker_items WHERE tool_key = ? AND subject = ? AND file_id = ?",
+  )
+    .bind(toolKey, subject, item.id)
+    .first<{ file_id: string }>();
+  if (!existing) {
+    const count = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM tool_oauth_picker_items WHERE tool_key = ? AND subject = ?",
+    )
+      .bind(toolKey, subject)
+      .first<{ total: number }>();
+    if ((count?.total ?? 0) >= PICKER_LIMIT) return { error: "Choose at most 64 files." };
+  }
+  const kind = item.kind === "folder" || pickerKind(item.mimeType) === "folder" ? "folder" : "file";
+  await env.DB.prepare(
+    `INSERT INTO tool_oauth_picker_items (
+       tool_key, subject, file_id, name, mime_type, kind, added_at, added_by_user_id
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(tool_key, subject, file_id) DO UPDATE SET
+       name = excluded.name,
+       mime_type = excluded.mime_type,
+       kind = excluded.kind,
+       added_at = excluded.added_at,
+       added_by_user_id = excluded.added_by_user_id`,
+  )
+    .bind(
+      toolKey,
+      subject,
+      item.id,
+      item.name.slice(0, 255),
+      item.mimeType.slice(0, 200),
+      kind,
+      new Date().toISOString(),
+      userId.slice(0, 80),
+    )
+    .run();
+  return { ok: true };
+}
+
+export async function deletePickerItem(env: Env, toolKey: string, subject: string, fileId: string): Promise<void> {
+  await env.DB.prepare("DELETE FROM tool_oauth_picker_items WHERE tool_key = ? AND subject = ? AND file_id = ?")
+    .bind(toolKey, subject, fileId)
+    .run();
 }
 
 export async function replacePending(env: Env, row: PendingOauth): Promise<void> {

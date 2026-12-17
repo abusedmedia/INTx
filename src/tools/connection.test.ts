@@ -6,7 +6,9 @@ import {
   connectionReturnPath,
   grantSubject,
   oauthInstanceKey,
+  pickerRequired,
   readConnectionRequired,
+  readPickerRequired,
   sharedConnectFromAppOrAgent,
   SHARED_SUBJECT,
 } from "./connection.ts";
@@ -29,6 +31,15 @@ test("a connection result names the tool and mode", () => {
   });
   assert.equal(readConnectionRequired('{"error":"nope"}'), null);
   assert.equal(readConnectionRequired("not json"), null);
+  const picked = pickerRequired("t0123456789abcdef0123", "Google Sheets", "personal", "sheets");
+  assert.deepEqual(readPickerRequired(picked), {
+    picker: "required",
+    toolKey: "t0123456789abcdef0123",
+    name: "Google Sheets",
+    mode: "personal",
+    view: "sheets",
+  });
+  assert.equal(readPickerRequired(text), null);
 });
 
 test("return paths stay on the app, the agent, or the tool", () => {

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readConnectionRequired } from "../../tools/connection.ts";
+import { readConnectionRequired, readPickerRequired } from "../../tools/connection.ts";
 import driveTool from "../../tools/drive/tool.ts";
 import { docsGrantCovers, DOCS_READ_SCOPE, DOCS_WRITE_SCOPE } from "../../tools/docs/api.ts";
-import { clearDriveTokens } from "../../tools/drive/api.ts";
+import { clearDriveTokens, DRIVE_FILE_SCOPE, DRIVE_SCOPE, driveGrantCovers } from "../../tools/drive/api.ts";
+import { grantedScopeFor, scopeHasFullDrive } from "../../tools/google-access.ts";
+import { SPREADSHEET_MIME } from "../../tools/google-access.ts";
+import { runSheets } from "../../tools/sheets/api.ts";
 import { readStoredSettings } from "../../tools/instance-settings.ts";
 import { clearSheetsTokens, sheetsGrantCovers, SHEETS_READ_SCOPE, SHEETS_WRITE_SCOPE } from "../../tools/sheets/api.ts";
 import { encryptSecret } from "../auth/crypto.ts";
@@ -57,6 +60,18 @@ test("personal never uses the worker secret, and a short scope asks to connect",
   assert.equal(sheetsGrantCovers(`${SHEETS_WRITE_SCOPE} extra`, false), true);
   assert.equal(docsGrantCovers(DOCS_READ_SCOPE, true), false);
   assert.equal(docsGrantCovers(DOCS_WRITE_SCOPE, false), true);
+  assert.equal(driveGrantCovers(DRIVE_SCOPE, "full"), true);
+  assert.equal(driveGrantCovers(DRIVE_FILE_SCOPE, "full"), false);
+  assert.equal(driveGrantCovers(DRIVE_FILE_SCOPE, "picker"), true);
+  assert.equal(driveGrantCovers(DRIVE_SCOPE, "picker"), false);
+  assert.equal(driveGrantCovers(`${DRIVE_FILE_SCOPE} ${DRIVE_SCOPE}`, "picker"), false);
+  assert.equal(scopeHasFullDrive(DRIVE_FILE_SCOPE), false);
+  assert.equal(sheetsGrantCovers(`${DRIVE_FILE_SCOPE} ${SHEETS_READ_SCOPE}`, false, "picker"), true);
+  assert.equal(sheetsGrantCovers(SHEETS_READ_SCOPE, false, "picker"), false);
+  assert.equal(docsGrantCovers(`${DRIVE_FILE_SCOPE} ${DOCS_WRITE_SCOPE}`, false, "picker"), true);
+  assert.equal("error" in grantedScopeFor(DRIVE_FILE_SCOPE, DRIVE_SCOPE), true);
+  assert.deepEqual(grantedScopeFor(DRIVE_FILE_SCOPE, DRIVE_FILE_SCOPE), { scope: DRIVE_FILE_SCOPE });
+  assert.deepEqual(grantedScopeFor(DRIVE_SCOPE, DRIVE_SCOPE), { scope: DRIVE_SCOPE });
 });
 
 test("a shared drive uses the worker secret when nobody has connected", async () => {
@@ -193,7 +208,91 @@ test("a named refresh token that is not on the worker is an error for a shared a
   assert.deepEqual(JSON.parse(output), { error: "DRIVE_REFRESH_TOKEN is not set on the Worker." });
 });
 
-function grantEnv(row: Record<string, string> | null, bindings: Record<string, string>): Env {
+test("picker mode does not use the worker refresh token", async () => {
+  const output = await runDriveTool(
+    grantEnv(null, { DRIVE_CLIENT_ID: "client", DRIVE_CLIENT_SECRET: "secret", DRIVE_REFRESH_TOKEN: "worker-refresh" }),
+    "tdrive0123456789abcd",
+    "Drive",
+    {
+      account: "shared",
+      access: "picker",
+      clientId: "DRIVE_CLIENT_ID",
+      clientSecret: "DRIVE_CLIENT_SECRET",
+      refreshToken: "DRIVE_REFRESH_TOKEN",
+    },
+    { operation: "list" },
+    { userId: "owner" },
+  );
+  assert.equal(readConnectionRequired(output)?.mode, "shared");
+});
+
+test("picker drive with no chosen files asks to choose them", async () => {
+  clearDriveTokens();
+  let calls = 0;
+  const previous = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return json({});
+  }) as typeof fetch;
+  try {
+    const output = await runDriveTool(
+      grantEnv(
+        {
+          provider: "drive",
+          refresh_token: await encryptSecret(SESSION, "grant-refresh"),
+          scope: DRIVE_FILE_SCOPE,
+          resource: "",
+          issuer: "",
+          token_endpoint: "",
+          client_id: "",
+          client_secret: "",
+          access_token: "",
+          access_expires_at: "",
+        },
+        { DRIVE_CLIENT_ID: "client", DRIVE_CLIENT_SECRET: "secret" },
+        [],
+      ),
+      "tdrive0123456789abcd",
+      "Drive",
+      {
+        account: "shared",
+        access: "picker",
+        clientId: "DRIVE_CLIENT_ID",
+        clientSecret: "DRIVE_CLIENT_SECRET",
+      },
+      { operation: "list" },
+      { userId: "owner" },
+    );
+    assert.equal(calls, 0);
+    assert.equal(readPickerRequired(output)?.view, "drive");
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
+test("picker sheets refuses a spreadsheet that was not chosen", async () => {
+  clearSheetsTokens();
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls += 1;
+    return json({});
+  }) as typeof fetch;
+  const output = await runSheets(
+    { operation: "read", spreadsheetId: "sheet", sheet: "Tab" },
+    { clientId: "client", clientSecret: "secret", refreshToken: "refresh" },
+    false,
+    fetchImpl,
+    { items: [{ id: "other", name: "Other", mimeType: SPREADSHEET_MIME, kind: "file" }] },
+  );
+  assert.equal(calls, 0);
+  assert.equal(JSON.parse(output).error, "That spreadsheet is not among the chosen files.");
+});
+
+function grantEnv(
+  row: Record<string, string> | null,
+  bindings: Record<string, string>,
+  picker: { file_id: string; name: string; mime_type: string; kind: string }[] | null = null,
+): Env {
   return {
     DB: {
       prepare(sql: string) {
@@ -201,6 +300,7 @@ function grantEnv(row: Record<string, string> | null, bindings: Record<string, s
           bind() {
             return {
               first: async () => (sql.includes("tool_oauth_grants") ? row : null),
+              all: async () => ({ results: sql.includes("tool_oauth_picker_items") ? (picker ?? []) : [] }),
               run: async () => ({ meta: { changes: 0 } }),
             };
           },

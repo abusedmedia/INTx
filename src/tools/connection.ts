@@ -54,6 +54,48 @@ export function connectionRequired(toolKey: string, name: string, mode: AccountM
   return JSON.stringify(body);
 }
 
+export type PickerView = "drive" | "sheets" | "docs";
+
+export type PickerRequired = {
+  picker: "required";
+  toolKey: string;
+  name: string;
+  mode: AccountMode;
+  view: PickerView;
+};
+
+const PICKER_VIEWS = new Set<PickerView>(["drive", "sheets", "docs"]);
+
+export function pickerRequired(toolKey: string, name: string, mode: AccountMode, view: PickerView): string {
+  const body: PickerRequired = {
+    picker: "required",
+    toolKey,
+    name: name.trim().slice(0, 80) || "Account",
+    mode,
+    view,
+  };
+  return JSON.stringify(body);
+}
+
+export function readPickerRequired(text: string): PickerRequired | null {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.picker !== "required") return null;
+  if (typeof record.toolKey !== "string" || !TOOL_KEY.test(record.toolKey)) return null;
+  if (record.mode !== "shared" && record.mode !== "personal") return null;
+  if (typeof record.view !== "string" || !PICKER_VIEWS.has(record.view as PickerView)) return null;
+  const name = typeof record.name === "string" && record.name.trim() ? record.name.trim().slice(0, 80) : "Account";
+  return { picker: "required", toolKey: record.toolKey, name, mode: record.mode, view: record.view as PickerView };
+}
+
 export function readConnectionRequired(text: string): ConnectionRequired | null {
   const trimmed = text.trim();
   if (!trimmed.startsWith("{")) return null;

@@ -142,6 +142,7 @@ import { mountGmailOauth } from "./tools/gmail-oauth";
 import { mountGoogleToolOauth } from "./tools/google-tool-oauth";
 import { beginMcpOauth, disconnectMcpOauth, mountMcpClientOauth } from "./tools/mcp-client-oauth";
 import { readConnection, startConnection, stopConnection } from "./tools/tool-connection";
+import { removePickerItem, savePickerItems, startPickerSession } from "./tools/google-picker";
 import { bearerToken, isTriggerInput, MAX_TRIGGER_INPUT, tokenHashMatches } from "./triggers/triggers";
 
 const app = new Hono<AppEnv>();
@@ -1249,6 +1250,53 @@ app.post("/api/connection/:key", async (c) => {
     agentId: typeof body?.agentId === "string" ? body.agentId : "",
     returnPath: typeof body?.returnPath === "string" ? body.returnPath : "",
   });
+  if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404);
+  return c.json(result);
+});
+
+app.post("/api/connection/:key/picker-session", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not available." }, 404);
+  const body = await c.req.json<{ appId?: unknown; agentId?: unknown }>().catch(() => null);
+  const result = await startPickerSession(
+    c.env,
+    c.get("user"),
+    key,
+    typeof body?.appId === "string" ? body.appId : "",
+    typeof body?.agentId === "string" ? body.agentId : "",
+  );
+  if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404);
+  return c.json(result);
+});
+
+app.post("/api/connection/:key/picker-items", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not available." }, 404);
+  const body = await c.req.json<{ appId?: unknown; agentId?: unknown; items?: unknown }>().catch(() => null);
+  const result = await savePickerItems(
+    c.env,
+    c.get("user"),
+    key,
+    typeof body?.appId === "string" ? body.appId : "",
+    typeof body?.agentId === "string" ? body.agentId : "",
+    body?.items,
+  );
+  if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404);
+  return c.json(result);
+});
+
+app.delete("/api/connection/:key/picker-items", async (c) => {
+  const key = c.req.param("key");
+  if (!isToolKey(key)) return c.json({ error: "That tool is not available." }, 404);
+  const body = await c.req.json<{ appId?: unknown; agentId?: unknown; fileId?: unknown }>().catch(() => null);
+  const result = await removePickerItem(
+    c.env,
+    c.get("user"),
+    key,
+    typeof body?.appId === "string" ? body.appId : "",
+    typeof body?.agentId === "string" ? body.agentId : "",
+    typeof body?.fileId === "string" ? body.fileId : "",
+  );
   if ("error" in result) return c.json({ error: result.error }, result.status as 400 | 403 | 404);
   return c.json(result);
 });

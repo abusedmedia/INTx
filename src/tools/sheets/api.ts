@@ -1,3 +1,6 @@
+import { DRIVE_FILE_SCOPE, DRIVE_SCOPE, scopeHas, type GoogleAccessMode, type PickerRecord } from "../google-access.ts";
+import { sheetsPickerError } from "../picker-gate.ts";
+
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const SHEETS_ORIGIN = "https://sheets.googleapis.com";
 const MAX_ID = 256;
@@ -43,15 +46,16 @@ export function sheetsWriteEnabled(values: { write?: unknown } | undefined): boo
 export const SHEETS_READ_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
 export const SHEETS_WRITE_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
 
-export function sheetsScopes(write: boolean): string {
-  return write ? SHEETS_WRITE_SCOPE : SHEETS_READ_SCOPE;
+export function sheetsScopes(write: boolean, mode: GoogleAccessMode = "full"): string {
+  const api = write ? SHEETS_WRITE_SCOPE : SHEETS_READ_SCOPE;
+  return mode === "picker" ? `${DRIVE_FILE_SCOPE} ${api}` : api;
 }
 
-/** The write scope covers reads. The read-only scope does not cover writes. */
-export function sheetsGrantCovers(scope: string, write: boolean): boolean {
-  const tokens = new Set(scope.split(/\s+/).filter(Boolean));
-  if (tokens.has(SHEETS_WRITE_SCOPE)) return true;
-  return !write && tokens.has(SHEETS_READ_SCOPE);
+/** The write scope covers reads. The read-only scope does not cover writes. Picker also needs drive.file, and refuses a full Drive grant. */
+export function sheetsGrantCovers(scope: string, write: boolean, mode: GoogleAccessMode = "full"): boolean {
+  if (mode === "picker" && (!scopeHas(scope, DRIVE_FILE_SCOPE) || scopeHas(scope, DRIVE_SCOPE))) return false;
+  if (scopeHas(scope, SHEETS_WRITE_SCOPE)) return true;
+  return !write && scopeHas(scope, SHEETS_READ_SCOPE);
 }
 
 export async function runSheets(
@@ -59,10 +63,15 @@ export async function runSheets(
   secrets: SheetsSecrets,
   writeEnabled: boolean,
   fetchImpl: typeof fetch = fetch,
+  picker?: { items: PickerRecord[] },
 ): Promise<string> {
   const hidden = [secrets.clientId, secrets.clientSecret, secrets.refreshToken].filter((value) => value.length >= 8);
   const built = buildCall(args, writeEnabled);
   if ("error" in built) return seal({ error: built.error }, hidden);
+  if (picker) {
+    const blocked = sheetsPickerError(built.call.spreadsheetId, picker.items);
+    if (blocked) return seal({ error: blocked }, hidden);
+  }
   let tokens = hidden;
   try {
     for (let attempt = 0; attempt < 2; attempt++) {

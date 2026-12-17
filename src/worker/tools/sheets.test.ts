@@ -38,6 +38,9 @@ test("a new Google Sheets tool names the client secrets and starts shared with W
     clientSecret: "SHEETS_CLIENT_SECRET",
     refreshToken: "",
     write: "off",
+    access: "full",
+    pickerApiKey: "",
+    projectNumber: "",
   });
   assert.equal(sheetsWriteEnabled(values), false);
   assert.deepEqual(tool.parametersFor?.(values).properties.operation.enum, SHEETS_READ_OPERATIONS);

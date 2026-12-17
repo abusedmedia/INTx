@@ -1,3 +1,6 @@
+import { DRIVE_FILE_SCOPE, DRIVE_SCOPE, scopeHas, type GoogleAccessMode, type PickerRecord } from "../google-access.ts";
+import { drivePickerError } from "../picker-gate.ts";
+
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const DRIVE_ORIGIN = "https://www.googleapis.com";
 const FOLDER = "application/vnd.google-apps.folder";
@@ -45,7 +48,14 @@ export type DriveSecrets = {
   refreshToken: string;
 };
 
-type ListCall = { kind: "list"; folderId: string; pageToken: string; query: string; resourceKey: string };
+type ListCall = {
+  kind: "list";
+  folderId: string;
+  pageToken: string;
+  query: string;
+  resourceKey: string;
+  pickerIds?: string[];
+};
 type GetCall = { kind: "get"; fileId: string; resourceKey: string };
 type DownloadCall = { kind: "download"; fileId: string; resourceKey: string };
 type CreateCall = { kind: "create"; metadata: Record<string, unknown>; resourceKey: string };
@@ -86,24 +96,55 @@ export function clearDriveTokens(): void {
   tokenCache.clear();
 }
 
-export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
+export { DRIVE_SCOPE, DRIVE_FILE_SCOPE };
 
-export function driveScopes(): string {
-  return DRIVE_SCOPE;
+const WRITE_OPERATIONS = new Set<string>(["create_folder", "upload", "update", "delete"]);
+
+export function operationsForWrite(write: boolean): readonly string[] {
+  return write ? DRIVE_OPERATIONS : DRIVE_OPERATIONS.filter((operation) => !WRITE_OPERATIONS.has(operation));
 }
 
-export function driveGrantCovers(scope: string): boolean {
-  return scope.split(/\s+/).includes(DRIVE_SCOPE);
+export function driveWriteEnabled(values: { write?: unknown } | undefined): boolean {
+  return values?.write !== "off";
 }
+
+export function driveScopes(mode: GoogleAccessMode = "full"): string {
+  return mode === "picker" ? DRIVE_FILE_SCOPE : DRIVE_SCOPE;
+}
+
+export function driveGrantCovers(scope: string, mode: GoogleAccessMode = "full"): boolean {
+  if (mode === "picker") return scopeHas(scope, DRIVE_FILE_SCOPE) && !scopeHas(scope, DRIVE_SCOPE);
+  return scopeHas(scope, DRIVE_SCOPE);
+}
+
+export type DriveRunOptions = {
+  write?: boolean;
+  picker?: {
+    items: PickerRecord[];
+    remember: (item: PickerRecord) => Promise<void>;
+  };
+};
 
 export async function runDrive(
   args: Record<string, unknown>,
   secrets: DriveSecrets,
   fetchImpl: typeof fetch = fetch,
+  options?: DriveRunOptions,
 ): Promise<string> {
   const hidden = [secrets.clientId, secrets.clientSecret, secrets.refreshToken].filter((value) => value.length >= 8);
   const built = buildCall(args);
   if ("error" in built) return seal({ error: built.error }, hidden);
+  const writes = options?.write !== false;
+  if (!writes && driveCallWrites(built.call)) return seal({ error: "Turn on Write in Settings to change a file." }, hidden);
+  if (options?.picker) {
+    if (built.call.kind === "list") {
+      built.call.pickerIds = options.picker.items.map((item) => item.id);
+      built.call.folderId = "";
+    } else {
+      const blocked = drivePickerError(built.call, options.picker.items, writes);
+      if (blocked) return seal({ error: blocked }, hidden);
+    }
+  }
   let tokens = hidden;
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -116,6 +157,15 @@ export async function runDrive(
         continue;
       }
       if ("error" in outcome) return seal({ error: outcome.error }, tokens);
+      const created = options?.picker ? createdPickerItem(built.call, outcome.done) : null;
+      if (created && options?.picker) {
+        try {
+          await options.picker.remember(created);
+        } catch (error) {
+          const message = error instanceof Error && error.message ? error.message : "The file was created but was not added to the chosen files.";
+          return seal({ error: message, id: created.id }, tokens);
+        }
+      }
       return seal(outcome.done, tokens);
     }
     return seal({ error: "Google refused the access token." }, tokens);
@@ -228,12 +278,13 @@ async function perform(call: DriveCall, accessToken: string, fetchImpl: typeof f
 }
 
 async function performList(call: ListCall, accessToken: string, fetchImpl: typeof fetch): Promise<Outcome> {
-  const q = call.query ? searchQuery(call.query, call.folderId) : parentQuery(call.folderId);
+  const picked = call.pickerIds ?? [];
+  const q = picked.length ? pickerIdQuery(picked, call.query) : call.query ? searchQuery(call.query, call.folderId) : parentQuery(call.folderId);
   const sent = await sendJson(
     "GET",
     filesUrl("/files", {
       q,
-      pageSize: String(call.query ? SEARCH_LIMIT : LIST_LIMIT),
+      pageSize: String(picked.length ? Math.min(64, Math.max(picked.length, 1)) : call.query ? SEARCH_LIMIT : LIST_LIMIT),
       pageToken: call.pageToken || undefined,
       fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey)",
       includeItemsFromAllDrives: "true",
@@ -246,7 +297,7 @@ async function performList(call: ListCall, accessToken: string, fetchImpl: typeo
   );
   if ("unauthorized" in sent) return sent;
   if (!sent.response.ok) return { error: await readError(sent.response) };
-  return { done: listed(call.query, call.folderId, await readJson(sent.response)) };
+  return { done: listed(call.query, call.folderId, await readJson(sent.response), picked.length > 0) };
 }
 
 async function performGet(call: GetCall, accessToken: string, fetchImpl: typeof fetch): Promise<Outcome> {
@@ -595,6 +646,14 @@ function exportUrl(fileId: string, mimeType: string): string {
   return url.toString();
 }
 
+function pickerIdQuery(ids: string[], text: string): string {
+  const listedIds = ids.map((id) => `id = '${escapeQuery(id)}'`).join(" or ");
+  const base = `(${listedIds}) and trashed = false`;
+  if (!text) return base;
+  const escaped = escapeQuery(text);
+  return `${base} and (name contains '${escaped}' or fullText contains '${escaped}')`;
+}
+
 function parentQuery(folderId: string): string {
   return `'${escapeQuery(folderId || "root")}' in parents and trashed = false`;
 }
@@ -610,10 +669,24 @@ function escapeQuery(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }
 
-function listed(query: string, folderId: string, body: unknown): Record<string, unknown> {
-  const page = pageOf(body, query ? SEARCH_LIMIT : LIST_LIMIT);
-  if (query && !folderId) return page;
+function listed(query: string, folderId: string, body: unknown, picker = false): Record<string, unknown> {
+  const page = pageOf(body, picker ? 64 : query ? SEARCH_LIMIT : LIST_LIMIT);
+  if (picker || (query && !folderId)) return page;
   return { folderId: folderId || "root", ...page };
+}
+
+function driveCallWrites(call: DriveCall): boolean {
+  return call.kind === "create" || call.kind === "upload" || call.kind === "patch" || call.kind === "trash";
+}
+
+function createdPickerItem(call: DriveCall, done: Record<string, unknown>): PickerRecord | null {
+  const created = call.kind === "create" || (call.kind === "upload" && !call.fileId);
+  if (!created) return null;
+  const id = typeof done.id === "string" ? done.id : "";
+  if (!id) return null;
+  const mimeType = typeof done.mimeType === "string" ? done.mimeType : "";
+  const name = typeof done.name === "string" ? done.name : "";
+  return { id, name, mimeType, kind: mimeType === FOLDER ? "folder" : "file" };
 }
 
 function pageOf(body: unknown, limit: number): Record<string, unknown> {

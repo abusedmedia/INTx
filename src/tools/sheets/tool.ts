@@ -1,3 +1,4 @@
+import { googleAccessMode } from "../google-access.ts";
 import { prefixedBinding } from "../instance-settings.ts";
 import type { ToolParameters, ToolPlugin, ToolSettingValue } from "../types.ts";
 import {
@@ -55,6 +56,14 @@ const tool: ToolPlugin = {
       choices: ["shared", "personal"],
     },
     {
+      type: "choice",
+      key: "access",
+      label: "Access",
+      description:
+        "Full grants every spreadsheet the account can open. Picker grants only spreadsheets chosen after Connect. Choosing a folder does not include the spreadsheets inside it. Connect again after changing this. Picker does not use the Worker refresh token.",
+      choices: ["full", "picker"],
+    },
+    {
       type: "secret",
       key: "clientId",
       label: "Client id",
@@ -80,6 +89,23 @@ const tool: ToolPlugin = {
       optional: true,
     },
     {
+      type: "secret",
+      key: "pickerApiKey",
+      label: "Picker API key",
+      description:
+        "Optional. Name of a Worker secret that holds the browser API key for Google Picker. It starts with SHEETS_. Restrict the key by HTTP referrer. Picker needs it. Full access ignores it.",
+      prefix: SHEETS_PREFIX,
+      optional: true,
+    },
+    {
+      type: "string",
+      key: "projectNumber",
+      label: "Project number",
+      description: "Cloud project number for Google Picker. It is the number on the project, not the OAuth client id. Picker needs it. Full access ignores it.",
+      maxLength: 20,
+      optional: true,
+    },
+    {
       type: "choice",
       key: "write",
       label: "Write",
@@ -94,14 +120,24 @@ const tool: ToolPlugin = {
     const write = typeof values.write === "string" ? values.write : "";
     if (write !== "off" && write !== "on") return { error: "Choose Write off or on." };
     if (mode === "enable" && !write) return { error: "Choose Write off or on." };
-    return { values: { ...values, account, write } };
+    const access = values.access === "picker" ? "picker" : "full";
+    const projectNumber = typeof values.projectNumber === "string" ? values.projectNumber.trim() : "";
+    if (projectNumber && !/^\d{1,20}$/.test(projectNumber)) return { error: "Enter the Cloud project number." };
+    return { values: { ...values, account, write, access, projectNumber } };
   },
   parametersFor(values) {
     const write = sheetsWriteEnabled(values);
+    const picker = googleAccessMode(values) === "picker";
     return {
       ...baseParameters,
       properties: {
         ...baseParameters.properties,
+        spreadsheetId: picker
+          ? {
+              ...baseParameters.properties.spreadsheetId,
+              description: "Spreadsheet id from the chosen files. Required for every operation.",
+            }
+          : baseParameters.properties.spreadsheetId,
         operation: {
           ...baseParameters.properties.operation,
           enum: operationsForWrite(write),
@@ -146,6 +182,13 @@ export function readSheetsRefreshSecret(
   values: Record<string, ToolSettingValue> | undefined,
 ): OptionalSecret {
   return optionalSecret(env, values, "refreshToken");
+}
+
+export function readSheetsPickerKey(
+  env: unknown,
+  values: Record<string, ToolSettingValue> | undefined,
+): OptionalSecret {
+  return optionalSecret(env, values, "pickerApiKey");
 }
 
 function resolveSheetsSecrets(

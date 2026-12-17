@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectionRequired } from "../../tools/connection.ts";
+import { connectionRequired, pickerRequired } from "../../tools/connection.ts";
 import { MAX_TOOL_RUN_PAYLOAD } from "../activities/tool-runs-db.ts";
 import {
   buildCacheKey,
@@ -71,6 +71,7 @@ test("failures and oversized responses are not stored", async () => {
   const opened = await openToolCache(env, { toolKey: "lookup_notes", userId: "user-1", input: {} });
   await opened.store(JSON.stringify({ error: "The tool call failed." }));
   await opened.store(connectionRequired("lookup_notes", "Mail", "personal"));
+  await opened.store(pickerRequired("t0123456789abcdef0123", "Google Drive", "shared", "drive"));
   assert.equal(kv.store.size, 0);
   const large = await openToolCache(env, { toolKey: "lookup_notes", userId: "user-1", input: { page: 1 } });
   await large.store("x".repeat(MAX_TOOL_RUN_PAYLOAD + 1));

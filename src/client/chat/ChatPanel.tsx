@@ -45,7 +45,8 @@ import { DatabaseProposal, type DatabaseProposalMode } from "./DatabaseProposal"
 import { ConnectWidget } from "../../widgets/connect/ConnectWidget";
 import { readConnectModel } from "../../widgets/connect/model";
 import { CONNECT_WIDGET } from "../../widgets/connect/widget";
-import { readConnectionRequired } from "../../tools/connection";
+import { readConnectionRequired, readPickerRequired } from "../../tools/connection";
+import { chooseGoogleFiles } from "../tools/choose-google-files";
 import { safeBrowserUrl } from "../../tools/mcp/oauth";
 import { readDatabaseProposal } from "../../widgets/database/proposal";
 import { isJsonObjectText, readWidgetReply, replyPlainText } from "../../widgets/registry";
@@ -1656,6 +1657,38 @@ function ConnectionAsk({ result }: { result: string }) {
   );
 }
 
+function PickerAsk({ result }: { result: string }) {
+  const needed = readPickerRequired(result);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  if (!needed) return null;
+  async function choose() {
+    if (!needed) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const saved = await chooseGoogleFiles(needed.toolKey, needed.view);
+      setNote(saved ? "Chosen. Send the message again." : null);
+    } catch (err) {
+      setNote(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Stack gap={4} mt={4}>
+      <Button size="xs" loading={busy} onClick={() => void choose()} w="fit-content">
+        Choose files
+      </Button>
+      {note ? (
+        <Text size="xs" c={note.startsWith("Chosen") ? "dimmed" : "red"}>
+          {note}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
+
 function ChatSteps({ steps }: { steps: ChatStep[] }) {
   const [opened, setOpened] = useState<Record<number, boolean>>({});
   if (steps.length === 0) return null;
@@ -1700,6 +1733,7 @@ function ChatSteps({ steps }: { steps: ChatStep[] }) {
                 {step.result}
               </Code>
               <ConnectionAsk result={step.result} />
+              <PickerAsk result={step.result} />
             </Collapse>
           </Paper>
         );

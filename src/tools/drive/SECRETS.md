@@ -17,7 +17,7 @@ The values stay on the Worker. They stay out of git, Settings, and the model. Th
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) and pick a project. A different project from sign-in keeps the sign-in consent screen on identity scopes.
 2. Open **APIs & Services** → **Library**.
-3. Enable **Google Drive API**.
+3. Enable **Google Drive API**. For Picker, also enable **Google Picker API** and create a browser API key restricted by HTTP referrer. The steps are in [../GOOGLE-OAUTH.md](../GOOGLE-OAUTH.md).
 
 ## 2. Create the OAuth client for Connect
 
@@ -57,7 +57,7 @@ npx wrangler secret put DRIVE_CLIENT_ID
 npx wrangler secret put DRIVE_CLIENT_SECRET
 ```
 
-Open the tool and choose Connect. The scope is `https://www.googleapis.com/auth/drive`. Shared is connected by someone who can edit Tools. Personal is connected by each person, from the tool, from an app that has it checked, or from an agent chat.
+Open the tool and choose Connect. Full access uses `https://www.googleapis.com/auth/drive`. Picker uses `https://www.googleapis.com/auth/drive.file`. Shared is connected by someone who can edit Tools. Personal is connected by each person, from the tool, from an app that has it checked, or from an agent chat. Picker then uses Choose files. Name `DRIVE_PICKER_API_KEY` and the Cloud project number in Settings before that. Picker does not use the Worker refresh token below.
 
 ## 4. Optional Worker refresh token
 

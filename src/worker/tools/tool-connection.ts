@@ -11,7 +11,9 @@ import {
   SHARED_SUBJECT,
   toolUsesConnection,
   type AccountMode,
+  type PickerView,
 } from "../../tools/connection.ts";
+import { googleAccessMode, type PickerRecord } from "../../tools/google-access.ts";
 import { readDocsRefreshSecret } from "../../tools/docs/tool.ts";
 import { readDriveRefreshSecret } from "../../tools/drive/tool.ts";
 import { readSheetsRefreshSecret } from "../../tools/sheets/tool.ts";
@@ -24,7 +26,7 @@ import { beginGmailOauth, gmailConnected, gmailMode } from "./gmail-oauth.ts";
 import { beginFileOauth } from "./google-tool-oauth.ts";
 import { beginMcpOauth } from "./mcp-client-oauth.ts";
 import { bumpToolCacheGeneration } from "./tool-cache.ts";
-import { deleteStoredGrant, readStoredGrant } from "./tool-oauth-store.ts";
+import { deleteStoredGrant, listPickerItems, readStoredGrant } from "./tool-oauth-store.ts";
 import { mayConnectSharedAccount } from "./shared-connection-access.ts";
 
 export type ConnectionConnectedBy = {
@@ -40,6 +42,10 @@ export type ConnectionStatus = {
   connectedBy: ConnectionConnectedBy | null;
   name: string;
   toolKey: string;
+  accessMode?: "full" | "picker";
+  pickerView?: PickerView;
+  pickerReady?: boolean;
+  pickerItems?: PickerRecord[];
 };
 
 const FILE_PLUGINS = new Set(["drive", "sheets", "docs"]);
@@ -55,7 +61,12 @@ export async function readConnection(
 ): Promise<ConnectionStatus | { error: string; status: number }> {
   const opened = await openConnection(env, user, toolKey, appId, agentId, false);
   if ("error" in opened) return opened;
-  return opened.status;
+  if (!FILE_PLUGINS.has(opened.instance.pluginKey)) return opened.status;
+  const accessMode = googleAccessMode(opened.values);
+  const view = opened.instance.pluginKey as PickerView;
+  const pickerItems = accessMode === "picker" ? await listPickerItems(env, opened.instance.key, opened.subject) : [];
+  const pickerReady = accessMode === "picker" ? opened.status.connected && pickerItems.length > 0 : opened.status.connected || opened.status.usingSecret;
+  return { ...opened.status, accessMode, pickerView: view, pickerReady, pickerItems };
 }
 
 export async function startConnection(
@@ -184,6 +195,7 @@ async function connectedAccount(
   if (FILE_PLUGINS.has(instance.pluginKey)) {
     const row = await readStoredGrant(env, instance.key, subject);
     const connected = Boolean(row && row.provider === instance.pluginKey && row.refresh_token);
+    if (googleAccessMode(values) === "picker") return { connected, usingSecret: false };
     if (connected || mode !== "shared") return { connected, usingSecret: false };
     const secret =
       instance.pluginKey === "drive"
@@ -231,4 +243,15 @@ async function mayUse(env: Env, user: Caller, toolKey: string, appId: string, ag
 
 export function sharedSubject(): string {
   return SHARED_SUBJECT;
+}
+
+export async function openedConnection(
+  env: Env,
+  user: Caller,
+  toolKey: string,
+  appId: string,
+  agentId: string,
+  starting: boolean,
+) {
+  return openConnection(env, user, toolKey, appId, agentId, starting);
 }

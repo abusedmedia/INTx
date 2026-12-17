@@ -1,4 +1,4 @@
-import { readConnectionRequired } from "../../tools/connection.ts";
+import { readConnectionRequired, readPickerRequired } from "../../tools/connection.ts";
 
 export const CACHE_TTL_MIN = 60;
 /** Workers KV allows 25 MiB per value; Activities still clips runs at 100k. */
@@ -63,7 +63,7 @@ export function buildCacheKey(toolKey: string, userId: string, digest: string, g
 
 export function cacheableOutput(output: string): boolean {
   if (output.length > MAX_TOOL_CACHE_PAYLOAD) return false;
-  if (readConnectionRequired(output)) return false;
+  if (readConnectionRequired(output) || readPickerRequired(output)) return false;
   const trimmed = output.trim();
   if (!trimmed.startsWith("{")) return true;
   try {

@@ -11,6 +11,7 @@ import { BROWSER_PLUGIN_KEY, BROWSER_RUN_REQUIRED, browserRunEnabled } from "../
 import { ARTIFACTS_PLUGIN_KEY, ARTIFACTS_REQUIRED, artifactsEnabled } from "../../tools/artifacts/binding.ts";
 import { lockRepoName } from "../../tools/artifacts/paths.ts";
 import { deleteArtifactsRepos, ensureArtifactsRepo, readArtifactsSettings } from "../../tools/artifacts/provision.ts";
+import { describeFileTool } from "../../tools/google-access.ts";
 import { getToolPlugin, listToolPlugins } from "../../tools/index.ts";
 import {
   defaultSettingValues,
@@ -49,7 +50,7 @@ export function instanceAsPlugin(template: ToolPlugin, row: ToolInstanceRecord, 
   return {
     key: row.key,
     name: row.name,
-    description: row.description.trim() || template.description,
+    description: describeFileTool(template.key, row.description.trim() || template.description, values),
     parameters: template.parametersFor ? template.parametersFor(values) : template.parameters,
     code: template.code,
     run(args, env, _settings, context?: ToolCallContext) {

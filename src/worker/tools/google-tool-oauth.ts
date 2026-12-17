@@ -4,6 +4,7 @@ import { getSessionUser, type AppEnv } from "../auth/auth.ts";
 import { decryptSecret, encryptSecret, randomToken } from "../auth/crypto.ts";
 import { deploymentOrigin } from "../mcp/mcp-oauth.ts";
 import { accountMode, grantSubject, SHARED_SUBJECT, type AccountMode } from "../../tools/connection.ts";
+import { googleAccessMode, grantedScopeFor } from "../../tools/google-access.ts";
 import { docsScopes, docsWriteEnabled } from "../../tools/docs/api.ts";
 import { resolveDocsClient } from "../../tools/docs/tool.ts";
 import { driveScopes } from "../../tools/drive/api.ts";
@@ -45,6 +46,7 @@ export async function beginGoogleOauth(
     provider: GoogleProvider;
     mode: AccountMode;
     callbackPath: string;
+    incremental?: boolean;
   },
 ): Promise<{ url: string } | { error: string }> {
   if (!env.SESSION_SECRET) return { error: "Set SESSION_SECRET on the Worker." };
@@ -82,7 +84,7 @@ export async function beginGoogleOauth(
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("access_type", "offline");
   url.searchParams.set("prompt", "consent");
-  url.searchParams.set("include_granted_scopes", "true");
+  if (input.incremental !== false) url.searchParams.set("include_granted_scopes", "true");
   return { url: url.href };
 }
 
@@ -101,7 +103,8 @@ export async function beginFileOauth(
   const client = fileClient(pluginKey, env, values);
   if ("error" in client) return client;
   const write = pluginKey === "sheets" ? sheetsWriteEnabled(values) : pluginKey === "docs" ? docsWriteEnabled(values) : false;
-  const scope = pluginKey === "drive" ? driveScopes() : pluginKey === "sheets" ? sheetsScopes(write) : docsScopes(write);
+  const access = googleAccessMode(values);
+  const scope = pluginKey === "drive" ? driveScopes(access) : pluginKey === "sheets" ? sheetsScopes(write, access) : docsScopes(write, access);
   return beginGoogleOauth(env, {
     userId,
     toolKey,
@@ -113,6 +116,7 @@ export async function beginFileOauth(
     provider: pluginKey,
     mode: accountMode(values, "shared"),
     callbackPath: GOOGLE_CALLBACK_PATH,
+    incremental: access !== "picker",
   });
 }
 
@@ -158,6 +162,8 @@ export async function finishGoogleOauth(c: Context<AppEnv>, allowed: ReadonlySet
     verifier,
   });
   if ("error" in token) return back("failed", token.error);
+  const granted = grantedScopeFor(row.scope, token.scope);
+  if ("error" in granted) return back("failed", granted.error);
   if (!c.env.SESSION_SECRET) return back("failed", "Set SESSION_SECRET on the Worker.");
   await writeStoredGrant(c.env, row.tool_key, row.subject, {
     provider: row.provider,
@@ -169,7 +175,7 @@ export async function finishGoogleOauth(c: Context<AppEnv>, allowed: ReadonlySet
     refresh_token: await encryptSecret(c.env.SESSION_SECRET, token.refreshToken),
     access_token: "",
     access_expires_at: "",
-    scope: row.scope,
+    scope: granted.scope,
     connected_by_user_id: row.user_id,
   });
   await bumpToolCacheGeneration(c.env, row.tool_key);
@@ -189,7 +195,7 @@ function fileClient(
 async function exchangeCode(
   endpoint: string,
   input: { clientId: string; clientSecret: string; code: string; redirectUri: string; verifier: string },
-): Promise<{ refreshToken: string } | { error: string }> {
+): Promise<{ refreshToken: string; scope: string } | { error: string }> {
   let response: Response;
   try {
     response = await fetch(endpoint, {
@@ -219,7 +225,7 @@ async function exchangeCode(
   }
   const refresh = typeof json.refresh_token === "string" ? json.refresh_token : "";
   if (!response.ok || !refresh) return { error: "Google did not return a refresh token. Connect again." };
-  return { refreshToken: refresh };
+  return { refreshToken: refresh, scope: typeof json.scope === "string" ? json.scope : "" };
 }
 
 function oauthReturn(stored: string, toolKey: string, result: "ok" | "denied" | "failed" | "state" | "editing", detail?: string): string {
