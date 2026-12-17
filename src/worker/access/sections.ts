@@ -6,7 +6,7 @@ export const MAIN_SECTIONS = ["agents", "apps", "workflows", "tools", "models", 
 
 export type MainSection = (typeof MAIN_SECTIONS)[number];
 
-export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["apps", "agents"];
+export const DEFAULT_GROUP_SECTIONS: MainSection[] = ["agents"];
 
 /** Apps, Agents, Tools, Workflows, and Models expose an Editing checkbox. Activities never edits. Settings pages edit per group. */
 export const SECTIONS_WITH_EDITING_OPTION = ["apps", "agents", "tools", "workflows", "models"] as const;

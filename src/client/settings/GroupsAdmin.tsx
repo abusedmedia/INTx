@@ -22,7 +22,6 @@ import { normalizeGroupSettingsEditing, type GrantableSettingsPageId } from "../
 import type { AppSection } from "../sections";
 
 const GROUP_SECTIONS: { id: AppSection; label: string }[] = [
-  { id: "apps", label: "Apps" },
   { id: "agents", label: "Agents" },
   { id: "workflows", label: "Workflows" },
   { id: "tools", label: "Tools" },
@@ -159,8 +158,8 @@ export function GroupEditor({
 }) {
   const [detail, setDetail] = useState<GroupDetail | null>(null);
   const [name, setName] = useState("");
-  const [sections, setSections] = useState<AppSection[]>(["apps", "agents"]);
-  const [editing, setEditing] = useState<AppSection[]>(["apps", "agents"]);
+  const [sections, setSections] = useState<AppSection[]>(["agents"]);
+  const [editing, setEditing] = useState<AppSection[]>(["agents"]);
   const [settingsPages, setSettingsPages] = useState<GrantableSettingsPageId[]>([]);
   const [settingsPageEditing, setSettingsPageEditing] = useState<GrantableSettingsPageId[]>([]);
   const [toolKeys, setToolKeys] = useState<string[]>([]);
@@ -179,9 +178,9 @@ export function GroupEditor({
       .then((body) => {
         setDetail(body);
         setName(body.group.name);
-        const nextSections = body.sections ?? ["apps", "agents"];
+        const nextSections = (body.sections ?? ["agents"]).filter((id) => id !== "apps");
         setSections(nextSections);
-        setEditing(normalizeGroupEditing(nextSections, body.editing ?? body.sections ?? ["apps", "agents"]));
+        setEditing(normalizeGroupEditing(nextSections, body.editing ?? body.sections ?? ["agents"]));
         const nextSettingsPages = body.settingsPages ?? [];
         setSettingsPages(nextSettingsPages);
         setSettingsPageEditing(
@@ -228,7 +227,7 @@ export function GroupEditor({
       });
       setDetail(body);
       setName(body.group.name);
-      const nextSections = body.sections ?? sections;
+      const nextSections = (body.sections ?? sections).filter((id) => id !== "apps");
       setSections(nextSections);
       setEditing(normalizeGroupEditing(nextSections, body.editing ?? editing));
       const nextSettingsPages = body.settingsPages ?? settingsPages;
@@ -274,7 +273,7 @@ export function GroupEditor({
         <Stack gap="xs">
           <Text fw={600}>Sections</Text>
           <Text size="sm" c="dimmed">
-            People in this group can open a checked section. Editing on Apps, Agents, Tools,
+            People in this group can open a checked section. Editing on Agents, Tools,
             Workflows, and Models lets them change an item there. Activities is view only. Settings
             stays open to every signed-in person; Profile is always there. Choose which other
             settings pages this group may open or edit below.
@@ -409,30 +408,6 @@ export function GroupEditor({
               }}
             />
           ))}
-        </Stack>
-        <Stack gap="xs">
-          <Text fw={600}>Apps</Text>
-          <Text size="sm" c="dimmed">
-            Members can open a checked app and call the tools and agents checked on that app, even when
-            those items are not granted here. The owner can still open it, and editing stays with that
-            owner.
-          </Text>
-          {(detail.apps ?? []).length === 0 ? (
-            <Text size="sm" c="dimmed">
-              No apps yet.
-            </Text>
-          ) : (
-            <OwnerGroupedChecks
-              items={detail.apps ?? []}
-              selectedIds={appIds}
-              onToggle={(id, checked) => {
-                setAppIds((current) =>
-                  checked ? [...current, id] : current.filter((appId) => appId !== id),
-                );
-                setSaved(false);
-              }}
-            />
-          )}
         </Stack>
         <Stack gap="xs">
           <Text fw={600}>Widgets</Text>

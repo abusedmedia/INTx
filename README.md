@@ -2,7 +2,7 @@
 
 Open-source platform for agents. Cloudflare runs it. Google signs people in. Each deployment uses its own Cloudflare account and Google OAuth client.
 
-A person signs in with Google when **Settings → Users** already lists their email. Groups decide which sections, agents, apps, and widgets they can use. An agent is chat plus tools, workflows, other agents, triggers, and a private SQLite database. When the `ARTIFACTS` binding is present, the agent also has a private file repository. Sharing is Shared (one chat, one database, and one file repository) or Personal (one of each per person; a personal file repository starts empty). The owner keeps settings; members open the chat.
+A person signs in with Google when **Settings → Users** already lists their email. Groups decide which sections, agents, and widgets they can use. An agent is chat plus tools, workflows, other agents, triggers, and a private SQLite database. When the `ARTIFACTS` binding is present, the agent also has a private file repository. Sharing is Shared (one chat, one database, and one file repository) or Personal (one of each per person; a personal file repository starts empty). The owner keeps settings; members open the chat.
 
 Agents, apps, and workflows can be **archived** in Settings to hide them from that section’s sidebar until someone turns on **Show archived**. Archiving an agent or workflow that has triggers on asks for confirmation and turns Schedule, API, Webhook, and MCP off.
 
@@ -52,7 +52,7 @@ Secret name prefixes: `TOOL_`, `HTTP_`, `POSTGRES_`, `MCP_`, `DROPBOX_`, `DRIVE_
 | INTx | Groups, allowlist, agents, apps, tools, workflows. |
 | Cloudflare | Worker, Durable Objects, D1, Workflows, Workers AI. |
 
-Groups record section access (Apps, Agents, Workflows, Tools, Models, Activities) and Editing per section, plus which **Settings** pages (Users, Groups, Agents, Cost) members may open or edit, agent/app/widget grants, and optional **App Builder exposed in MCP**. A new group gets Agents and Apps with Editing on. Activities has no Editing. **Settings** is open to every signed-in person; **Profile** is always the first page there. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section and every settings page. Someone in no group still opens Settings → Profile and the home welcome only.
+Groups record section access (Agents, Workflows, Tools, Models, Activities) and Editing per section. The group page does not list Apps. It also records which **Settings** pages (Users, Groups, Agents, Cost) members may open or edit, agent and widget grants, and optional **App Builder exposed in MCP**. A new group gets Agents with Editing on. Saving a group leaves Apps closed. Activities has no Editing. **Settings** is open to every signed-in person; **Profile** is always the first page there. Text widgets are always on; App and Tasks are opt-in for new groups. Admins in `ADMIN_EMAILS` open and edit every section and every settings page. Someone in no group still opens Settings → Profile and the home welcome only.
 
 A person who can open an app can run its checked tools, agent turns, and database calls without those items granted on the group. Group-recorded tools limit which enabled tools a member can pick on agents, apps, and workflows (union across their groups; admins see every enabled tool). Runs and app calls do not re-check that list.
 
