@@ -44,6 +44,11 @@ test("agent builder MCP names are fixed and reserved in the catalog", () => {
     "agent_read",
     "agent_save",
     "agent_calls",
+    "agent_agents",
+    "agent_workflows",
+    "agent_triggers",
+    "agent_files",
+    "agent_schema",
     "agent_interface_read",
     "agent_interface_save",
   ]);
@@ -75,9 +80,12 @@ test("the agents guide names list, create, edit, and calls", () => {
   assert.match(guide, /agent_read/);
   assert.match(guide, /agent_save/);
   assert.match(guide, /agent_calls/);
+  assert.match(guide, /agent_files/);
+  assert.match(guide, /agent_schema/);
+  assert.match(guide, /agent_triggers/);
   assert.match(guide, /Do not call a model/);
   assert.match(guide, /Editing on Agents/);
-  assert.match(guide, /do not create or change tables/);
+  assert.match(guide, /does not write rows/);
   assert.match(guide, /does not run it/);
 });
 

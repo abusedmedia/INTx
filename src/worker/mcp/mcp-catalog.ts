@@ -4,7 +4,9 @@ import { toolMcpClosed } from "../../tools/select.ts";
 import type { ToolParameters } from "../../tools/types.ts";
 import { AGENT_BUILDER_MCP_NAMES } from "../agents/agent-builder-names.ts";
 import { APP_BUILDER_MCP_NAMES } from "../apps/app-builder-names.ts";
+import { TOOL_BUILDER_MCP_NAMES } from "../tools/tool-builder-names.ts";
 import { WORKFLOW_BUILDER_MCP_NAMES } from "../workflows/workflow-builder-names.ts";
+import { PLATFORM_BUILDER_MCP_NAMES } from "./platform-builder-names.ts";
 import { DEFAULT_FUNCTION_PARAMETERS, type FunctionParameters } from "../triggers/triggers.ts";
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
@@ -58,6 +60,8 @@ export function buildMcpCatalog(
     ...APP_BUILDER_MCP_NAMES,
     ...WORKFLOW_BUILDER_MCP_NAMES,
     ...AGENT_BUILDER_MCP_NAMES,
+    ...TOOL_BUILDER_MCP_NAMES,
+    ...PLATFORM_BUILDER_MCP_NAMES,
   ]);
   const views: McpToolView[] = [];
   const listed = tools

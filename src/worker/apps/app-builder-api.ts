@@ -1,4 +1,5 @@
 import { fieldsFromSchema, readResponseModel, schemaText } from "../../response-model.ts";
+import { sectionAccessError } from "../access/builder-access.ts";
 import { pickableToolKeySet } from "../access/groups.ts";
 import { toolPickerKeysForUser } from "../access/groups-db.ts";
 import { isToolEnabled, toolPickerClosed } from "../../tools/select.ts";
@@ -421,6 +422,8 @@ export async function readAgentInterface(
     }
   | { error: string }
 > {
+  const closed = await sectionAccessError(env, ownerId, "agents", "read");
+  if (closed) return { error: closed };
   const agent = await getAgentForOwner(env, ownerId, agentId);
   if (!agent) return { error: "Agent not found." };
   const app = await readAppByAgentId(env, agentId);
@@ -444,6 +447,8 @@ export async function saveAgentInterface(
   ownerId: string,
   input: { agentId: string; name?: string; source?: string; inputFields?: unknown },
 ): Promise<{ agentId: string; appId: string; name: string } | { error: string }> {
+  const closed = await sectionAccessError(env, ownerId, "agents", "write");
+  if (closed) return { error: closed };
   const agent = await getAgentForOwner(env, ownerId, input.agentId);
   if (!agent) return { error: "Agent not found." };
   const existing = await readAppByAgentId(env, input.agentId);

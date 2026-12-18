@@ -5,7 +5,12 @@ import {
   listOwnedAgents,
   readOwnedAgentForBuilder,
   saveOwnedAgent,
+  saveOwnedAgentAgents,
   saveOwnedAgentCalls,
+  saveOwnedAgentFiles,
+  saveOwnedAgentSchema,
+  saveOwnedAgentTriggers,
+  saveOwnedAgentWorkflows,
 } from "../agents/agent-builder-api.ts";
 import { readAgentInterface, saveAgentInterface } from "../apps/app-builder-api.ts";
 import { AGENT_BUILDER_MCP_NAMES, agentsGuideText } from "../agents/agent-builder-names.ts";
@@ -46,7 +51,7 @@ const TOOLS: ToolDef[] = [
     name: "agent_read",
     title: "Read agent",
     description:
-      "Reads one owned agent: name, instructions, model, sharing, tools, database calls, and tables.",
+      "Reads one owned agent: name, instructions, model, sharing, tools, calls, tables, files, triggers, checklists, and connections.",
     parameters: {
       type: "object",
       properties: {
@@ -80,6 +85,60 @@ const TOOLS: ToolDef[] = [
     schema: agentCallsSchema(),
     async run(env, userId, args) {
       return saveOwnedAgentCalls(env, userId, args);
+    },
+  },
+  {
+    name: "agent_agents",
+    title: "Save agent checklist",
+    description:
+      "Replaces the Agents checklist on an agent this account owns. Send the full list. An empty list clears it.",
+    parameters: EMPTY,
+    schema: agentAgentsSchema(),
+    async run(env, userId, args) {
+      return saveOwnedAgentAgents(env, userId, args);
+    },
+  },
+  {
+    name: "agent_workflows",
+    title: "Save agent workflows",
+    description: "Replaces the workflows checked on an agent this account owns. Send the full id list.",
+    parameters: EMPTY,
+    schema: agentWorkflowsSchema(),
+    async run(env, userId, args) {
+      return saveOwnedAgentWorkflows(env, userId, args);
+    },
+  },
+  {
+    name: "agent_triggers",
+    title: "Agent triggers",
+    description:
+      "Reads or replaces Schedule, API, Webhook, and MCP on an agent this account owns. rotateApiToken returns a new token once.",
+    parameters: EMPTY,
+    schema: agentTriggersSchema(),
+    async run(env, userId, args) {
+      return saveOwnedAgentTriggers(env, userId, args);
+    },
+  },
+  {
+    name: "agent_files",
+    title: "Save agent file calls",
+    description:
+      "Replaces the file calls on an agent this account owns. Send the full list. An empty list removes them.",
+    parameters: EMPTY,
+    schema: agentFilesSchema(),
+    async run(env, userId, args) {
+      return saveOwnedAgentFiles(env, userId, args);
+    },
+  },
+  {
+    name: "agent_schema",
+    title: "Change agent tables",
+    description:
+      "Runs one CREATE TABLE, CREATE INDEX, ALTER TABLE, DROP TABLE, or DROP INDEX on an agent this account owns.",
+    parameters: EMPTY,
+    schema: agentSchemaSchema(),
+    async run(env, userId, args) {
+      return saveOwnedAgentSchema(env, userId, args);
     },
   },
   {
@@ -184,6 +243,72 @@ function agentCallsSchema() {
         }),
       )
       .describe("Full call list. Replaces every database call on the agent. An empty list removes them."),
+  });
+}
+
+function agentAgentsSchema() {
+  return z.object({
+    agentId: z.string().describe("The agent id."),
+    agents: z
+      .array(
+        z.object({
+          id: z.string().describe("Agent id this account can open."),
+          plainLanguage: z.boolean().optional().describe("Allow a model turn. Defaults to true."),
+          calls: z.array(z.string()).describe("Enabled database call names. Empty when that agent has one unnamed call."),
+          fileCalls: z.array(z.string()).optional().describe("Enabled file call names."),
+        }),
+      )
+      .describe("Full checklist. An empty list clears it."),
+  });
+}
+
+function agentWorkflowsSchema() {
+  return z.object({
+    agentId: z.string().describe("The agent id."),
+    ids: z.array(z.string()).describe("Workflow ids this account owns. An empty list clears the checklist."),
+  });
+}
+
+function agentTriggersSchema() {
+  return z.object({
+    agentId: z.string().describe("The agent id."),
+    rotateApiToken: z.boolean().optional().describe("Return a new API token once. The API must already be on."),
+    scheduleEnabled: z.boolean().optional(),
+    scheduleCron: z.string().optional().describe("Five-field cron in UTC."),
+    scheduleInput: z.string().optional(),
+    apiEnabled: z.boolean().optional(),
+    apiResponseSchema: z.string().optional().describe("JSON Schema for the API reply, or empty."),
+    webhookEnabled: z.boolean().optional(),
+    webhookUrl: z.string().optional(),
+    mcpEnabled: z.boolean().optional(),
+  });
+}
+
+function agentFilesSchema() {
+  return z.object({
+    agentId: z.string().describe("The agent id."),
+    calls: z
+      .array(
+        z.object({
+          name: z.string().describe("Letters, numbers, and underscores."),
+          enabled: z.boolean(),
+          operation: z.string().describe("listTree, readFile, writeFile, or search."),
+          inputSchema: z.union([z.string(), z.record(z.string(), z.unknown())]),
+          outputSchema: z.union([z.string(), z.record(z.string(), z.unknown())]),
+          literals: z.record(z.string(), z.string()).describe("Fixed argument values."),
+          params: z.record(z.string(), z.string()).describe("Argument name to input field name."),
+        }),
+      )
+      .describe("Full file-call list. An empty list removes them."),
+  });
+}
+
+function agentSchemaSchema() {
+  return z.object({
+    agentId: z.string().describe("The agent id."),
+    statement: z
+      .string()
+      .describe("One CREATE TABLE, CREATE INDEX, ALTER TABLE, DROP TABLE, or DROP INDEX. No placeholders."),
   });
 }
 

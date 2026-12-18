@@ -153,7 +153,7 @@ The owner can open the agent, and so can a member of a group that includes it. T
 - A group grants agents, records tools, and grants widgets. Text cannot be turned off. It records which of Agents, Workflows, Tools, Models, and Activities members can open, and Editing for each. The group page does not list Apps. Activities has no Editing. Settings is open to every signed-in person. Profile is always there. A group also records which other settings pages (Users, Groups, Agents, Cost) may open or edit. Promote stays admin-only.
 - Union of groups for open and edit. A person in no group opens no main section except Settings (Profile only). A new group includes Agents, with Editing on. An existing group keeps its sections and keeps Editing on for the sections it already opens. Saving a group leaves Apps closed.
 - An admin in `ADMIN_EMAILS` can open and edit every section and every settings page. A direct request for a closed section or settings page is refused. While Editing is closed, New stays hidden and a direct edit is refused. On an agent, editing still stays with the owner. Membership is one or more groups per person.
-- App Builder exposed in MCP starts off. When on, that group's people see App Builder tools on the external MCP server (apps, workflows they own, agents they own and those agents' database calls). An admin always has those tools.
+- App Builder exposed in MCP starts off. When on, that group's people see the App Builder catalog on the external MCP server. An admin always has those tools. Each call still follows that person's sections and Editing, or every section when they are a super admin. A closed section returns an error.
 
 ### Agent owner UI and chat
 
@@ -218,11 +218,13 @@ External clients connect to `/mcp`. INTx is the OAuth 2.1 authorization server. 
 
 - A tool is callable when it is enabled and its MCP trigger is on. INTx Agents is never exposed. An agent is callable when its MCP trigger is on and this person can open it. Both switches start off. The call checks that account again. A group's recorded tools are still not consulted.
 - Client lists a tool or agent under a lowercase name taken from the written name (title stays; id stays on the call).
-- App Builder (group switch on, or admin):
-  - Agents: `agents_guide`, `agents_list`, `agent_read`, `agent_save`, `agent_calls`, `agent_interface_read`, `agent_interface_save`. List/read need the Agents section; create/edit/save calls and the interface need Editing on Agents. Same name, instructions, model, sharing, tool, and database-call rules as the agent page. The interface save compiles the page and commits a version.
+- App Builder (group switch on, or admin) lists the full builder catalog. A closed section does not hide a tool. The call uses the signed-in person. An address in `ADMIN_EMAILS` can open and edit every section and every settings page. Anyone else gets the union of their groups. A refused call returns "This section is not open to you.", "Editing is not open for this section.", or "This settings page is not open to you."
+  - Agents: `agents_guide`, `agents_list`, `agent_read`, `agent_save`, `agent_calls`, `agent_agents`, `agent_workflows`, `agent_triggers`, `agent_files`, `agent_schema`, `agent_interface_read`, `agent_interface_save`. List and read need the Agents section. Create, edit, calls, checklists, triggers, file calls, schema, and the interface need Editing on Agents. Writes stay with the owner. `agent_read` includes triggers, file calls, both checklists, and connection status. Connecting stays in the browser. `agent_schema` is one CREATE, ALTER, or DROP for a table or index. Public id, Editing locked, and version history stay on the agent page.
   - Apps still listed for an existing page: `apps_guide`, `apps_list`, `app_read`, `app_save`. Prefer the agent interface tools. There is no `app_bind` and no `app_data`.
-  - Workflows: `workflows_guide`, `workflows_list`, `workflow_read`, `workflow_save`. List needs the Workflows section; create/edit need Editing on Workflows. Save uses the same step rules as the page.
-- App, workflow, and agent builder names stay reserved on the catalog. `@modelcontextprotocol/server` speaks streamable HTTP. `zod` describes each tool's arguments.
+  - Workflows: `workflows_guide`, `workflows_list`, `workflow_read`, `workflow_save`, `workflow_triggers`. List and read need the Workflows section. Create, edit, and triggers need Editing on Workflows. Save uses the same step rules as the page. Writes stay with the owner.
+  - Tools: `tools_guide`, `tools_list`, `tool_read`, `tool_save`, `tool_presets`, `tool_triggers`. List and read need Tools. Create, edit, presets, triggers, and delete need Editing on Tools. Secrets are names. A missing name comes back with a Wrangler instruction. The value is never returned. OAuth, Picker, Test, cache, and placement stay on the Tools page.
+  - Read only: `models_list` needs Models. `activities_list` needs Activities and takes one tab. `users_list`, `groups_list`, and `cost_read` need that settings page.
+- App, workflow, agent, tool, and platform builder names stay reserved on the catalog. `@modelcontextprotocol/server` speaks streamable HTTP. `zod` describes each tool's arguments.
 
 ### Sidebars and home
 

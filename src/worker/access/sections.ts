@@ -74,7 +74,10 @@ export function editSection(method: string, path: string): MainSection | null {
   if (method === "PATCH" && /^\/api\/agents\/[^/]+\/interface$/.test(path)) return "agents";
   if (method === "POST" && /^\/api\/agents\/[^/]+\/interface\/versions\/[^/]+\/restore$/.test(path)) return "agents";
   if (method === "DELETE" && /^\/api\/agents\/[^/]+$/.test(path)) return "agents";
-  if (method === "PUT" && /^\/api\/agents\/[^/]+\/(?:tools|agents|triggers|workflows)$/.test(path)) return "agents";
+  if (method === "PUT" && /^\/api\/agents\/[^/]+\/(?:tools|agents|triggers|workflows|database|files)$/.test(path)) {
+    return "agents";
+  }
+  if (method === "POST" && /^\/api\/agents\/[^/]+\/database-proposal$/.test(path)) return "agents";
   if (method === "POST" && /^\/api\/agents\/[^/]+\/api-token$/.test(path)) return "agents";
   if (method === "GET" && /^\/api\/agents\/[^/]+\/export$/.test(path)) return "agents";
 

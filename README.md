@@ -16,7 +16,7 @@ Agents, apps, and workflows can be **archived** in Settings to hide them from th
 | **Models** | Catalog of providers and models, and token prices. API keys stay Worker secrets. |
 | **Workflows** | Deterministic steps over tools, agent database calls, agent file calls, nested workflows, sleep, and for-each. No model turn. Test runs a job. Triggers are Schedule, API, Webhook, and MCP, each on its own tab. The step list edits the definition. MCP can save it too. |
 | **Activities** | Agent runs, app opens, tool calls, workflow jobs, and a Cost view (USD and tokens by model, tool, agent, app, workflow, group, and user). |
-| **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools for apps, workflows, and agents. |
+| **MCP** | External clients (Claude, ChatGPT, Cursor) at `/mcp` with OAuth 2.1 over the Google session. Call enabled tools and agents with MCP on. Optional App Builder tools list and edit agents, workflows, and tools, and read models, activities, users, groups, and cost. A call follows that person's groups, or every section when they are a super admin, and returns an error when the section is closed. |
 | **Clients** | Web UI, Chrome side panel (`npm run build:extension`), Mac menu-bar companion (`npm run build:macos`). |
 
 Chat, schedule, API, function, app, and MCP calls start the **same turn** on one Durable Object per person and agent. Database calls and file calls do not start a turn. Runs live in D1; chat and private tables live on the object. File bytes live in the agent's Artifacts repository.

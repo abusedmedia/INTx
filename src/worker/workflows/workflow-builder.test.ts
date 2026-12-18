@@ -25,6 +25,7 @@ test("workflow builder MCP names are fixed", () => {
     "workflows_list",
     "workflow_read",
     "workflow_save",
+    "workflow_triggers",
   ]);
   assert.equal(isWorkflowBuilderMcpName("workflow_save"), true);
   assert.equal(isWorkflowBuilderMcpName("workflow_save_extra"), false);
@@ -61,6 +62,7 @@ test("the workflows guide names list, create, and edit", () => {
   assert.match(guide, /workflows_list/);
   assert.match(guide, /workflow_read/);
   assert.match(guide, /workflow_save/);
+  assert.match(guide, /workflow_triggers/);
   assert.match(guide, /does not call a model/);
   assert.match(guide, /Editing on Workflows/);
   assert.match(guide, /\{\{steps\.stepId\.path\}\}/);

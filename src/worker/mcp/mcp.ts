@@ -7,6 +7,8 @@ import { getSessionUser, type AppEnv } from "../auth/auth";
 import { callMcpTool, listMcpAgents, listMcpWorkflows } from "./mcp-call";
 import { registerAgentBuilderTools } from "./mcp-agent-builder";
 import { registerAppBuilderTools } from "./mcp-app-builder";
+import { registerPlatformBuilderTools } from "./mcp-platform-builder";
+import { registerToolBuilderTools } from "./mcp-tool-builder";
 import { registerWorkflowBuilderTools } from "./mcp-workflow-builder";
 import { buildMcpCatalog, zodParameters, type McpAgentRow, type McpToolView } from "./mcp-catalog";
 import { consentPage, continuePage, messagePage } from "./mcp-page";
@@ -179,6 +181,8 @@ async function serverFor(env: Env, userId: string) {
   await registerAppBuilderTools(server, env, userId);
   await registerWorkflowBuilderTools(server, env, userId);
   await registerAgentBuilderTools(server, env, userId);
+  await registerToolBuilderTools(server, env, userId);
+  await registerPlatformBuilderTools(server, env, userId);
   const catalog = await loadCatalog(env, userId);
   for (const tool of catalog) addTool(server, env, userId, tool);
   return server;

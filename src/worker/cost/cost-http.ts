@@ -204,6 +204,27 @@ function where(filter: CostFilter): { sql: string; binds: unknown[] } {
   return { sql: parts.join(" AND "), binds };
 }
 
+const EMPTY_COST_FILTER: CostFilter = {
+  from: "",
+  to: "",
+  personId: "",
+  groupId: "",
+  tool: "",
+  model: "",
+  agent: "",
+  app: "",
+  workflow: "",
+};
+
+export async function readCostOverview(env: Env) {
+  const [budgets, alerts, summary] = await Promise.all([
+    listCostBudgets(env),
+    costAlertsOpen(env),
+    summarizeCost(env, EMPTY_COST_FILTER),
+  ]);
+  return { budgets, alerts, summary };
+}
+
 async function summarizeCost(env: Env, filter: CostFilter) {
   const clause = where(filter);
   const total = await env.DB.prepare(

@@ -5,6 +5,7 @@ import {
   listOwnedWorkflows,
   readOwnedWorkflowForBuilder,
   saveOwnedWorkflow,
+  saveOwnedWorkflowTriggers,
 } from "../workflows/workflow-builder-api.ts";
 import { WORKFLOW_BUILDER_MCP_NAMES, workflowsGuideText } from "../workflows/workflow-builder-names.ts";
 import type { FunctionParameters } from "../triggers/triggers.ts";
@@ -15,7 +16,7 @@ type ToolDef = {
   title: string;
   description: string;
   parameters: FunctionParameters;
-  schema?: ReturnType<typeof workflowSaveSchema>;
+  schema?: ReturnType<typeof workflowSaveSchema> | ReturnType<typeof workflowTriggersSchema>;
   run: (env: Env, userId: string, args: Record<string, unknown>) => Promise<unknown>;
 };
 
@@ -68,6 +69,17 @@ const TOOLS: ToolDef[] = [
       return saveOwnedWorkflow(env, userId, args);
     },
   },
+  {
+    name: "workflow_triggers",
+    title: "Workflow triggers",
+    description:
+      "Reads or replaces Schedule, API, Webhook, and MCP on a workflow this account owns. rotateApiToken returns a new token once.",
+    parameters: EMPTY,
+    schema: workflowTriggersSchema(),
+    async run(env, userId, args) {
+      return saveOwnedWorkflowTriggers(env, userId, args);
+    },
+  },
 ];
 
 function workflowSaveSchema() {
@@ -88,6 +100,20 @@ function workflowSaveSchema() {
       .optional()
       .describe("Template object, JSON text, or an empty string to return the last step."),
     enabled: z.boolean().optional().describe("Whether the workflow can run."),
+  });
+}
+
+function workflowTriggersSchema() {
+  return z.object({
+    workflowId: z.string().describe("The workflow id."),
+    rotateApiToken: z.boolean().optional().describe("Return a new API token once. The API must already be on."),
+    scheduleEnabled: z.boolean().optional(),
+    scheduleCron: z.string().optional().describe("Five-field cron in UTC."),
+    scheduleInput: z.string().optional().describe("JSON object as text, or empty."),
+    apiEnabled: z.boolean().optional(),
+    webhookEnabled: z.boolean().optional(),
+    webhookUrl: z.string().optional(),
+    mcpEnabled: z.boolean().optional(),
   });
 }
 

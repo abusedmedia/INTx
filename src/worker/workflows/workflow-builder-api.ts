@@ -1,6 +1,4 @@
-import { isAdminEmail } from "../auth/admins.ts";
-import { editingForUser, sectionsForUser } from "../access/groups-db.ts";
-import { readUser } from "../access/users-db.ts";
+import { sectionAccessError } from "../access/builder-access.ts";
 import { listCallableToolsForUser } from "../tools/tools.ts";
 import { listWorkflowDatabaseCalls, listWorkflowFileCalls, workflowPickerToolKeys, workflowStepsError } from "./database-steps.ts";
 import { workflowSavePlan } from "./workflow-builder-plan.ts";
@@ -12,6 +10,15 @@ import {
   updateWorkflow,
   type WorkflowRecord,
 } from "./store.ts";
+import {
+  isWorkflowTriggerInput,
+  readWorkflowTriggerRow,
+  rotateWorkflowApiToken,
+  workflowTriggerError,
+  workflowTriggerSettings,
+  writeWorkflowTriggers,
+  type WorkflowTriggerInput,
+} from "./triggers.ts";
 
 export async function listOwnedWorkflows(
   env: Env,
@@ -136,25 +143,56 @@ async function stepsError(
 }
 
 async function workflowsOpenError(env: Env, userId: string): Promise<string | null> {
-  const account = await accountAdmin(env, userId);
-  if ("error" in account) return account.error;
-  const sections = await sectionsForUser(env, userId, account.admin);
-  if (!sections.includes("workflows")) return "This section is not open to you.";
-  return null;
+  return sectionAccessError(env, userId, "workflows", "read");
 }
 
 async function workflowsEditError(env: Env, userId: string): Promise<string | null> {
-  const account = await accountAdmin(env, userId);
-  if ("error" in account) return account.error;
-  const editing = await editingForUser(env, userId, account.admin);
-  if (!editing.includes("workflows")) return "Editing is not open for this section.";
-  return null;
+  return sectionAccessError(env, userId, "workflows", "write");
 }
 
-async function accountAdmin(env: Env, userId: string): Promise<{ admin: boolean } | { error: string }> {
-  const user = await readUser(env, userId);
-  if (!user) return { error: "Sign in with Google." };
-  return { admin: isAdminEmail(env.ADMIN_EMAILS, user.email) };
+const WORKFLOW_TRIGGER_KEYS = [
+  "scheduleEnabled",
+  "scheduleCron",
+  "scheduleInput",
+  "apiEnabled",
+  "webhookEnabled",
+  "webhookUrl",
+  "mcpEnabled",
+] as const;
+
+export async function saveOwnedWorkflowTriggers(
+  env: Env,
+  userId: string,
+  args: Record<string, unknown>,
+): Promise<
+  | { triggers: ReturnType<typeof workflowTriggerSettings>; apiToken?: string }
+  | { error: string }
+> {
+  const writing = WORKFLOW_TRIGGER_KEYS.some((key) => key in args) || args.rotateApiToken === true;
+  const closed = writing ? await workflowsEditError(env, userId) : await workflowsOpenError(env, userId);
+  if (closed) return { error: closed };
+  if (typeof args.workflowId !== "string" || !args.workflowId.trim()) return { error: "Name the workflow." };
+  const workflow = await readOwnedWorkflow(env, userId, args.workflowId.trim());
+  if (!workflow) return { error: "Workflow not found." };
+  if (!writing) return { triggers: workflowTriggerSettings(await readWorkflowTriggerRow(env, workflow.id)) };
+  let saved: { triggers: ReturnType<typeof workflowTriggerSettings>; apiToken?: string } = {
+    triggers: workflowTriggerSettings(await readWorkflowTriggerRow(env, workflow.id)),
+  };
+  if (WORKFLOW_TRIGGER_KEYS.some((key) => key in args)) {
+    if (!isWorkflowTriggerInput(args)) return { error: "Send the workflow trigger settings." };
+    const invalid = workflowTriggerError(args);
+    if (invalid) return { error: invalid };
+    saved = await writeWorkflowTriggers(env, workflow.id, args as WorkflowTriggerInput);
+  }
+  if (args.rotateApiToken === true) {
+    const rotated = await rotateWorkflowApiToken(env, workflow.id);
+    if ("error" in rotated) return rotated;
+    return {
+      triggers: { ...saved.triggers, apiTokenPrefix: rotated.apiTokenPrefix },
+      apiToken: rotated.apiToken,
+    };
+  }
+  return saved;
 }
 
 function workflowBuilderView(workflow: WorkflowRecord) {
