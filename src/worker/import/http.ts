@@ -3,6 +3,8 @@ import type { Hono } from "hono";
 import type { AppEnv } from "../auth/auth.ts";
 import { exportOwnedBundle } from "./export-bundle.ts";
 import { exportToolBundle } from "./export-tool-source.ts";
+import { parseModelCatalogDocument } from "../../llm-model-catalog.ts";
+import { importModelCatalog } from "../llm/model-catalog-import.ts";
 import { MAX_EXPORT_CHARS, parseExportDocument, type ItemKind } from "./format.ts";
 import { importBundle } from "./import-bundle.ts";
 
@@ -25,6 +27,12 @@ export function mountImportRoutes(app: Hono<AppEnv>): void {
     const body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
     const bundle = body && "bundle" in body ? body.bundle : parsed;
     const dryRun = Boolean(body && body.dryRun === true && "bundle" in body);
+    const catalogDoc = parseModelCatalogDocument(bundle);
+    if (!("error" in catalogDoc)) {
+      const result = await importModelCatalog(c.env, user, catalogDoc.models, { dryRun });
+      if ("error" in result) return c.json({ error: result.error }, 400);
+      return c.json(result, dryRun ? 200 : 201);
+    }
     const doc = parseExportDocument(bundle);
     if ("error" in doc) return c.json({ error: doc.error }, 400);
     const result = await importBundle(c.env, user, doc, { dryRun });

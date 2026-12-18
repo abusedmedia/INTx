@@ -25,7 +25,14 @@ export function exportFileName(name: string): string {
   return `${cleaned || "export"}-bundle.intx.json`;
 }
 
-export function openImported(kind: "app" | "agent" | "workflow" | "tool" | "provider", id: string): void {
+export function openImported(
+  kind: "app" | "agent" | "workflow" | "tool" | "provider" | "model-catalog",
+  id: string,
+): void {
+  if (kind === "model-catalog") {
+    window.location.assign("/models");
+    return;
+  }
   if (kind === "provider") {
     const next = `/models?p=${encodeURIComponent(id)}`;
     if (isExtensionContext()) {

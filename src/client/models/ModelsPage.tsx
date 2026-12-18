@@ -1,7 +1,12 @@
 import { Alert, Box, Button, Group, Modal, ScrollArea, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { useEffect, useMemo, useState } from "react";
-import { catalogForProvider, findCatalogModel, type CatalogModel } from "../../llm-model-catalog";
+import {
+  builtInCloudflareCatalogModel,
+  catalogForProvider,
+  findCatalogModel,
+  type CatalogModel,
+} from "../../llm-model-catalog";
 import {
   CUSTOM_MODEL_HINT,
   LLM_PROVIDERS,
@@ -109,7 +114,7 @@ export function ModelsPage({
         const customHit = body.llm.custom.find((item) => item.id === requested);
         const initial = requested && isLlmProviderId(requested) ? requested : customHit ? customHit.id : "cloudflare";
         setProviderId(initial);
-        setSelectedId(firstModelId(body.llm, initial));
+        setSelectedId(firstModelId(body.llm, initial, body.catalog));
       })
       .catch((err: unknown) => setError(messageOf(err)));
   }, []);
@@ -121,7 +126,8 @@ export function ModelsPage({
   const exampleModel = builtin?.exampleModel ?? "";
   const modelHint = builtin?.modelHint ?? CUSTOM_MODEL_HINT;
   const allowed = isLlmProviderId(providerId) ? (payload?.llm.allowed[providerId] ?? []) : (customRow?.models ?? []);
-  const suggestion = selectedId ? findCatalogModel(providerId, selectedId) : null;
+  const catalog = payload?.catalog ?? [];
+  const suggestion = selectedId ? findCatalogModel(catalog, providerId, selectedId) : null;
   const savedRow = selectedId ? allowed.find((model) => model.id === selectedId) ?? null : null;
 
   useEffect(() => {
@@ -134,10 +140,10 @@ export function ModelsPage({
   }, [customRow?.id, customRow?.name, customRow?.baseUrl, customRow?.secretName]);
 
   const rows = useMemo(() => {
-    const catalog = payload?.catalog.filter((model) => model.provider === providerId) ?? catalogForProvider(providerId);
+    const providerCatalog = catalogForProvider(payload?.catalog ?? [], providerId);
     const seen = new Set<string>();
     const list: { id: string; label: string }[] = [];
-    for (const model of catalog) {
+    for (const model of providerCatalog) {
       seen.add(model.id);
       list.push({ id: model.id, label: model.label });
     }
@@ -148,14 +154,14 @@ export function ModelsPage({
     const needle = query.trim().toLowerCase();
     if (!needle) return list;
     return list.filter((row) => row.label.toLowerCase().includes(needle) || row.id.toLowerCase().includes(needle));
-  }, [payload, providerId, allowed, query]);
+  }, [payload?.catalog, providerId, allowed, query]);
 
   function selectProvider(id: string, source: ModelsLlm | null = payload?.llm ?? null) {
     setProviderId(id);
     setQuery("");
     setSavedNote(null);
     setConfirmDelete(false);
-    setSelectedId(source ? firstModelId(source, id) : null);
+    setSelectedId(source ? firstModelId(source, id, payload?.catalog ?? []) : null);
     updateAppSearch("/models", (url) => {
       url.searchParams.set("p", id);
     });
@@ -183,7 +189,7 @@ export function ModelsPage({
     if (id === selectedId) return ratesFromDraft(id, draft);
     const existing = allowed.find((model) => model.id === id);
     if (existing) return existing;
-    const fromCatalog = findCatalogModel(providerId, id);
+    const fromCatalog = findCatalogModel(catalog, providerId, id);
     return {
       id,
       inputPerMillion: fromCatalog?.inputPerMillion ?? null,
@@ -500,8 +506,14 @@ export function ModelsPage({
   );
 }
 
-function firstModelId(llm: ModelsLlm, id: string): string | null {
-  if (isLlmProviderId(id)) return llm.allowed[id][0]?.id ?? catalogForProvider(id)[0]?.id ?? null;
+function firstModelId(llm: ModelsLlm, id: string, catalog: CatalogModel[]): string | null {
+  if (isLlmProviderId(id)) {
+    return (
+      llm.allowed[id][0]?.id ??
+      catalogForProvider(catalog, id)[0]?.id ??
+      (id === "cloudflare" ? builtInCloudflareCatalogModel(llm.cloudflareDefault)?.id ?? null : null)
+    );
+  }
   return llm.custom.find((item) => item.id === id)?.models[0]?.id ?? null;
 }
 

@@ -108,7 +108,7 @@ import {
 import { purgeToolCache, readCachePatch, writeToolCacheSettings } from "./tools/tool-cache.ts";
 import { runDueWorkflowSchedules } from "./workflows/execute";
 import { findOffer, isProviderId } from "../llm-providers";
-import { LLM_MODEL_CATALOG } from "../llm-model-catalog";
+import { readModelCatalog } from "./llm/model-catalog-db.ts";
 import {
   liveDictationEnabled,
   readAccent,
@@ -279,7 +279,8 @@ app.get("/api/models", async (c) => {
     readAppModel(c.env),
     readAgentModel(c.env),
   ]);
-  return c.json({ catalog: LLM_MODEL_CATALOG, llm, appModel, agentModel });
+  const catalog = await readModelCatalog(c.env);
+  return c.json({ catalog, llm, appModel, agentModel });
 });
 
 app.put("/api/models", async (c) => {
