@@ -34,7 +34,6 @@ import { AgentFiles } from "./AgentFiles";
 import { ImportModal } from "../transfer/ImportModal";
 import { AgentSettings, AgentTriggers, type AgentSettingsPatch } from "./AgentSettings";
 import { AgentInterface, type AgentInterfaceStage, type AgentInterfaceStatus } from "./AgentInterface";
-import { NewAgentModal } from "./NewAgentModal";
 
 type User = { email: string; name: string };
 type Agent = {
@@ -206,11 +205,11 @@ function useAgents() {
       .finally(() => setLoadingAgents(false));
   }, []);
 
-  async function onNewAgent(input: { name?: string; instructions?: string }, onCreated?: (agent: Agent) => void) {
+  async function onNewAgent(onCreated?: (agent: Agent) => void) {
     setError(null);
     const body = await api<{ agent: Agent }>("/api/agents", {
       method: "POST",
-      body: JSON.stringify(input),
+      body: "{}",
     });
     setAgents((prev) => [...prev, body.agent]);
     onCreated?.(body.agent);
@@ -659,8 +658,8 @@ export function AgentsPage({
   const [loadingChat, setLoadingChat] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [asideOpen, setAsideOpen] = useState(true);
-  const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const creating = useRef(false);
   const selectedIdRef = useRef(selectedId);
   const resumeOnOpen = useRef(true);
   const runningRef = useRef(runningByAgent);
@@ -833,15 +832,17 @@ export function AgentsPage({
     };
   }, [active, selectedId, runningByAgent[selectedId ?? ""] === true]);
 
-  function handleNewAgent() {
-    setNewAgentOpen(true);
-  }
-
-  async function createAgentFromModal(input: { name: string; instructions: string }) {
-    await onNewAgent(
-      { name: input.name || undefined, instructions: input.instructions },
-      (agent) => selectAgent(agent.id),
-    );
+  async function handleNewAgent() {
+    if (creating.current) return;
+    creating.current = true;
+    setError(null);
+    try {
+      await onNewAgent((agent) => selectAgent(agent.id));
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      creating.current = false;
+    }
   }
 
   async function handleDeleteAgent(agentId: string) {
@@ -1118,7 +1119,6 @@ export function AgentsPage({
 
   return (
     <>
-    <NewAgentModal opened={newAgentOpen} onClose={() => setNewAgentOpen(false)} onCreate={createAgentFromModal} />
     <ImportModal opened={importOpen} onClose={() => setImportOpen(false)} />
     <IntxShell
       section="agents"
